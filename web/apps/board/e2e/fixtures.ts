@@ -40,7 +40,7 @@ export interface Seed {
   /** 造一張「等你決定」的任務單（秘書有問題要問你），回它的編號。 */
   askTask: (title: string, ask: string, agent?: string) => Promise<string>;
   /** 造一個待辦；沒給時間就不送 `at`（伺服器套預設），回它的編號。 */
-  reminder: (content: string, at?: Date) => Promise<string>;
+  reminder: (content: string, at?: Date, cycle?: "daily" | "weekly") => Promise<string>;
   /** 目前伺服器算的 waiting_total。 */
   waitingTotal: () => Promise<number>;
   /**
@@ -352,12 +352,13 @@ function makeSeed(server: HgServer): Seed {
       });
       return created.task.id;
     },
-    reminder: async (content, at) => {
+    reminder: async (content, at, cycle) => {
       const created = await api<{ reminder: { id: string } }>("/api/reminders/create", {
         content,
         owner: "life",
         follow: at ? "remind" : "none",
         ...(at ? { at: at.toISOString() } : {}),
+        ...(cycle ? { cycle } : {}),
         by: { name: "owner(web)" },
       });
       return created.reminder.id;

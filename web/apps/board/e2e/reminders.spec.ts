@@ -108,6 +108,24 @@ test("TestReminderOpenGroupedByTime", async ({ page, seed }) => {
   await expect(rowOf(page.getByTestId("reminders-group-later"), today)).toHaveCount(0);
 });
 
+// 作者 2026-12-02：週期待辦跟一次性的分開放，每件只一列、掛「每天」這類小牌子；一次性的不掛。
+test("TestReminderRoutinesInOwnSection", async ({ page, seed }) => {
+  const routine = `每天的事 ${rand()}`;
+  const once = `只做一次 ${rand()}`;
+  const tonight = new Date();
+  tonight.setHours(23, 59, 0, 0);
+  await seed.reminder(routine, tonight, "daily");
+  await seed.reminder(once, tonight);
+  await page.goto("/reminders");
+  const routines = page.getByTestId("reminders-group-routine");
+  await expect(rowOf(routines, routine)).toHaveCount(1);
+  await expect(rowOf(routines, routine).getByTestId("reminder-cycle")).toHaveText("每天");
+  await expect(rowOf(page.getByTestId("reminders-group-today"), routine)).toHaveCount(0);
+  await expect(rowOf(page.getByTestId("reminders-group-today"), once)).toBeVisible();
+  await expect(rowOf(routines, once)).toHaveCount(0);
+  await expect(rowOf(page, once).getByTestId("reminder-cycle")).toHaveCount(0);
+});
+
 // Guards: REQ-59
 test("TestReminderQuickAddWithoutTime", async ({ page, seed }) => {
   const what = `買牛奶 ${rand()}`;

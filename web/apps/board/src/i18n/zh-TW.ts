@@ -668,6 +668,7 @@ const dict = {
   "reminders.group.week": "這週",
   "reminders.group.later": "之後",
   "reminders.group.none": "未定時間",
+  "reminders.group.routine": "週期待辦",
   "reminders.search": "搜尋待辦",
   "reminders.search.placeholder": "搜尋待辦的內容或編號",
   "reminders.search.empty": "沒有符合「{q}」的待辦",

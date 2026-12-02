@@ -14,6 +14,7 @@ import { t } from "../../i18n/zh-TW";
 import { clockText, parseIso, preview, timeLabel, waitedFor } from "../../lib/format";
 import { useNow } from "../../lib/now";
 import { toneBadge } from "../../lib/statusTone";
+import { CycleTag } from "../reminders/CycleTag";
 import { type SitedReminder, type SitedThread, useSiteViews } from "./merged";
 
 export function SectionHeading({
@@ -194,6 +195,7 @@ export function TodayReminders({ reminders }: { reminders: SitedReminder[] }) {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[15px]">{r.content}</span>
                   <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+                    <CycleTag r={r} />
                     <span className="truncate">{[owner, follow].filter(Boolean).join(" · ")}</span>
                     <SiteRefTag site={site} />
                   </span>

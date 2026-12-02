@@ -31,6 +31,7 @@ import { clockText, parseIso, timeLabel } from "../../lib/format";
 import { useIsDesktop } from "../../lib/media";
 import { useNow } from "../../lib/now";
 import { Slot } from "../../pkg/Slot";
+import { CycleTag } from "./CycleTag";
 import { type ReminderView, remindersQuery, reminderViews } from "./queries";
 import { ReminderMenu } from "./ReminderMenu";
 import {
@@ -41,7 +42,7 @@ import {
   recentlyDone,
   reminderGroupOrder,
 } from "./reminderGroups";
-import { collectsPoints, difficultyOf, followText } from "./reminderText";
+import { collectsPoints, difficultyOf, followText, isRoutine } from "./reminderText";
 
 const viewKeys = {
   open: "reminders.view.open",
@@ -135,6 +136,7 @@ function ReminderRow({
           <span className="block truncate text-[15px]">{r.content}</span>
           <span className="flex min-w-0 items-center gap-1.5">
             <ItemSiteTag site={site} />
+            <CycleTag r={r} />
             {ended || !collectsPoints(r) ? null : (
               <Pill
                 tone={difficultyTone[difficultyOf(r)]}
@@ -203,10 +205,13 @@ export function RemindersPage() {
       ),
     [items, picked, query],
   );
+  // 「未完成」把週期待辦（每天、每週…）跟一次性的分開（作者 2026-12-02）：一次性的照時間分組，
+  // 週期的另外收成一區、照下一次的時間排。週期待辦本來就只有一筆（做完往後推），一區裡每件只出現一次。
   const groups = useMemo(() => {
     if (view !== "open") return [];
     const by = new Map<ReminderGroupKey, Row[]>();
     for (const r of visible) {
+      if (isRoutine(r.item)) continue;
       const key = groupKeyOf(parseIso(r.item.at), now);
       by.set(key, [...(by.get(key) ?? []), r]);
     }
@@ -221,6 +226,15 @@ export function RemindersPage() {
         ),
       }));
   }, [visible, view, now]);
+  const routines = useMemo(
+    () =>
+      view === "open"
+        ? visible
+            .filter((r) => isRoutine(r.item))
+            .sort((a, b) => stamp(a.item.at) - stamp(b.item.at))
+        : [],
+    [visible, view],
+  );
   const flat = useMemo(
     () =>
       [...visible].sort((a, b) =>
@@ -325,6 +339,16 @@ export function RemindersPage() {
               </ul>
             </CollapsibleGroup>
           ))}
+          {routines.length > 0 ? (
+            <CollapsibleGroup
+              testId="reminders-group-routine"
+              title={t("reminders.group.routine")}
+              count={routines.length}
+              tone="muted"
+            >
+              <ul className="m-0 list-none p-0">{routines.map((r) => renderRow(r, false))}</ul>
+            </CollapsibleGroup>
+          ) : null}
         </div>
       ) : (
         <Card className="overflow-hidden">
