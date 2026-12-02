@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Bell, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
+import { CycleTag } from "../../components/CycleTag";
 import { SiteRefTag } from "../../components/SiteTag";
 import { itemKey } from "../../data/acrossSites";
 import { useDeferredIds } from "../../data/deferred";
@@ -14,7 +15,6 @@ import { t } from "../../i18n/zh-TW";
 import { clockText, parseIso, preview, timeLabel, waitedFor } from "../../lib/format";
 import { useNow } from "../../lib/now";
 import { toneBadge } from "../../lib/statusTone";
-import { CycleTag } from "../reminders/CycleTag";
 import { type SitedReminder, type SitedThread, useSiteViews } from "./merged";
 
 export function SectionHeading({

@@ -125,7 +125,9 @@ async function fakePackStatus(page: Page, body: Record<string, unknown>) {
 // Guards: CLO-25
 test("TestEmptyClosetExplainsPackState", async ({ page }) => {
   const empty = page.getByTestId("closet-empty");
-  // 一、這一版沒有官方衣服包（測試家沒有角色包的指標，這是服務真的回的狀態）。
+  // 一、這一版沒有官方衣服包（指標沒有版號）。repo 的官方角色包已經有指標（2026-11-26 起），
+  // 測試家照真的走會變成「正在下載」，所以這段也用假的狀態。
+  await fakePackStatus(page, { source: false, latest: "" });
   await page.goto("/p/closet/showroom");
   await expect(empty).toHaveAttribute("data-kind", "none", { timeout: 30_000 });
   // 白話說「衣服包還沒裝」，給「到聊天請秘書幫忙」：開聊天清單，不替主人送話（DEV-156 U-09）。
@@ -156,10 +158,18 @@ test("TestEmptyClosetExplainsPackState", async ({ page }) => {
   await expect(page.getByTestId("closet-empty-hint")).toHaveText(
     "上次沒成功：下載不到角色包（沒有網路）。會自動再試。",
   );
+  // 同步本身也換成假的：repo 有角色包指標之後，真的同步會去網路下載整包衣服（測試不連網路）。
+  await page.route("**/api/personas/pack_sync", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ status: "failed", message: "角色包沒有同步成功（測試）" }),
+    }),
+  );
   const sent = page.waitForRequest("**/api/personas/pack_sync");
   await page.getByTestId("closet-pack-retry").click();
   expect((await sent).postDataJSON()).toEqual({});
-  // 服務回的那一行照實顯示（這個家沒有角色包，回的是它自己的說明；重點是有回、不是錯誤）。
+  // 服務回的那一行照實顯示（重點是有回、不是錯誤）。
   await expect(page.getByTestId("closet-pack-result")).toHaveAttribute("role", "status");
   await expect(page.getByTestId("closet-pack-result")).not.toHaveText("");
   await expect(page.getByTestId("closet-pack-retry")).toBeEnabled();

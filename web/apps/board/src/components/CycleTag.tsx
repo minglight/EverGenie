@@ -1,6 +1,6 @@
-import { Pill } from "../../components/Pill";
-import { t } from "../../i18n/zh-TW";
-import { cycleText } from "./reminderText";
+import { t } from "../i18n/zh-TW";
+import { cycleText } from "../lib/cycle";
+import { Pill } from "./Pill";
 
 // 週期待辦列上的小牌子（每天／每週／隔週／每月）；一次性的不畫（作者 2026-12-02）。
 export function CycleTag({ r }: { r: { cycle?: string } }) {

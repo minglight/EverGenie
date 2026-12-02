@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Check } from "lucide-react";
 import { useMemo, useState } from "react";
 import { CollapsibleGroup } from "../../components/CollapsibleGroup";
+import { CycleTag } from "../../components/CycleTag";
 import { FilterEmpty } from "../../components/FilterEmpty";
 import { Pill, type PillTone } from "../../components/Pill";
 import { QuickInput } from "../../components/QuickInput";
@@ -27,11 +28,11 @@ import { useShowCodes } from "../../data/queries";
 import { markDone } from "../../data/reminderActions";
 import { homeSearch, type Site } from "../../data/sites";
 import { type TextKey, t } from "../../i18n/zh-TW";
+import { isRoutine } from "../../lib/cycle";
 import { clockText, parseIso, timeLabel } from "../../lib/format";
 import { useIsDesktop } from "../../lib/media";
 import { useNow } from "../../lib/now";
 import { Slot } from "../../pkg/Slot";
-import { CycleTag } from "./CycleTag";
 import { type ReminderView, remindersQuery, reminderViews } from "./queries";
 import { ReminderMenu } from "./ReminderMenu";
 import {
@@ -42,7 +43,7 @@ import {
   recentlyDone,
   reminderGroupOrder,
 } from "./reminderGroups";
-import { collectsPoints, difficultyOf, followText, isRoutine } from "./reminderText";
+import { collectsPoints, difficultyOf, followText } from "./reminderText";
 
 const viewKeys = {
   open: "reminders.view.open",
