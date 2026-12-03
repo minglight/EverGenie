@@ -28,14 +28,16 @@ const (
 	OpMkdir  = "mkdir"  // 建一個資料夾（退回時是空的就拿掉）
 	OpRename = "rename" // 檔案或資料夾改名、搬位置（同一顆磁碟，os.Rename）
 	OpWrite  = "write"  // 改一個文字檔的內容（原文另存一份）
+	OpCopy   = "copy"   // 複製一個檔到新名字（原檔不動；退回時內容沒變才拿掉複本）：我的角色的預設頭像照新代號再放一份（DEV-153）
 )
 
 // Step 是計畫裡的一步。路徑都是絕對路徑。
-// 順序固定：先建資料夾、再改名搬位置、最後改內容（改的是搬完的位置）——退回時反過來，每一步只看自己的檔案現在的樣子就知道要不要退。
+// 順序固定：先建資料夾、再改名搬位置、再複製、最後改內容（改的是搬完的位置）——退回時反過來，每一步只看自己的檔案現在的樣子就知道要不要退。
+// copy 的 Path 是來源搬完之後的位置、To 是複本，AfterSHA 是來源（＝複本）的內容雜湊。
 type Step struct {
 	Op   string `json:"op"`
-	Path string `json:"path"`         // mkdir、write 的位置；rename 的來源
-	To   string `json:"to,omitempty"` // rename 的目的地
+	Path string `json:"path"`         // mkdir、write 的位置；rename、copy 的來源
+	To   string `json:"to,omitempty"` // rename 的目的地；copy 的複本
 	What string `json:"what"`         // 白話：這一步是什麼（卡、圖、名冊、套件紀錄…）
 	// write：改了哪幾行（預演給人看），改前改後的雜湊（退回時確認沒人再改過），原文存在原文資料夾裡的檔名。
 	Edits     []Edit `json:"edits,omitempty"`
@@ -75,9 +77,11 @@ type Code struct {
 }
 
 // 測試掛勾：renameFile 換掉 os.Rename；failAt 是第幾步（從 1 算）做之前故意失敗，0＝不用。
+// afterStep：每一步做完之後叫（測試用來模擬當掉；nil＝不用）。
 var (
 	renameFile = os.Rename
 	failAt     = 0
+	afterStep  func(i int)
 )
 
 func sum(b []byte) string {
@@ -153,6 +157,9 @@ func apply(steps []Step, j *journal, journalPath string) (err error) {
 			return fmt.Errorf("第 %d 步（%s %s）沒做成：%s", i+1, j.Steps[i].What, j.Steps[i].Path, err.Error())
 		}
 		started = i + 1
+		if afterStep != nil {
+			afterStep(i)
+		}
 	}
 	j.Done = true
 	return saveJournal(journalPath, j)
@@ -178,6 +185,14 @@ func preflight(steps []Step) error {
 			src := sourceOf(steps, s.Path)
 			if cur, err := os.ReadFile(src); err != nil || sum(cur) != s.BeforeSHA {
 				probs = append(probs, "預演之後被改過："+src)
+			}
+		case OpCopy:
+			src := sourceOf(steps, s.Path)
+			if cur, err := os.ReadFile(src); err != nil || sum(cur) != s.AfterSHA {
+				probs = append(probs, "預演之後被改過："+src)
+			}
+			if exists(s.To) {
+				probs = append(probs, "目的地已經有東西："+s.To)
 			}
 		}
 	}
@@ -221,6 +236,22 @@ func doStep(s *Step) error {
 			return errors.New("這個檔在預演之後被改過")
 		}
 		return platform.AtomicWrite(s.Path, s.after, os.FileMode(s.Mode))
+	case OpCopy:
+		if exists(s.To) {
+			return errors.New("目的地已經有東西")
+		}
+		data, err := os.ReadFile(s.Path)
+		if err != nil {
+			return err
+		}
+		if sum(data) != s.AfterSHA {
+			return errors.New("這個檔在預演之後被改過")
+		}
+		mode := os.FileMode(0o644)
+		if info, err := os.Stat(s.Path); err == nil {
+			mode = info.Mode().Perm()
+		}
+		return platform.AtomicWrite(s.To, data, mode)
 	}
 	return fmt.Errorf("不認得的步驟 %s", s.Op)
 }
@@ -257,6 +288,12 @@ func undo(steps []Step, originals string, check bool) ([]string, error) {
 					return nil, fmt.Errorf("搬不回 %s：%w", s.Path, err)
 				}
 			}
+		case OpCopy:
+			if cur, err := os.ReadFile(s.To); err == nil && sum(cur) == s.AfterSHA {
+				if err := os.Remove(s.To); err != nil {
+					return nil, fmt.Errorf("拿不掉複本 %s：%w", s.To, err)
+				}
+			}
 		case OpMkdir:
 			if entries, err := os.ReadDir(s.Path); err == nil && len(entries) == 0 {
 				_ = os.Remove(s.Path)
@@ -291,6 +328,10 @@ func undoProblems(steps []Step, originals string) []string {
 				probs = append(probs, "兩邊都有東西，不知道哪個是對的："+s.Path+"、"+s.To)
 			default:
 				probs = append(probs, "兩邊都找不到："+s.Path+"、"+s.To)
+			}
+		case OpCopy:
+			if cur, err := os.ReadFile(s.To); err == nil && sum(cur) != s.AfterSHA {
+				probs = append(probs, "這個複本在整理之後又被改過，拿掉會丟掉新的內容："+s.To)
 			}
 		}
 	}

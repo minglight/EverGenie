@@ -159,6 +159,9 @@ func (a *Assets) VideoURLs(agentID, slug string) []string {
 		if _, ok := a.packageAvatar(slug, ".mp4"); ok { // 套件角色自己帶的動態頭像
 			return []string{url}
 		}
+		if _, ok := a.mineAvatar(slug, ".mp4"); ok { // 我的角色自己的動態頭像（DEV-153）
+			return []string{url}
+		}
 		return nil
 	}
 	return []string{url}
@@ -173,7 +176,8 @@ func ClipURL(base string, k int) string {
 }
 
 // defaultAvatar 是人設自己的預設圖／影片（衣櫃沒管這位時）：官方 personas/avatars/<人設><副檔名> 優先；
-// 沒有而且人設是套件角色（<套件id>.<slug>）→ 套件裡的 personas/avatars/<slug><副檔名>；都沒有回官方那條路徑（照舊會 404）。
+// 沒有而且人設是套件角色（<套件id>.<slug>）→ 套件裡的 personas/avatars/<slug><副檔名>；再沒有 → 我的角色 personas/mine/avatars/<人設><副檔名>；
+// 都沒有回官方那條路徑（照舊會 404）。
 func (a *Assets) defaultAvatar(slug, ext string) string {
 	official := platform.OfficialPersonasDir(a.homeDir(), "avatars", slug+ext)
 	if info, err := os.Lstat(official); err == nil && info.Mode().IsRegular() {
@@ -182,7 +186,27 @@ func (a *Assets) defaultAvatar(slug, ext string) string {
 	if f, ok := a.packageAvatar(slug, ext); ok {
 		return f
 	}
+	if f, ok := a.mineAvatar(slug, ext); ok {
+		return f
+	}
 	return official
+}
+
+// mineAvatar 找我的角色的預設圖：personas/mine/avatars/<人設><副檔名>，一般檔案才算（符號連結不算）。
+// 衣櫃沒發這位的穿著圖時（例：穿的那套沒有半身照）用它，不然我的角色只能畫名字（DEV-153：home tidy 收成自己的角色）。
+func (a *Assets) mineAvatar(slug, ext string) (string, bool) {
+	if strings.Contains(slug, ".") { // 套件角色（<套件id>.<slug>）不在這裡
+		return "", false
+	}
+	// 官方位置有同代號的卡：那是官方角色（我的同代號卡被它蓋住），不拿我的圖給它。
+	if _, err := os.Lstat(platform.OfficialPersonasDir(a.homeDir(), slug+".md")); err == nil {
+		return "", false
+	}
+	f := filepath.Join(a.homeDir(), "personas", "mine", "avatars", slug+ext)
+	if info, err := os.Lstat(f); err == nil && info.Mode().IsRegular() {
+		return f, true
+	}
+	return "", false
 }
 
 // packageAvatar 找套件角色的頭像：套件資料夾（只限有效、沒被拒的套件）裡的 personas/avatars/<slug><副檔名>，

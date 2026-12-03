@@ -95,6 +95,7 @@ type builder struct {
 	byOld    map[string]*Rename
 	kinds    []Kind
 	moves    []Step // rename
+	copies   []Step // copy（DEV-153：我的角色的預設頭像照新代號再放一份）
 	movedTo  map[string]string
 	dirMoves [][2]string
 	writes   map[string]*pending
@@ -251,6 +252,37 @@ func (b *builder) addMedia() {
 			})
 		}
 		b.listUnder(r)
+	}
+}
+
+// addDefaultAvatars（DEV-153）：改成新代號的角色，預設頭像（avatars/<舊>.png、avatars/<舊>.mp4、avatars/full/<舊>.png）照新代號
+// 在 dest（personas/mine/）再放一份。圖一律不改名（照片紀錄照舊指著原檔，DEV-160），但衣櫃沒發這位的穿著圖時（例：穿的那套沒有半身照），
+// 看板照代號找 personas/mine/avatars/<代號>，只有舊檔名就找不到，角色只剩名字。原檔不動，複本退回時拿掉。
+func (b *builder) addDefaultAvatars(dest string) {
+	for _, r := range b.renames {
+		for _, f := range [][2]string{{"avatars", ".png"}, {"avatars", ".mp4"}, {filepath.Join("avatars", "full"), ".png"}} {
+			src := filepath.Join(r.Media, f[0], r.Old+f[1])
+			info, err := os.Lstat(src)
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			to := filepath.Join(dest, f[0], r.New+f[1])
+			if exists(to) {
+				continue
+			}
+			if prev, dup := b.movedTo[to]; dup {
+				b.problem("%s 與 %s 都要變成 %s", b.rel(prev), b.rel(src), b.rel(to))
+				continue
+			}
+			data, err := os.ReadFile(src)
+			if err != nil {
+				b.problem("讀不了 %s", b.rel(src))
+				continue
+			}
+			b.movedTo[to] = src
+			// Path 先記原本的位置，finish 時才換成搬完之後的位置（之後還可能排官方的東西搬出家）。
+			b.copies = append(b.copies, Step{Op: OpCopy, Path: src, To: to, What: "預設頭像（照新代號再放一份）", AfterSHA: sum(data)})
+		}
 	}
 }
 
@@ -764,8 +796,11 @@ func (b *builder) finish() *Plan {
 		after[final] = out
 	}
 	// 建資料夾：改名搬位置的目的地上層沒有的，從上往下一層一層建（退回時是空的才拿掉）。
+	for i := range b.copies {
+		b.copies[i].Path = b.finalPath(b.copies[i].Path)
+	}
 	need := map[string]bool{}
-	for _, m := range b.moves {
+	for _, m := range append(append([]Step{}, b.moves...), b.copies...) {
 		for d := filepath.Dir(m.To); !exists(d) && !need[d]; d = filepath.Dir(d) {
 			need[d] = true
 			if filepath.Dir(d) == d {
@@ -782,6 +817,7 @@ func (b *builder) finish() *Plan {
 		p.Steps = append(p.Steps, Step{Op: OpMkdir, Path: d, What: "資料夾"})
 	}
 	p.Steps = append(p.Steps, b.moves...)
+	p.Steps = append(p.Steps, b.copies...)
 	p.Steps = append(p.Steps, writes...)
 	b.scan(after)
 	p.Notes = b.notes

@@ -218,9 +218,15 @@ func TestTidyRenamesMineAndReverts(t *testing.T) {
 			t.Errorf("要有 personas/mine/%s", rel)
 		}
 	}
-	for _, rel := range []string{"mika.md", "avatars/my_mika.png", "avatars/my_mikako~x.png", "adult/my_mika.png"} {
+	for _, rel := range []string{"mika.md", "avatars/my_mikako~x.png", "adult/my_mika.png", "avatars/full/my_mika+n.png"} {
 		if _, err := os.Stat(filepath.Join(home, "personas/mine", rel)); err == nil {
 			t.Errorf("不該有 personas/mine/%s", rel)
+		}
+	}
+	// 只有預設頭像（avatars/<舊>.png）照新代號再放一份（DEV-153）：衣櫃沒發穿著圖時看板照代號找 personas/mine/avatars/<代號>。原檔留著。
+	for rel, want := range map[string]string{"avatars/my_mika.png": "y1", "avatars/my_mikako.png": "k1", "avatars/mika.png": "y1", "avatars/mikako.png": "k1"} {
+		if got := read(t, filepath.Join(home, "personas/mine", rel)); got != want {
+			t.Errorf("personas/mine/%s 要是 %q，得到 %q", rel, want, got)
 		}
 	}
 	if got := read(t, filepath.Join(home, "vault/pkg/wardrobe/photo/my_mika-casual--half1.md")); got != photoRec("my_mika-casual--half1", "my_mika", "my_mika-casual", "mine", "avatars/mika~casual.png") {
@@ -582,6 +588,12 @@ func TestTidyAdoptMisplaced(t *testing.T) {
 	}
 	if got := read(t, filepath.Join(home, "vault/pkg/wardrobe/photo/my_athena-x--half1.md")); got != photoRec("my_athena-x--half1", "my_athena", "my_athena-x", "mine", "avatars/athena.png") {
 		t.Errorf("照片紀錄換成新代號、source 改成 mine、file 不變：%q", got)
+	}
+	// 預設頭像照新代號再放一份（DEV-153）：從搬完的位置複製，原檔照舊給照片紀錄指著。
+	for rel, want := range map[string]string{"personas/mine/avatars/my_athena.png": "a", "personas/mine/avatars/full/my_athena.png": "af"} {
+		if got := read(t, filepath.Join(home, rel)); got != want {
+			t.Errorf("%s 要是 %q，得到 %q", rel, want, got)
+		}
 	}
 	if !strings.Contains(td.Text(true), "personas/avatars/athena~x.png　（athena 的東西放在官方位置，沒搬") {
 		t.Errorf("沒有紀錄指著的圖要列出來：\n%s", td.Text(true))
@@ -1051,4 +1063,116 @@ func TestForget(t *testing.T) {
 	if _, err := Forget(TidyJournal(home), now); err == nil || !exists(TidyJournal(home)) {
 		t.Fatalf("沒做完的不能收尾：%v", err)
 	}
+}
+
+// 預設頭像的複本在整理之後被換掉（例：主人換了一張圖）：退回不拿掉它，先說出來、一步都不動（DEV-153）。
+func TestRevertRefusesChangedAvatarCopy(t *testing.T) {
+	home := mineHome(t)
+	td, err := PlanTidy(home, testKinds, nil, TidyOptions{})
+	if err != nil || len(td.Problems) > 0 {
+		t.Fatal(err, td.Problems)
+	}
+	if err := td.Apply("home tidy", TidyJournal(home), TidyOriginals(home), now); err != nil {
+		t.Fatal(err)
+	}
+	copyPath := filepath.Join(home, "personas/mine/avatars/my_mika.png")
+	if err := os.WriteFile(copyPath, []byte("新的圖"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rp, err := PlanRevert(TidyJournal(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(rp.Problems, "\n"), "my_mika.png") {
+		t.Fatalf("複本被改過要列出來：%v", rp.Problems)
+	}
+	if err := Revert(TidyJournal(home)); err == nil {
+		t.Fatal("複本被改過，退回要拒絕")
+	}
+	if got := read(t, copyPath); got != "新的圖" {
+		t.Errorf("拒絕退回時不動檔：%q", got)
+	}
+}
+
+// 收成自己的＋官方的東西搬出家一起做（DEV-153）：沒有紀錄指著的預設頭像跟著官方資料夾搬到狀態資料夾，
+// 複本要從搬完的位置複製（複製排在搬之後），退回後逐檔相同。
+func TestTidyAdoptAndMoveOfficialCopiesAvatar(t *testing.T) {
+	root := t.TempDir()
+	home, state := filepath.Join(root, "home"), filepath.Join(root, "state")
+	write(t, home, map[string]string{
+		"home.toml":                   "schema = 2\n" + baseTOML + webTOML + "\n[layout]\nversion = 2\nstate = \"" + state + "\"\nofficial_personas = \"home\"\n",
+		"settings/personas-pack.toml": syncedRegistry(t, "luna"),
+		"personas/luna.md":            "官方",
+		"personas/avatars/luna.png":   "z",
+		"personas/kit.md":             "我的，放錯位置",
+		"personas/avatars/kit.png":    "k",
+		"personas/avatars/kit.mp4":    "kv",
+	})
+	before := snapshot(t, root)
+	td, err := PlanTidy(home, testKinds, nil, TidyOptions{Adopt: []string{"kit"}, MoveOfficial: true})
+	if err != nil || len(td.Problems) > 0 {
+		t.Fatal(err, td.Problems)
+	}
+	if err := td.Apply("home tidy", TidyJournal(home), TidyOriginals(home), now); err != nil {
+		t.Fatal(err)
+	}
+	for rel, want := range map[string]string{
+		"home/personas/mine/my_kit.md":          "我的，放錯位置",
+		"home/personas/mine/avatars/my_kit.png": "k",
+		"home/personas/mine/avatars/my_kit.mp4": "kv",
+		"state/personas/avatars/kit.png":        "k",
+	} {
+		if got := read(t, filepath.Join(root, rel)); got != want {
+			t.Errorf("%s 要是 %q，得到 %q", rel, want, got)
+		}
+	}
+	if err := Revert(TidyJournal(home)); err != nil {
+		t.Fatal(err)
+	}
+	sameTree(t, "退回後", before, snapshot(t, root))
+}
+
+// 複本做完、還沒改內容就當掉（DEV-153）：--revert 拿掉複本，家跟之前逐檔相同。
+func TestRevertAfterCrashAfterCopies(t *testing.T) {
+	home := mineHome(t)
+	td, err := PlanTidy(home, testKinds, nil, TidyOptions{})
+	if err != nil || len(td.Problems) > 0 {
+		t.Fatal(err, td.Problems)
+	}
+	lastCopy := -1
+	for i, s := range td.Steps {
+		if s.Op == OpCopy {
+			lastCopy = i
+		}
+	}
+	if lastCopy < 0 || lastCopy+1 >= len(td.Steps) || td.Steps[lastCopy+1].Op != OpWrite {
+		t.Fatalf("測試要有複製、而且複製之後還有改內容的步驟：%d", lastCopy)
+	}
+	before := snapshot(t, home)
+	afterStep = func(i int) {
+		if i == lastCopy {
+			panic("當掉")
+		}
+	}
+	t.Cleanup(func() { afterStep = nil })
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("要當掉")
+			}
+		}()
+		_ = td.Apply("home tidy", TidyJournal(home), TidyOriginals(home), now)
+	}()
+	afterStep = nil
+	if !exists(filepath.Join(home, "personas/mine/avatars/my_mika.png")) {
+		t.Fatal("當掉前複本要已經做好")
+	}
+	rp, err := PlanRevert(TidyJournal(home))
+	if err != nil || len(rp.Problems) > 0 {
+		t.Fatalf("當掉後要能退回：%v %v", err, rp.Problems)
+	}
+	if err := Revert(TidyJournal(home)); err != nil {
+		t.Fatal(err)
+	}
+	sameTree(t, "當掉後退回", before, snapshot(t, home))
 }

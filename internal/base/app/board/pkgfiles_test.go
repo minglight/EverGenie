@@ -324,3 +324,43 @@ func TestMultiClipAvatars(t *testing.T) {
 		t.Fatalf("第 2 支沒了：%v", got)
 	}
 }
+
+// TestMinePersonaDefaultAvatar（DEV-153）：衣櫃沒發這位的穿著圖時，我的角色用 personas/mine/avatars/<代號> 當預設圖與動態頭像；
+// 官方位置同代號的優先；衣櫃管這位就照 worn；符號連結不算。
+func TestMinePersonaDefaultAvatar(t *testing.T) {
+	e := closetEnv(t)
+	mine := filepath.Join(e.home, "personas", "mine", "avatars")
+	if e.as.HasImage("my_kit") {
+		t.Fatal("沒有檔案：沒有圖")
+	}
+	write(t, filepath.Join(mine, "my_kit.png"), "我的圖")
+	write(t, filepath.Join(mine, "my_kit.mp4"), "我的影片")
+	if w := get(e.h, "/avatars/persona/my_kit.png"); w.Code != http.StatusOK || w.Body.String() != "我的圖" {
+		t.Fatalf("我的角色的預設圖：%d %q", w.Code, w.Body.String())
+	}
+	if !e.as.HasImage("my_kit") {
+		t.Fatal("有預設圖就算有圖")
+	}
+	if got := e.as.VideoURLs("life", "my_kit"); len(got) != 1 || got[0] != "/avatars/life.mp4" {
+		t.Fatalf("我的角色的動態頭像：%v", got)
+	}
+	write(t, publicPath(e, "closet", "worn", "my_kit.png"), "穿的圖")
+	if w := get(e.h, "/avatars/persona/my_kit.png"); w.Body.String() != "穿的圖" {
+		t.Fatalf("衣櫃管這位就照 worn：%q", w.Body.String())
+	}
+	write(t, filepath.Join(e.home, "personas", "luna.md"), "官方卡")
+	write(t, filepath.Join(mine, "luna.png"), "同代號我的圖")
+	if w := get(e.h, "/avatars/persona/luna.png"); w.Code != http.StatusNotFound {
+		t.Fatalf("官方有同代號的卡、沒有官方圖：不拿我的圖給官方角色：%d %q", w.Code, w.Body.String())
+	}
+	write(t, filepath.Join(e.home, "personas", "avatars", "luna.png"), "官方的圖")
+	if w := get(e.h, "/avatars/persona/luna.png"); w.Body.String() != "官方的圖" {
+		t.Fatalf("官方位置同代號的優先：%q", w.Body.String())
+	}
+	if err := os.Symlink(filepath.Join(mine, "my_kit.png"), filepath.Join(mine, "my_nova.png")); err != nil {
+		t.Fatal(err)
+	}
+	if e.as.HasImage("my_nova") {
+		t.Fatal("符號連結不算有圖")
+	}
+}

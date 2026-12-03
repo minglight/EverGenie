@@ -14,7 +14,8 @@ import (
 )
 
 // evergenie home tidy（DEV-154 第 10 件，PRS-22）：搬家前把家整理好，四件事——
-//   a. 自己的角色（personas/mine/）代號改成 my_ 開頭（卡、名冊、套件紀錄、設定一起改；圖不改名，照片紀錄照舊指著原檔，DEV-160）；
+//   a. 自己的角色（personas/mine/）代號改成 my_ 開頭（卡、名冊、套件紀錄、設定一起改；圖不改名，照片紀錄照舊指著原檔，DEV-160；
+//      只有預設頭像照新代號再放一份，衣櫃沒發穿著圖時看板才找得到，DEV-153）；
 //   b. 放在官方位置、但判斷不是官方的角色：列出來，主人點名（--adopt）才收進 personas/mine/ 並改成 my_ 開頭（照片紀錄指著的圖搬進
 //      personas/mine/ 的同一個相對路徑，紀錄的 source 改成 mine）；
 //   c. 官方的卡與圖搬出家（第 2 版佈局、official_personas = "home"、不是發行角色包的家，加 --move-official 才搬）；
@@ -186,6 +187,7 @@ func PlanTidy(home string, kinds []Kind, issues []PackageIssue, opt TidyOptions)
 	b.addRoster()
 	b.addRecords()
 	b.addMedia()
+	b.addDefaultAvatars(mineDir)
 	b.addSettings()
 
 	// c：官方的卡與圖搬出家。
