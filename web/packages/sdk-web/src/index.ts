@@ -1,7 +1,15 @@
 export { chatDraftKey, seedChatDraft } from "./draft";
 export { type Api, api, makeApi } from "./gen/client";
 export type * from "./gen/types";
-export { ApiError, call, onStreamsChange, stream, streamsDown } from "./transport";
+export {
+  ApiError,
+  call,
+  FOREGROUND_GRACE_MS,
+  foregroundGraceLeft,
+  onStreamsChange,
+  stream,
+  streamsDown,
+} from "./transport";
 export {
   type HomeBackupUploadResult,
   MAX_HOME_BACKUP_UPLOAD_BYTES,

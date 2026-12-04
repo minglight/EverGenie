@@ -122,6 +122,30 @@ export async function call<Req, Resp>(path: string, req: Req): Promise<Resp> {
 const RETRY_DELAYS_MS = [1000, 2000, 5000];
 const RETRY_STEADY_MS = 10_000;
 
+/**
+ * 畫面回到前景之後的寬限期：手機解鎖、App 從背景回來時，VPN（例：Tailscale）要幾秒到十幾秒才接回來，
+ * 這段時間連不上是正常的。寬限期內串流每秒安靜地重試，頁首也先不說「連不上」（useOffline 看 foregroundGraceLeft）；
+ * 過了還連不上才說。平常用到一半斷線不受影響。
+ */
+export const FOREGROUND_GRACE_MS = 15_000;
+const GRACE_RETRY_MS = 1_000;
+let lastForegroundAt = Number.NEGATIVE_INFINITY;
+
+/** 記一次「畫面回到前景」（串流聽 visibilitychange 時呼叫）。 */
+function markForeground() {
+  lastForegroundAt = Date.now();
+}
+
+/** 只給測試用：清掉「上次回到前景」，測試之間不互相影響。 */
+export function resetForegroundForTest() {
+  lastForegroundAt = Number.NEGATIVE_INFINITY;
+}
+
+/** 回到前景的寬限期還剩幾毫秒（不在寬限期內是 0）。 */
+export function foregroundGraceLeft(now = Date.now()): number {
+  return Math.max(0, lastForegroundAt + FOREGROUND_GRACE_MS - now);
+}
+
 function sleep(ms: number, signal?: AbortSignal, wake = false): Promise<void> {
   return new Promise((resolve) => {
     if (signal?.aborted) {
@@ -271,7 +295,7 @@ export function onStreamsChange(fn: () => void): () => void {
   };
 }
 
-// 串流：斷線自動重連（1s、2s、5s，之後每 10s），每次重連成功後呼叫 onReconnect（讓畫面重新抓清單）；
+// 串流：斷線自動重連（1s、2s、5s，之後每 10s；畫面剛回到前景的寬限期內每 1s），每次重連成功後呼叫 onReconnect（讓畫面重新抓清單）；
 // signal abort 就停。網路失敗與 unavailable（含代理回的 502、503、504）才重連，其他伺服器錯誤（event: error、4xx）直接丟出。
 export async function stream<Req, Resp>(
   path: string,
@@ -290,6 +314,11 @@ export async function stream<Req, Resp>(
     down = next;
     markStream(next ? 1 : -1);
   };
+  // 畫面回到前景就記下時間：寬限期內重試改成每秒一次（見 FOREGROUND_GRACE_MS）。
+  const onVisible = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "visible") markForeground();
+  };
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
   try {
     while (!signal?.aborted) {
       const isReconnect = opened;
@@ -309,10 +338,14 @@ export async function stream<Req, Resp>(
       }
       if (signal?.aborted) return;
       if (refreshed) continue; // 回到前景自己丟掉的：馬上重連，不等
-      await sleep(RETRY_DELAYS_MS[attempt] ?? RETRY_STEADY_MS, signal, true);
+      const wait =
+        foregroundGraceLeft() > 0 ? GRACE_RETRY_MS : (RETRY_DELAYS_MS[attempt] ?? RETRY_STEADY_MS);
+      await sleep(wait, signal, true);
       attempt++;
     }
   } finally {
     setDown(false);
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", onVisible);
   }
 }

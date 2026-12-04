@@ -3,9 +3,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ApiError,
   call,
+  FOREGROUND_GRACE_MS,
+  foregroundGraceLeft,
   onStreamsChange,
   READ_TIMEOUT_MS,
   readTimeoutFor,
+  resetForegroundForTest,
   STREAM_IDLE_MS,
   stream,
   streamsDown,
@@ -37,6 +40,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetForegroundForTest();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -452,6 +456,34 @@ test("3 秒沒收到東西就重連；每秒的心跳讓串流一直活著", asy
   await vi.advanceTimersByTimeAsync(1_000);
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(onReconnect).toHaveBeenCalledTimes(1);
+  ctrl.abort();
+  await vi.runAllTimersAsync();
+  await done;
+});
+
+// 手機解鎖、App 切回來時 VPN 要幾秒才接回來：寬限期內每秒重試（不照 1、2、5、10 秒拉長），過了才回到原本的間隔。
+test("TestStreamRetriesEverySecondAfterForeground：回到前景的寬限期內每秒重試，過了照原本間隔", async () => {
+  vi.useFakeTimers();
+  const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  vi.stubGlobal("document", doc);
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  const ctrl = new AbortController();
+  const done = stream("/api/x/watch", {}, () => {}, ctrl.signal);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(foregroundGraceLeft()).toBe(0);
+  doc.dispatchEvent(new Event("visibilitychange"));
+  expect(foregroundGraceLeft()).toBe(FOREGROUND_GRACE_MS);
+  await vi.advanceTimersByTimeAsync(0);
+  const atForeground = fetchMock.mock.calls.length;
+  // 寬限期內：每秒一次（原本 1、2、5、10 秒的話 10 秒內只會試 4 次）。
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(fetchMock.mock.calls.length - atForeground).toBeGreaterThanOrEqual(9);
+  // 過了寬限期：回到原本拉長的間隔（10 秒內頂多再試幾次）。
+  await vi.advanceTimersByTimeAsync(FOREGROUND_GRACE_MS);
+  expect(foregroundGraceLeft()).toBe(0);
+  const afterGrace = fetchMock.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(fetchMock.mock.calls.length - afterGrace).toBeLessThanOrEqual(1);
   ctrl.abort();
   await vi.runAllTimersAsync();
   await done;
