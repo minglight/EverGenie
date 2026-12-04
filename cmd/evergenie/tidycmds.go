@@ -22,10 +22,10 @@ const homeTidyHelp = `用法：evergenie home tidy [--home <家>] [--rename <舊
       evergenie home tidy --revert|--forget [--apply] [--json]
 
 搬家前把家整理好（預設只預演，什麼都不改；要先停服務）：
-  一、自己的角色（personas/mine/）代號改成 my_ 開頭：卡、圖的檔名、名冊、套件紀錄、設定一起改
+  一、自己的角色（personas/mine/）代號改成 my_ 開頭：卡、名冊、套件紀錄、設定一起改（圖不改名，預設頭像照新代號再放一份）
       --rename <舊>=<新>   指定新代號（要 my_ 開頭；可以寫好幾次）；名字不合規則、跟官方同代號的不自動改，要用這個
   二、放在官方位置、但不是官方的角色：列出來
-      --adopt <代號>       收進 personas/mine/、改成 my_<代號>（圖從官方的 avatars/ 搬進 personas/mine/avatars/；可以寫好幾次）
+      --adopt <代號>       收進 personas/mine/、改成 my_<代號>（照片紀錄指著的圖搬進 personas/mine/、檔名不改；可以寫好幾次）
       --official <代號>    主人確認這張是官方的（沒有角色包登記檔的舊家判斷不出來；只影響這一次，可以寫好幾次）
   三、官方的卡與圖還在家裡（第 2 版佈局、official_personas = "home"、不是發行角色包的家）
       --move-official      搬到狀態資料夾，拿掉 home.toml 的 official_personas = "home"
