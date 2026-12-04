@@ -478,12 +478,56 @@ test("TestStreamRetriesEverySecondAfterForeground：回到前景的寬限期內�
   // 寬限期內：每秒一次（原本 1、2、5、10 秒的話 10 秒內只會試 4 次）。
   await vi.advanceTimersByTimeAsync(10_000);
   expect(fetchMock.mock.calls.length - atForeground).toBeGreaterThanOrEqual(9);
-  // 過了寬限期：回到原本拉長的間隔（10 秒內頂多再試幾次）。
+  // 過了寬限期：回到原本拉長的間隔（1、2、5 秒之後每 10 秒；10 秒內頂多試 3 次）。
   await vi.advanceTimersByTimeAsync(FOREGROUND_GRACE_MS);
   expect(foregroundGraceLeft()).toBe(0);
   const afterGrace = fetchMock.mock.calls.length;
   await vi.advanceTimersByTimeAsync(10_000);
-  expect(fetchMock.mock.calls.length - afterGrace).toBeLessThanOrEqual(1);
+  expect(fetchMock.mock.calls.length - afterGrace).toBeLessThanOrEqual(3);
+  ctrl.abort();
+  await vi.runAllTimersAsync();
+  await done;
+});
+
+// 鎖螢幕前就已經斷了（例：鎖的時候連線先斷、計時先到）：回到前景時先撤掉「連不上」，下一次失敗再記，頁首才會照寬限期重新等。
+test("TestStreamDownBeforeForegroundResetsOnForeground：鎖之前就斷了，回到前景先撤掉，失敗再記", async () => {
+  vi.useFakeTimers();
+  const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  vi.stubGlobal("document", doc);
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  const seen: boolean[] = [];
+  const off = onStreamsChange(() => seen.push(streamsDown()));
+  const ctrl = new AbortController();
+  const done = stream("/api/x/watch", {}, () => {}, ctrl.signal);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(streamsDown()).toBe(true);
+  seen.length = 0;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  expect(streamsDown()).toBe(false);
+  // 回到前景後馬上重試（online／前景會叫醒等待），還是連不上就再記一次。
+  await vi.advanceTimersByTimeAsync(0);
+  expect(streamsDown()).toBe(true);
+  expect(seen).toEqual([false, true]);
+  off();
+  ctrl.abort();
+  await vi.runAllTimersAsync();
+  await done;
+});
+
+test("TestStreamBackoffRestartsAfterGrace：寬限期過了從 1、2、5 秒接著拉長，不直接跳到 10 秒", async () => {
+  vi.useFakeTimers();
+  const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  vi.stubGlobal("document", doc);
+  fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+  const ctrl = new AbortController();
+  const done = stream("/api/x/watch", {}, () => {}, ctrl.signal);
+  await vi.advanceTimersByTimeAsync(0);
+  doc.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(FOREGROUND_GRACE_MS);
+  // 寬限期剛過：下一次間隔是原本的前幾段（不是 10 秒），3 秒內至少再試一次。
+  const afterGrace = fetchMock.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(fetchMock.mock.calls.length - afterGrace).toBeGreaterThanOrEqual(1);
   ctrl.abort();
   await vi.runAllTimersAsync();
   await done;

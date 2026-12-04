@@ -129,6 +129,7 @@ const RETRY_STEADY_MS = 10_000;
  */
 export const FOREGROUND_GRACE_MS = 15_000;
 const GRACE_RETRY_MS = 1_000;
+// 只看 visibilitychange：剛打開的頁（含 App 被系統收掉後重開）不算，那時頁面本身拿得到就代表連得上，拿不到另有離線頁（sw.js）。
 let lastForegroundAt = Number.NEGATIVE_INFINITY;
 
 /** 記一次「畫面回到前景」（串流聽 visibilitychange 時呼叫）。 */
@@ -315,8 +316,11 @@ export async function stream<Req, Resp>(
     markStream(next ? 1 : -1);
   };
   // 畫面回到前景就記下時間：寬限期內重試改成每秒一次（見 FOREGROUND_GRACE_MS）。
+  // 鎖螢幕前就已經斷了的（down 已經是 true）也先撤掉：下一次失敗再記，頁首才會重新照寬限期等，不沿用鎖之前的計時。
   const onVisible = () => {
-    if (typeof document !== "undefined" && document.visibilityState === "visible") markForeground();
+    if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+    markForeground();
+    setDown(false);
   };
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
   try {
@@ -338,9 +342,12 @@ export async function stream<Req, Resp>(
       }
       if (signal?.aborted) return;
       if (refreshed) continue; // 回到前景自己丟掉的：馬上重連，不等
-      const wait =
-        foregroundGraceLeft() > 0 ? GRACE_RETRY_MS : (RETRY_DELAYS_MS[attempt] ?? RETRY_STEADY_MS);
-      await sleep(wait, signal, true);
+      // 寬限期內每秒試、不算進拉長的次數：寬限期過了從原本的 1、2、5 秒接著拉長，不直接跳到 10 秒一次。
+      if (foregroundGraceLeft() > 0) {
+        await sleep(GRACE_RETRY_MS, signal, true);
+        continue;
+      }
+      await sleep(RETRY_DELAYS_MS[attempt] ?? RETRY_STEADY_MS, signal, true);
       attempt++;
     }
   } finally {
