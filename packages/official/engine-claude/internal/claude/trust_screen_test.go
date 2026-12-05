@@ -19,6 +19,7 @@ func TestIsTrustScreenOnlyRealDialog(t *testing.T) {
 	}{
 		{"trust-folder.txt", true},
 		{"trust-add-dir.txt", true},
+		{"trust-add-dir-337.txt", true},
 		{"trust-quoted.txt", false},
 		{"permission-dialog.txt", false},
 		{"auto-mode-setup-menu.txt", false},
@@ -42,6 +43,7 @@ func TestQuotedTrustTextNotConfirmDialog(t *testing.T) {
 // cursorOnYes：把信任框的游標從 No, exit 移到 Yes（主人在終端機按過 ↓ 的樣子）。
 func cursorOnYes(screen string) string {
 	screen = strings.Replace(screen, "❯ No, exit", "  No, exit", 1)
+	screen = strings.Replace(screen, "❯ No, start without it", "  No, start without it", 1)
 	screen = strings.Replace(screen, "  Yes, I trust", "❯ Yes, I trust", 1)
 	return strings.Replace(screen, "  Yes, add it", "❯ Yes, add it", 1)
 }
@@ -184,6 +186,78 @@ func promptsOf(t *testing.T, v *engEnv) []sdk.BootPrompt {
 		t.Fatal(err)
 	}
 	return list.Prompts
+}
+
+// 2.1.337：--add-dir 的框把 No 改寫成「No, start without it」、footer 改成 Esc to exit。整台的秘書卡在啟動中 17 小時
+// （2026-12-05 mini），因為只認「No, exit」：設定裡列的資料夾照樣替她按 Yes，游標在 Yes 只按 Enter。
+func TestAddDir337ListedAutoTrusted(t *testing.T) {
+	screen := readScreen(t, "trust-add-dir-337.txt")
+	if got := trustDir(screen); got != "/tmp/hg-spike/run/extra" {
+		t.Fatalf("要認出問的資料夾：%q", got)
+	}
+	if onYes, ok := trustCursor(cursorOnYes(screen)); !ok || !onYes {
+		t.Fatalf("游標在 Yes：onYes=%v ok=%v", onYes, ok)
+	}
+	v := newEngEnv(t)
+	repo := t.TempDir()
+	listedRepo(t, v, repo)
+	v.start("code", nil)
+	v.tmux.setScreen("code", strings.Replace(screen, "/tmp/hg-spike/run/extra", repo, 1))
+	v.e.scanBoot("code", true)
+	if keys := keysOf(v); !reflect.DeepEqual(keys, []string{"Down", "Enter"}) {
+		t.Fatalf("要替她按 ↓＋Enter：%v", keys)
+	}
+}
+
+// 平台下次再改字（選項、標題、說明句都換了寫法）：看框的樣子認——標題問資料夾、No／Yes 兩項——一樣認得、照樣只替設定裡列的按。
+func TestTrustDialogNewWordingStillRecognised(t *testing.T) {
+	reworded := strings.NewReplacer(
+		"Adding a new directory:", "Adding directories to this session:",
+		"This session hasn't worked here before. Is this a directory you created or one you trust?", "Claude has not been used in this folder yet. Do you want to allow it?",
+		"❯ No, start without it", "❯ No, continue without it",
+		"  Yes, add it", "  Yes, allow this directory",
+	).Replace(readScreen(t, "trust-add-dir-337.txt"))
+	if !strings.Contains(reworded, "No, continue without it") || !strings.Contains(reworded, "Adding directories to this session:") {
+		t.Fatalf("樣本沒換到：%s", reworded)
+	}
+	if !isTrustScreen(reworded) {
+		t.Fatal("換了寫法的信任框要認得")
+	}
+	if got := trustDir(reworded); got != "/tmp/hg-spike/run/extra" {
+		t.Fatalf("換了說明句也要認出資料夾：%q", got)
+	}
+	// 標題不是問資料夾的（例如別的平台選單剛好是 No／Yes 兩項）不算信任框。
+	other := strings.Replace(reworded, "Adding directories to this session:", "Send usage data to improve Claude?", 1)
+	if isTrustScreen(other) {
+		t.Fatal("沒有問資料夾的標題，不能當成信任框")
+	}
+	v := newEngEnv(t)
+	repo := t.TempDir()
+	listedRepo(t, v, repo)
+	v.start("code", nil)
+	v.tmux.setScreen("code", strings.Replace(reworded, "/tmp/hg-spike/run/extra", repo, 1))
+	v.e.scanBoot("code", true)
+	if keys := keysOf(v); !reflect.DeepEqual(keys, []string{"Down", "Enter"}) {
+		t.Fatalf("設定裡列的要替她按：%v", keys)
+	}
+	v2 := newEngEnv(t)
+	v2.start("code", nil)
+	v2.tmux.setScreen("code", strings.Replace(reworded, "/tmp/hg-spike/run/extra", t.TempDir(), 1))
+	v2.e.scanBoot("code", true)
+	if keys := keysOf(v2); len(keys) != 0 {
+		t.Fatalf("沒列的不按：%v", keys)
+	}
+	if p := promptsOf(t, v2); len(p) != 1 || !strings.Contains(p[0].Title, "不在你的設定裡") {
+		t.Fatalf("沒列的要問主人：%+v", p)
+	}
+}
+
+// 認不出的格式（選項帶編號）不再只限「No, exit」：2.1.337 那種 No 也一樣通知主人、不按。
+func TestLooseTrustAnyNoOption(t *testing.T) {
+	numbered := strings.NewReplacer("❯ No, start without it", "❯ 1. No, start without it", "  Yes, add it", "  2. Yes, add it").Replace(readScreen(t, "trust-add-dir-337.txt"))
+	if isTrustScreen(numbered) || !looseTrustScreen(numbered) {
+		t.Fatalf("帶編號的對不上嚴格格式，但要當成像信任框：strict=%v loose=%v", isTrustScreen(numbered), looseTrustScreen(numbered))
+	}
 }
 
 // DEV-162：設定檔 additionalDirectories 列的資料夾，引擎替主人按 Yes，不登記給看板。
@@ -372,5 +446,80 @@ func TestTrustDialogInUnknownFormatOnlyTellsOwner(t *testing.T) {
 	v.e.scanBoot("code", true)
 	if p := promptsOf(t, v); len(p) != 0 {
 		t.Fatalf("框不在了要撤掉：%+v", p)
+	}
+}
+
+// 畫面上沒有橫線：框的範圍分不出來，對話區引用的「Adding a new directory:」不能讓底下別種 No／Yes 框被當成信任框按下去。
+func TestTrustHeaderOnlyInsideBox(t *testing.T) {
+	repo := t.TempDir()
+	quote := "⏺ 剛剛跳的框長這樣：\n Adding a new directory:\n " + repo + "\n This session hasn't worked here before. Is this a directory you created or one you trust?\n"
+	noRule := quote + "\n ❯ No, not now\n   Yes, enable it\n Enter to confirm · Esc to cancel\n"
+	if isTrustScreen(noRule) || trustDir(noRule) != "" {
+		t.Fatalf("沒有橫線不算信任框：strict=%v dir=%q", isTrustScreen(noRule), trustDir(noRule))
+	}
+	// 錄過的選項、但框裡的標題沒錄過：引用在橫線上面的資料夾不是框在問的，不能拿來自動按。
+	boxed := quote + fakeRule + "\n Something else entirely:\n /Users/someone/Secret\n Pick one of the two.\n ❯ No, exit\n   Yes, add it\n Enter to confirm · Esc to cancel\n"
+	if !isTrustScreen(boxed) {
+		t.Fatal("錄過的選項照樣認得是信任框")
+	}
+	if got := trustDir(boxed); got != "" {
+		t.Fatalf("框裡沒有認得的標題，資料夾要認不出來：%q", got)
+	}
+	for _, s := range []string{noRule, boxed} {
+		v := newEngEnv(t)
+		listedRepo(t, v, repo)
+		v.start("code", nil)
+		v.tmux.setScreen("code", s)
+		v.e.scanBoot("code", true)
+		if keys := keysOf(v); len(keys) != 0 {
+			t.Fatalf("不能替她按：%v\n%s", keys, s)
+		}
+	}
+}
+
+// 備援不把改檔確認框、計畫確認框當成信任框（選項有「No, …」、內容剛好有 trust 字樣）。
+func TestLooseTrustIgnoresOtherNoDialogs(t *testing.T) {
+	edit := fakeRule + "\n Edit file\n screens.go\n 12 + // trust the folder only when listed\n Do you want to make this edit to screens.go?\n" +
+		" ❯ 1. Yes\n   2. Yes, allow all edits during this session (shift+tab)\n   3. No, and tell Claude what to do differently (esc)\n"
+	plan := fakeRule + "\n Ready to code?\n Here is the plan: trust only listed folders.\n Would you like to proceed?\n" +
+		" ❯ 1. Yes, and auto-accept edits\n   2. Yes, and manually approve edits\n   3. No, keep planning\n"
+	for name, s := range map[string]string{"改檔確認框": edit, "計畫確認框": plan} {
+		if looseTrustScreen(s) {
+			t.Errorf("%s不是信任框", name)
+		}
+	}
+}
+
+// 資料夾名有空白、在空白處折行：後半看起來像一句話也不當說明句。
+func TestTrustDirWrappedAtSpaceIsUnknown(t *testing.T) {
+	s := strings.NewReplacer("/tmp/hg-spike/run/extra", "/tmp/notes from",
+		"This session hasn't worked here before. Is this a directory you created or one you trust?", "my old mac and the rest.").
+		Replace(readScreen(t, "trust-add-dir-337.txt"))
+	if got := trustDir(s); got != "" {
+		t.Fatalf("可能被折行，要認不出來：%q", got)
+	}
+}
+
+// 2.1.337 的框：游標在 Yes 自動只按 Enter；主人選「不信任」只按 Enter（停在 No 那一項）。
+func TestAddDir337CursorAndOwnerExit(t *testing.T) {
+	screen := readScreen(t, "trust-add-dir-337.txt")
+	v := newEngEnv(t)
+	repo := t.TempDir()
+	listedRepo(t, v, repo)
+	v.start("code", nil)
+	v.tmux.setScreen("code", cursorOnYes(strings.Replace(screen, "/tmp/hg-spike/run/extra", repo, 1)))
+	v.e.scanBoot("code", true)
+	if keys := keysOf(v); !reflect.DeepEqual(keys, []string{"Enter"}) {
+		t.Fatalf("游標在 Yes 只按 Enter：%v", keys)
+	}
+	v2 := newEngEnv(t)
+	v2.tmux.setScreen("code", screen)
+	v2.start("code", nil)
+	v2.e.Wait()
+	if _, err := v2.e.AnswerBootPrompt(context.Background(), &sdk.EngineAnswerBootPromptRequest{ID: "code#trust", Choice: bootChoiceExit}); err != nil {
+		t.Fatal(err)
+	}
+	if keys := keysOf(v2); !reflect.DeepEqual(keys, []string{"Enter"}) {
+		t.Fatalf("選不信任只按 Enter：%v", keys)
 	}
 }

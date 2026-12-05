@@ -39,7 +39,7 @@ const (
 // 啟動對話框的選項（信任＝Down、Enter；預設選項是離開，所以離開只要 Enter）。
 const (
 	bootChoiceTrust = "信任這個資料夾"
-	bootChoiceExit  = "不信任（離開）"
+	bootChoiceExit  = "不信任" // 工作資料夾的框選 No 會離開；--add-dir 的框（2.1.337 起）選 No 是不加這個資料夾照樣啟動
 )
 
 var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -1469,7 +1469,7 @@ func (e *Engine) AnswerBootPrompt(_ context.Context, req *sdk.EngineAnswerBootPr
 		e.mu.Unlock()
 		return nil, notFound("這個啟動對話框已經不在了")
 	}
-	// 照游標現在停的位置按：預設停在 No, exit；主人在終端機按過 ↓ 就停在 Yes，這時再按 ↓ 會選錯。
+	// 照游標現在停的位置按：預設停在 No 那一項；主人在終端機按過 ↓ 就停在 Yes，這時再按 ↓ 會選錯。
 	var keys []string
 	switch {
 	case req.Choice == bootChoiceTrust && !onYes:

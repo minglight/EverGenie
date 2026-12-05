@@ -16,14 +16,16 @@ import (
 
 // trustYesOptions：信任框第二個選項的寫法。工作資料夾第一次啟動是「Yes, I trust this folder」（trust-folder.txt）；
 // 2.1.326 起 --add-dir 帶進沒用過的資料夾另外跳「Adding a new directory」，選項是「Yes, add it」（trust-add-dir.txt）。
-// 兩種都是第一項 No, exit、第二項 Yes，答法一樣（↓＋Enter）。
+// 兩種都是第一項 No、第二項 Yes，答法一樣（↓＋Enter）。2.1.337 起 --add-dir 那個框的 No 改寫成「No, start without it」
+// （footer 也從 Esc to cancel 變 Esc to exit，trust-add-dir-337.txt）：平台每次改一點字就認不得、整台的秘書卡在啟動中，
+// 所以 trustCursor 不再只認寫死的字，改看框的樣子（標題問資料夾＋No、Yes 兩項），見 trustCursor。
 var trustYesOptions = map[string]bool{"Yes, I trust this folder": true, "Yes, add it": true}
 
-// isTrustScreen：啟動時的信任對話框（預設選項是 No, exit）。
-// 只認畫面最底下、一行一行長成對話框的樣子：最後幾行裡有「Enter to confirm」那一行，緊接在它上面是 No, exit、Yes 兩項。
+// isTrustScreen：啟動時的信任對話框（預設選項是 No 那一項）。
+// 只認畫面最底下、一行一行長成對話框的樣子：最後幾行裡有「Enter to confirm」那一行，緊接在它上面是 No、Yes 兩項。
 // 對話區引用到這些字（秘書在回覆裡說明這個框，底下還有輸入框）不算：以前只要整個畫面有關鍵字就算，
 // 秘書引用了「trust this folder」「No, exit」就被當成卡住，主人在看板按了只會把 ↓＋Enter 打進她的輸入框。
-// 格式照 2.1.309（trust-folder.txt）與 2.1.326（trust-add-dir.txt）錄的樣本，換版本對不上要重錄。
+// 格式照 2.1.309（trust-folder.txt）、2.1.326（trust-add-dir.txt）、2.1.337（trust-add-dir-337.txt）錄的樣本，換版本要重錄一份。
 func isTrustScreen(screen string) bool {
 	_, ok := trustCursor(screen)
 	return ok
@@ -47,7 +49,15 @@ func trustCursor(screen string) (onYes bool, ok bool) {
 		noCur, yesCur := strings.HasPrefix(no, "❯"), strings.HasPrefix(yes, "❯")
 		no = strings.TrimSpace(strings.TrimPrefix(no, "❯"))
 		yes = strings.TrimSpace(strings.TrimPrefix(yes, "❯"))
-		if no != "No, exit" || !trustYesOptions[yes] || noCur == yesCur {
+		if noCur == yesCur {
+			return false, false
+		}
+		// 錄過的寫法直接認；沒錄過的（平台改了字）要 No、Yes 開頭，而且框裡有問資料夾的標題才算（權限確認框的選項有編號，
+		// 標題也不一樣，不會被當成信任框）。
+		if no == "No, exit" && trustYesOptions[yes] {
+			return yesCur, true
+		}
+		if !isNoLabel(no) || !isYesLabel(yes) || !hasTrustHeader(lines[:i-2]) {
 			return false, false
 		}
 		return yesCur, true
@@ -56,12 +66,15 @@ func trustCursor(screen string) (onYes bool, ok bool) {
 }
 
 // looseTrustScreen：畫面看起來是信任框、但跟 isTrustScreen 認得的格式對不上（平台改了選項的寫法，例如加了編號）：
-// 有「No, exit」、有「trust」或「Adding a new directory」、而且沒有輸入框（對話區引用這些字時底下有輸入框）。
+// 有 No 開頭的選項行、而且沒有輸入框（對話區引用這些字時底下有輸入框），再加上二擇一：
+// 框裡有問資料夾的標題（isTrustHeader），或選項正好是「No, exit」而且看得到「trust」。
+// 只認「No, …」加任意「trust」會把改檔確認框（「3. No, and tell Claude what to do differently」、diff 裡有 trust 字樣）、
+// 計畫確認框（「No, keep planning」）都當成信任框，看板就一直誤報。
 // 只用來「不要往裡面貼字」和「讓主人知道」，絕不拿來按鍵。
-// 只看畫面最底下那一段（looseTrustTail 行非空行）、而且「No, exit」要自己是一個選項行；畫面是認得的別種框
+// 只看畫面最底下那一段（looseTrustTail 行非空行）、而且 No 那一項要自己是一個選項行；畫面是認得的別種框
 // （權限確認、選擇題、清單裡的平台選單）就不算——那些框開著時也沒有輸入框，對話區提到信任框的字不能把它們蓋掉。
 func looseTrustScreen(screen string) bool {
-	if isTrustScreen(screen) || !strings.Contains(screen, "No, exit") {
+	if isTrustScreen(screen) {
 		return false
 	}
 	if strings.Contains(screen, "Do you want to proceed?") || findBlocker(screen) != nil {
@@ -82,18 +95,52 @@ func looseTrustScreen(screen string) bool {
 	if len(tail) > looseTrustTail {
 		tail = tail[len(tail)-looseTrustTail:]
 	}
-	option, keyword := false, false
+	option, exit, header, trust := false, false, false, false
 	for _, l := range tail {
 		option = option || looseNoExit.MatchString(l)
-		keyword = keyword || strings.Contains(strings.ToLower(l), "trust") || strings.Contains(l, "Adding a new directory")
+		exit = exit || looseNoExitOld.MatchString(l)
+		header = header || isTrustHeader(l)
+		trust = trust || strings.Contains(strings.ToLower(l), "trust")
 	}
-	return option && keyword
+	return option && (header || exit && trust)
 }
 
 const looseTrustTail = 14
 
-// looseNoExit：「No, exit」自己一行（前面可以有游標、編號）。
-var looseNoExit = regexp.MustCompile(`^(` + dialogCursor + `)?\s*(\d+[.)]\s*)?No, exit$`)
+// looseNoExit：No 那一項自己一行（「No」或「No, …」，前面可以有游標、編號；2.1.337 起是「No, start without it」）。
+var looseNoExit = regexp.MustCompile(`^(` + dialogCursor + `)?\s*(\d+[.)]\s*)?No(, .+)?$`)
+
+// looseNoExitOld：2.1.326 以前的「No, exit」自己一行（前面可以有游標、編號）。
+var looseNoExitOld = regexp.MustCompile(`^(` + dialogCursor + `)?\s*(\d+[.)]\s*)?No, exit$`)
+
+// isNoLabel／isYesLabel：信任框選項的開頭（去掉游標之後；有編號的不算，那是別種框或沒錄過的格式）。
+func isNoLabel(l string) bool  { return l == "No" || strings.HasPrefix(l, "No, ") }
+func isYesLabel(l string) bool { return l == "Yes" || strings.HasPrefix(l, "Yes, ") }
+
+// trustHeaderLoose：沒錄過的信任框標題（例「Adding new directories:」）：一行、冒號結尾、講的是工作區、資料夾。
+var trustHeaderLoose = regexp.MustCompile(`(?i)^(accessing|adding|add|trust)\b.*\b(workspace|director(y|ies)|folders?)\b.*:$`)
+
+// isTrustHeader：這一行（已去掉前後空白）是信任框的標題。
+func isTrustHeader(l string) bool {
+	return slices.Contains(trustHeaders, l) || trustHeaderLoose.MatchString(l)
+}
+
+// hasTrustHeader：最後一條橫線之後（就是這個框裡）有信任框的標題。畫面上沒有橫線就不算：
+// 框的範圍分不出來，往上掃會掃到對話區引用的「Adding a new directory:」，把底下別種 No／Yes 框當成信任框按下去。
+func hasTrustHeader(lines []string) bool {
+	r := lastRule(lines)
+	return r >= 0 && slices.ContainsFunc(lines[r+1:], isTrustHeader)
+}
+
+// lastRule：最後一條整行都是橫線的行（信任框的上緣）；沒有回 -1。lines 已去掉前後空白、沒有空行。
+func lastRule(lines []string) int {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.Trim(lines[i], "─") == "" {
+			return i
+		}
+	}
+	return -1
+}
 
 // isConfirmDialog：畫面上有等著人按的確認框。這時送 Enter 可能變成「允許」或「離開」。
 func isConfirmDialog(screen string) bool {
@@ -362,33 +409,41 @@ var trustDirNext = []string{"Quick safety check", "This session hasn't"}
 // trustDir：信任框問的是哪個資料夾（標題下一個非空行）；認不出來回空字串（之後一律交給主人回答，不自動按）。
 // 只在 isTrustScreen 為真時用。半截路徑可能剛好切在列過的資料夾結尾（列 /a/b、實際 /a/bcd），所以這些都當認不出來：
 // 下一行不是說明句（被折行）、有省略號（被截斷）、長度碰到框的寬度（最上面那條橫線，可能被切）。
+// 只在最後一條橫線之後（框裡）找標題：對話區引用的信任框字樣上面的資料夾不是框真的在問的；沒有橫線就認不出來。
 func trustDir(screen string) string {
 	var lines []string
-	width := 0
 	for _, l := range strings.Split(screen, "\n") {
-		t := strings.TrimSpace(l)
-		if t == "" {
-			continue
+		if t := strings.TrimSpace(l); t != "" {
+			lines = append(lines, t)
 		}
-		if strings.Trim(t, "─") == "" {
-			width = utf8.RuneCountInString(t)
-		}
-		lines = append(lines, t)
 	}
-	for i := len(lines) - 3; i >= 0; i-- {
-		if !slices.Contains(trustHeaders, lines[i]) {
+	r := lastRule(lines)
+	if r < 0 {
+		return ""
+	}
+	width := utf8.RuneCountInString(lines[r])
+	for i := len(lines) - 3; i > r; i-- {
+		if !isTrustHeader(lines[i]) {
 			continue
 		}
 		dir, next := lines[i+1], lines[i+2]
 		ok := filepath.IsAbs(dir) && !strings.Contains(dir, "…") && !strings.Contains(dir, "...") &&
 			(width == 0 || utf8.RuneCountInString(dir) < width-2)
-		ok = ok && slices.ContainsFunc(trustDirNext, func(p string) bool { return strings.HasPrefix(next, p) })
+		// 沒錄過的說明句只在路徑沒有空白時採用：資料夾名有空白、在空白處折行，後半可能長得像一句話。
+		ok = ok && (slices.ContainsFunc(trustDirNext, func(p string) bool { return strings.HasPrefix(next, p) }) ||
+			!strings.Contains(dir, " ") && isSentence(next))
 		if !ok {
 			return ""
 		}
 		return filepath.Clean(dir)
 	}
 	return ""
+}
+
+// isSentence：路徑下一行是沒錄過的說明句（平台改了寫法），不是折行的路徑後半：至少四個字、句號或問號結尾、第一個字沒有斜線。
+func isSentence(l string) bool {
+	words := strings.Fields(l)
+	return len(words) >= 4 && !strings.Contains(words[0], "/") && strings.ContainsAny(l[len(l)-1:], ".?")
 }
 
 // dirListed：dir 是主人設定裡本來就列的資料夾（或在它底下）。listed 要是乾淨的絕對路徑。

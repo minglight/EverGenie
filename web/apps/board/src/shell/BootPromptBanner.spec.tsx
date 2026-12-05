@@ -46,7 +46,7 @@ describe("BootPromptBanner", () => {
         session: "admin",
         agent_name: "輝夜",
         title: "要信任它嗎？",
-        choices: ["信任這個資料夾", "不信任（離開）"],
+        choices: ["信任這個資料夾", "不信任"],
       },
     ];
     mount();
