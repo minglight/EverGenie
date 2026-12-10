@@ -162,3 +162,22 @@ func TestHealthMarksSecretaryStuckStarting(t *testing.T) {
 		t.Fatalf("code = %+v", b)
 	}
 }
+
+// 同一位秘書一個對話卡在啟動中、另一個話送不進去：照「話送不進去」寫，則數不會不見、分鐘取最久的。
+func TestHealthStuckMixedStartingAndQueued(t *testing.T) {
+	m := New(Deps{Roster: healthRoster(), Sessions: stuckSessions{
+		fakeSessions: fakeSessions{list: []*sdk.Session{
+			{Name: "code", Agent: "code", Kind: sdk.SessionKindResident, State: sdk.SessionStateStarting},
+			{Name: "life", Agent: "life", Kind: sdk.SessionKindResident, State: sdk.SessionStateIdle},
+		}},
+		stuck: []platform.SessionStuck{
+			{Name: "code", Agent: "code", Minutes: 6, Starting: true},
+			{Name: "code-dev-1", Agent: "code", Count: 2, Minutes: 25},
+		},
+	}})
+	consume(t, m, stubChecks(pushCheck(app.StatusOK, "2 台裝置")))
+	items := healthOf(t, m)
+	if b := items[3]; b.Ok || b.Detail != "有 2 則話送不進去，已經等了 25 分鐘；請重開她的對話" {
+		t.Fatalf("code = %+v", b)
+	}
+}

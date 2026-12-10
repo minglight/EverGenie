@@ -211,7 +211,7 @@ func hasSwitchPrompt(screen string) bool {
 		t := strings.TrimSpace(l)
 		matched := false
 		for _, p := range switchPrompts {
-			if strings.HasPrefix(t, p) {
+			if hasPrefixFold(t, p) { // 不分大小寫，ECL-71
 				matched = true
 			}
 		}

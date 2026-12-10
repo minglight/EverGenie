@@ -274,10 +274,11 @@ type questionDialog struct {
 	tabs    bool
 }
 
-const (
-	questionType = "Type something" // 2.1.341 以前是「Type something.」，之後是「Type something else」：比開頭
-	questionChat = "Chat about this"
-)
+const questionChat = "Chat about this"
+
+// questionTypes：自己打字的那一項，2.1.341 以前是「Type something.」，之後是「Type something else」。逐字比（不分大小寫），
+// 模型自己出的「Type something custom」這種選項不算。
+var questionTypes = []string{"Type something.", "Type something else"}
 
 // questionFooters：選擇題最後一行（跟「↑/↓」同一行）。游標停在打字那一項時是 submit（2.1.341，question-dialog-typed-341.txt）。
 var questionFooters = []string{"Enter to select", "Enter to submit"}
@@ -286,7 +287,15 @@ var questionFooters = []string{"Enter to select", "Enter to submit"}
 var questionHeader = regexp.MustCompile(`(?i)^\s*Ask(\s+·\s+|\s{2,})\S`)
 
 // isTypeLabel：自己打字的那一項（「Type something.」「Type something else」）。
-func isTypeLabel(label string) bool { return hasPrefixFold(label, questionType) }
+func isTypeLabel(label string) bool {
+	return slices.ContainsFunc(questionTypes, func(t string) bool { return equalFold(label, t) })
+}
+
+// isRuleLine：一整行都是橫線（框的上緣）。
+func isRuleLine(l string) bool {
+	t := strings.TrimSpace(l)
+	return t != "" && strings.Trim(t, "─") == ""
+}
 
 // isQuestionFooter：這一行是選擇題的最後一行。
 func isQuestionFooter(l string) bool {
@@ -337,10 +346,15 @@ func parseQuestionDialog(screen string) (questionDialog, bool) {
 	if first < 0 {
 		return questionDialog{}, false
 	}
+	// 小標在選擇題框裡：往上找到框的上緣（一整行橫線）就停，對話區裡像小標的字（TodoWrite 的 ☐、「Ask  …」）不算。
 	top := -1
 	for i := first; i >= 0; i-- {
-		if l := beforeSidePane(lines[i]); strings.ContainsAny(l, "☐☒✔") || questionHeader.MatchString(l) {
+		l := beforeSidePane(lines[i])
+		if strings.ContainsAny(l, "☐☒✔") || questionHeader.MatchString(l) {
 			top = i
+			break
+		}
+		if isRuleLine(l) {
 			break
 		}
 	}

@@ -87,7 +87,7 @@ func (m *Module) Health(ctx context.Context) (*sdk.WebGetHealthResponse, error) 
 				if cur.Minutes > s.Minutes {
 					s.Minutes = cur.Minutes
 				}
-				s.Starting = s.Starting || cur.Starting
+				s.Starting = s.Starting && cur.Starting // 她的對話都卡在啟動中才這樣寫；混著的照「話送不進去」寫，則數才不會不見
 			}
 			stuck[s.Agent] = s
 		}

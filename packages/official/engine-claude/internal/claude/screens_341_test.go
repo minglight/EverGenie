@@ -136,8 +136,38 @@ func TestQuestion341Typed(t *testing.T) {
 		t.Fatalf("要看得出字進了第 3 項：%+v", d)
 	}
 	before, _ := parseQuestionDialog(readScreen(t, "question-dialog-341.txt"))
-	if typedInto(before, 3, "gamma delta") {
+	// 主人打的字剛好以「Type som」開頭：還沒打字時那一行就是「Type something else」，不能當成字進去了。
+	if typedInto(before, 3, "Type something else please") {
 		t.Fatal("還沒打字（Type something else）不能算打進去了")
+	}
+}
+
+// 打字那一項逐字比：模型自己出的「Type something custom」是一般選項，不是自己打字。
+func TestTypeLabelIsExact(t *testing.T) {
+	for _, l := range []string{"Type something.", "Type something else", "type something else"} {
+		if !isTypeLabel(l) {
+			t.Errorf("%q 是打字那一項", l)
+		}
+	}
+	for _, l := range []string{"Type something custom", "Type something", "Typed"} {
+		if isTypeLabel(l) {
+			t.Errorf("%q 不是打字那一項", l)
+		}
+	}
+}
+
+// 選擇題的小標要在框裡：框上緣（整行橫線）上面的對話區有一行像小標的字，底下是別種「enter to select」選單，不能當成選擇題。
+func TestQuestionHeaderNotAboveBoxRule(t *testing.T) {
+	screen := "⏺ 排程表：\n  Ask  Who   When\n  ☐ 寫測試\n────────────────────────────────────────\n  Ready to code?\n  ❯ 1. Yes\n    2. No\n\n  ↑/↓ to navigate · enter to select · esc to cancel\n"
+	if d, ok := parseQuestionDialog(screen); ok {
+		t.Fatalf("框外的字不是選擇題的小標：%+v", d)
+	}
+}
+
+// 換模型時平台問的那一題改成小寫也認得（ECL-71）。
+func TestSwitchPromptLowercase(t *testing.T) {
+	if !hasSwitchPrompt("  switch model?\n  ❯ 1. Yes\n    2. No\n") {
+		t.Fatal("小寫的「switch model?」也要認得")
 	}
 }
 
