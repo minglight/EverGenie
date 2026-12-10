@@ -319,3 +319,58 @@ func TestFirstPassAfterStartTellsWhoIsStillStuck(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 }
+
+// 卡在啟動中（DEV-169）：開了之後一直沒準備好（2.1.341 的確認框認不出來，畫面停在那裡）。沒有話排著也要報：
+// 滿 StartingStuckAfter 發一次（帶 starting、從開始啟動算的分鐘數），同一次不重複；健檢查得到；準備好了發「通了」。
+func TestStartingTooLongIsReportedEvenWithoutQueuedMessages(t *testing.T) {
+	f := dispatchSetup(t)
+	events := stuckEvents(t, f)
+	f.m.mu.Lock()
+	f.m.setState(f.m.entries["work"], sdk.SessionStateStarting, f.h.Clock.Now())
+	f.m.mu.Unlock()
+	f.tickEvery(time.Minute, StartingStuckAfter-time.Minute)
+	notStuck(t, f, events) // 還沒到門檻
+	f.tickEvery(time.Minute, time.Minute)
+	p := nextStuckEvent(t, events, platform.TopicSessionStuck)
+	if p["name"] != "work" || p["agent"] != "work" || p["starting"] != true || p["count"] != 0 || p["minutes"] != 5 {
+		t.Fatalf("事件要帶哪位秘書、卡在啟動中、多久：%+v", p)
+	}
+	f.tickEvery(time.Minute, 10*time.Minute)
+	noStuckEvent(t, events) // 同一次只發一次
+	got := f.m.Stuck(context.Background())
+	if len(got) != 1 || got[0].Name != "work" || !got[0].Starting || got[0].Minutes != 15 {
+		t.Fatalf("健檢要查得到卡在啟動中的：%+v", got)
+	}
+	f.event(t, sdk.EngineEvent{Session: "work", Type: sdk.EngineEventTypeSessionStarted})
+	f.tick()
+	p = nextStuckEvent(t, events, platform.TopicSessionUnstuck)
+	if p["name"] != "work" || p["agent"] != "work" {
+		t.Fatalf("準備好了要說是哪位秘書：%+v", p)
+	}
+	if got := f.m.Stuck(context.Background()); len(got) != 0 {
+		t.Fatalf("準備好了就不在清單上：%+v", got)
+	}
+}
+
+// 卡在啟動中、有話排著：count 是排著的幾則（主人才知道有話在等）；正常開機（門檻內就準備好）不報。
+func TestStartingStuckCountsQueuedMessagesAndNormalBootIsQuiet(t *testing.T) {
+	f := dispatchSetup(t)
+	events := stuckEvents(t, f)
+	f.m.mu.Lock()
+	f.m.setState(f.m.entries["work"], sdk.SessionStateStarting, f.h.Clock.Now())
+	f.m.mu.Unlock()
+	f.tickEvery(time.Minute, StartingStuckAfter-2*time.Minute)
+	f.event(t, sdk.EngineEvent{Session: "work", Type: sdk.EngineEventTypeSessionStarted}) // 4 分鐘內準備好：不算
+	f.tickEvery(time.Minute, StartingStuckAfter)
+	notStuck(t, f, events)
+
+	f.m.mu.Lock()
+	f.m.setState(f.m.entries["work"], sdk.SessionStateStarting, f.h.Clock.Now())
+	f.m.mu.Unlock()
+	f.send(t, &sdk.Envelope{From: "code", To: "work", Body: "幫我看一下"})
+	f.tickEvery(time.Minute, StartingStuckAfter)
+	p := nextStuckEvent(t, events, platform.TopicSessionStuck)
+	if p["starting"] != true || p["count"] != 1 {
+		t.Fatalf("要帶排著的話：%+v", p)
+	}
+}

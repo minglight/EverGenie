@@ -49,7 +49,7 @@ Status: DRAFT — 2026-11-02 S8-3 合併 settings、update、doctor、accounts�
 - **DCT-7** — `Routes()` 用 `Mount.Methods: ["doctor"]` 只登記 `system.doctor`；錯誤經 `platform.SDKError`。
 - **DCT-8** — 已廢（2026-11-01）：狀態延遲的樣本與 `sessions.state_latency` 搬到 chat（CHT-4）。
 - **DCT-9** — 看板「系統健康」簡單版 `web.get_health`（`health.go`）：依序「看板」（一定 ok）、「核心服務」（`Deps.Sessions.List` 成功才 ok）、「推播」（直接用 `push` 群組，D-14；核心連不上寫「無法確認」）、每位啟用中的常駐秘書一項（名稱讀 `Deps.Roster`；沒有常駐 session 或空狀態＝「沒有在跑」；不認得的狀態寫「狀態不明」、不秀代碼）。測試 `TestHealthItems`、`TestHealthPushItem`。
-- **DCT-10** — 簡單版的秘書那一項看得出話送不進去（`health.go`，DEV-162）：`Deps.Sessions` 有 `Stuck`（SES-77）時，這位秘書任何一個對話卡著，那一項不 ok，寫「有 N 則話送不進去，已經等了 M 分鐘；請重開她的對話」（幾則是她各對話加起來、多久取最久的，用 session 算好的 `Minutes`，這裡不讀時鐘），蓋過「待命中」。測試 `TestHealthMarksSecretaryWhoseMessagesAreStuck`。
+- **DCT-10** — 簡單版的秘書那一項看得出話送不進去（`health.go`，DEV-162）：`Deps.Sessions` 有 `Stuck`（SES-77）時，這位秘書任何一個對話卡著，那一項不 ok，寫「有 N 則話送不進去，已經等了 M 分鐘；請重開她的對話」（幾則是她各對話加起來、多久取最久的，用 session 算好的 `Minutes`，這裡不讀時鐘），蓋過「待命中」；卡在啟動中（`Starting`，DEV-169）寫「卡在啟動中已經 M 分鐘；請重開她的對話」。測試 `TestHealthMarksSecretaryWhoseMessagesAreStuck`、`TestHealthMarksSecretaryStuckStarting`。
 
 ### system/report（回報問題，DEV-153）
 - **RPT-1** — `evergenie report [--detail] [--out <檔>] [--json] [--home]`（`internal/feature/system/report`）產生回報包：標題＋內文。一般版只有版本、系統版本、健檢結果（每項只有**代號與嚴重度**，不帶說明文字——說明是各檢查自己組的句子，可能有路徑、名字；詳細版才帶遮過的說明）、最近 3 天錯誤的「模組＋標題」與次數。包尾寫「已盡量拿掉私人內容，送出前請自己看一遍」（不說「都不在裡面」：遮蔽是盡量，不是保證）。指令在指令行程裡直接讀家與日誌，服務沒起來也能產生。

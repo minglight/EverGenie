@@ -1425,14 +1425,14 @@ func isOption(q sdk.Question, label string) bool {
 	return false
 }
 
-// typedInto：「Type something.」那一行（編號 n）現在寫的是主人打的字（畫面可能截掉後面，比開頭）；還是「Type something.」不算。
+// typedInto：打字那一行（編號 n）現在寫的是主人打的字（畫面可能截掉後面，比開頭）；還是「Type something…」不算。
 func typedInto(d questionDialog, n int, answer string) bool {
 	head := []rune(strings.ReplaceAll(answer, "\n", " "))
 	if len(head) > 8 {
 		head = head[:8]
 	}
 	label := d.labelOf(n)
-	return label != "" && label != questionType && strings.HasPrefix(label, string(head))
+	return label != "" && !isTypeLabel(label) && strings.HasPrefix(label, string(head))
 }
 
 func (e *Engine) AnswerBootPrompt(_ context.Context, req *sdk.EngineAnswerBootPromptRequest) (*sdk.EngineAnswerBootPromptResponse, error) {

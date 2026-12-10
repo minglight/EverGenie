@@ -1,0 +1,41 @@
+# recorded 2026-12-10 Claude Code 2.1.341 選擇題按了「3. Type something else」、貼上 gamma delta 之後：那一行換成打的字，footer 變成 enter to submit（DEV-169）
+
+ ▐▛███▛█   Claude Code v2.1.341
+▝▜██████▀  Opus 5.5 · Claude Team
+ ▝▝   ▝▝   /tmp/hg-spike/run
+
+
+❯ Use the AskUserQuestion tool once: question "Pick one", header "Pick", options "Alpha" and "Beta". Nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Pick
+
+  Pick one
+    1. Alpha
+       Alpha
+    2. Beta
+       Beta
+  ❯ 3. gamma delta
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel

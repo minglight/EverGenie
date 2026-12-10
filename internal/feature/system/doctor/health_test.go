@@ -146,3 +146,19 @@ func TestHealthMarksSecretaryWhoseMessagesAreStuck(t *testing.T) {
 		t.Fatalf("life = %+v", h)
 	}
 }
+
+// 卡在啟動中的秘書（DEV-169）：寫「卡在啟動中已經 N 分鐘」，不說「0 則話送不進去」。
+func TestHealthMarksSecretaryStuckStarting(t *testing.T) {
+	m := New(Deps{Roster: healthRoster(), Sessions: stuckSessions{
+		fakeSessions: fakeSessions{list: []*sdk.Session{
+			{Name: "code", Agent: "code", Kind: sdk.SessionKindResident, State: sdk.SessionStateStarting},
+			{Name: "life", Agent: "life", Kind: sdk.SessionKindResident, State: sdk.SessionStateIdle},
+		}},
+		stuck: []platform.SessionStuck{{Name: "code", Agent: "code", Minutes: 6, Starting: true}},
+	}})
+	consume(t, m, stubChecks(pushCheck(app.StatusOK, "2 台裝置")))
+	items := healthOf(t, m)
+	if b := items[3]; b.Name != "Builder" || b.Ok || b.Detail != "卡在啟動中已經 6 分鐘；請重開她的對話" {
+		t.Fatalf("code = %+v", b)
+	}
+}

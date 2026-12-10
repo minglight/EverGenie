@@ -18,7 +18,8 @@ import (
 type screenBlocker struct {
 	// label 是給主人看的白話（看板的提示、紀錄檔）。
 	label string
-	// lines：選單由上到下一定有的幾行，各比「那一行去掉前後空白與游標（❯）之後的開頭」；要照順序、擠在 blockerSpan 行以內。
+	// lines：選單由上到下一定有的幾行，各比「那一行去掉前後空白與游標（❯）之後的開頭」（不分大小寫：2.1.341 起 footer
+	// 變成小寫 enter to confirm，DEV-169）；要照順序、擠在 blockerSpan 行以內。
 	lines []string
 	// keys：取消這個選單要按的鍵（照順序）。只放「取消、什麼都不改」的鍵，不替主人選任何選項。
 	keys []string
@@ -54,20 +55,20 @@ func findBlocker(screen string) *blockerAt {
 	lines := strings.Split(screen, "\n")
 	norm := make([]string, len(lines))
 	for i, l := range lines {
-		norm[i] = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), dialogCursor))
+		norm[i] = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), dialogCursor))) // 先轉小寫，比的時候也轉小寫
 	}
 	var at *blockerAt
 	for k := range screenBlockers {
 		want := screenBlockers[k].lines
 		for top := len(norm) - 1; top >= 0; top-- {
-			if !strings.HasPrefix(norm[top], want[0]) {
+			if !strings.HasPrefix(norm[top], strings.ToLower(want[0])) {
 				continue
 			}
 			end, ok := top, true
 			for _, w := range want[1:] {
 				ok = false
 				for j := end + 1; j < len(norm) && j <= top+blockerSpan; j++ {
-					if strings.HasPrefix(norm[j], w) {
+					if strings.HasPrefix(norm[j], strings.ToLower(w)) {
 						end, ok = j, true
 						break
 					}

@@ -87,6 +87,7 @@ func (m *Module) Health(ctx context.Context) (*sdk.WebGetHealthResponse, error) 
 				if cur.Minutes > s.Minutes {
 					s.Minutes = cur.Minutes
 				}
+				s.Starting = s.Starting || cur.Starting
 			}
 			stuck[s.Agent] = s
 		}
@@ -112,6 +113,9 @@ func (m *Module) Health(ctx context.Context) (*sdk.WebGetHealthResponse, error) 
 		item.Detail, item.Ok = sessionPhrase(state)
 		if s, ok := stuck[a.ID]; ok {
 			item.Ok, item.Detail = false, fmt.Sprintf("有 %d 則話送不進去，已經等了 %d 分鐘；請重開她的對話", s.Count, s.Minutes)
+			if s.Starting {
+				item.Detail = fmt.Sprintf("卡在啟動中已經 %d 分鐘；請重開她的對話", s.Minutes)
+			}
 		}
 		items = append(items, item)
 	}

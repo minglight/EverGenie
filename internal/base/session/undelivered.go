@@ -14,10 +14,16 @@ import (
 // 派送器每一輪看一次：先試一次不會傷到東西的自救（把沒有動靜的那一則放掉），還是不通就發事實事件
 // （platform.TopicSessionStuck），要不要通知主人由 notify 決定（法律第 5 條）；健檢用 Stuck 查現況。
 // 不自動重開她的對話、不往她的對話打字。
+// 卡在啟動中（DEV-169）也走同一條：開了 StartingStuckAfter 還沒準備好就報（事件帶 starting），不用等有話排著。
 
 const (
 	// StuckAfter：她待命、話卻排了這麼久還沒送進去（或貼上、收到之後沒有動靜）就算卡住。
 	StuckAfter = 10 * time.Minute
+
+	// StartingStuckAfter：對話停在「啟動中」這麼久就算卡住（DEV-169）。正常開機十幾秒（引擎 Start 時限 30 秒）；
+	// 停這麼久多半是畫面停在平台新出、引擎認不得的框（2.1.341 把確認框的字改成小寫，整台的新對話默默卡住）。
+	// 不管有沒有話排著都報：卡在啟動中的對話收不到任何話，下次平台再改字也不會沒人知道。
+	StartingStuckAfter = 5 * time.Minute
 
 	// stuckRetryReason：貼上之後一直沒有開始，放回排隊重送一次（這一次補送有自救過就不再重送，rescues）。
 	stuckRetryReason = "等了 10 分鐘沒有開始，重新送一次"
@@ -186,6 +192,13 @@ func (m *Module) watchStuck(ctx context.Context, rows []*sdk.Envelope, now time.
 		s := platform.SessionStuck{Name: name, Agent: agent, Count: count, Since: ep.since, Dialog: dialog}
 		current[name] = s
 	}
+	for name, s := range m.startingStuck(now) {
+		if _, already := current[name]; already || m.agentDisabled(ctx, s.Agent) {
+			continue
+		}
+		s.Count = len(bySession[name])
+		current[name] = s
+	}
 	m.stuckMu.Lock()
 	defer m.stuckMu.Unlock()
 	agentStuck := map[string]bool{}
@@ -210,14 +223,39 @@ func (m *Module) watchStuck(ctx context.Context, rows []*sdk.Envelope, now time.
 	for name, s := range current {
 		if _, was := previous[name]; !was {
 			minutes := int(now.Sub(s.Since) / time.Minute)
-			if m.log != nil {
+			if m.log != nil && !s.Starting {
 				m.log.Error("給她的話送不進去", "session", name, "count", s.Count, "minutes", minutes)
 			}
-			out = append(out, stuckChange{platform.TopicSessionStuck, map[string]any{"name": name, "agent": s.Agent, "count": s.Count, "minutes": minutes, "dialog": s.Dialog}})
+			if m.log != nil && s.Starting {
+				m.log.Error("對話卡在啟動中", "session", name, "minutes", minutes)
+			}
+			out = append(out, stuckChange{platform.TopicSessionStuck, map[string]any{"name": name, "agent": s.Agent, "count": s.Count, "minutes": minutes, "dialog": s.Dialog, "starting": s.Starting}})
 		}
 	}
 	m.stuck = current
 	return out, moved
+}
+
+// startingStuck：停在「啟動中」超過 StartingStuckAfter 的對話（DEV-169；dispatch 每一輪，持有 dispatchMu）。
+// 從開始啟動算；核心重開前的那一段不算（同 settled）。核心不碰她的畫面：要不要通知主人由 notify 決定。
+func (m *Module) startingStuck(now time.Time) map[string]platform.SessionStuck {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]platform.SessionStuck{}
+	for name, e := range m.entries {
+		if e == nil || e.session.State != sdk.SessionStateStarting {
+			continue
+		}
+		since := e.session.StateSince
+		if m.bootAt.After(since) {
+			since = m.bootAt
+		}
+		if now.Before(since.Add(StartingStuckAfter)) {
+			continue
+		}
+		out[name] = platform.SessionStuck{Name: name, Agent: e.session.Agent, Since: since, Starting: true}
+	}
+	return out
 }
 
 // markRescued 記下剛替這個對話自救過（持有 dispatchMu）；同一次卡住只記第一次。

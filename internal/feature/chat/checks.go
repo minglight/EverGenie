@@ -34,7 +34,8 @@ type stuckLister interface {
 // stuckFix 是「話送不進去」的下一步（健檢與看板共用同一句）。
 const stuckFix = "到看板打開她的對話，按右上角「⋯」選「重開對話」；還是送不進去，到那台 Mac 打開「" + platform.RescueName + "」照畫面做"
 
-// stuckMessage：「〈秘書〉有 N 則話送不進去，已經等了 M 分鐘」（不是主要對話就寫出是哪個對話）。
+// stuckMessage：「〈秘書〉有 N 則話送不進去，已經等了 M 分鐘」；卡在啟動中是「〈秘書〉卡在啟動中已經 M 分鐘」（DEV-169）
+// （不是主要對話就寫出是哪個對話）。
 func stuckMessage(s platform.SessionStuck) string {
 	who := s.AgentName
 	if who == "" {
@@ -45,6 +46,9 @@ func stuckMessage(s platform.SessionStuck) string {
 	}
 	if s.Name != s.Agent && s.Name != who {
 		who += "（" + s.Name + "）"
+	}
+	if s.Starting {
+		return fmt.Sprintf("%s卡在啟動中已經 %d 分鐘", who, s.Minutes)
 	}
 	return fmt.Sprintf("%s有 %d 則話送不進去，已經等了 %d 分鐘", who, s.Count, s.Minutes)
 }

@@ -138,3 +138,45 @@ func TestStuckAlertsFromBeforeRestartAreRetiredUnlessStillStuck(t *testing.T) {
 		t.Fatalf("都不卡了全部收掉：%+v", ns)
 	}
 }
+
+// 卡在啟動中（DEV-169，事件帶 starting）：標題換成「秘書卡在啟動中」、內文寫多久（有話排著才寫幾則）與下一步；
+// 跟「有話送不進去」算同一種：同一位秘書只留一則，通了一起收掉。
+func TestStuckStartingAlert(t *testing.T) {
+	m, h, _, p := fixture(t)
+	subscriptions(t, h)
+	event(t, m, platform.TopicSessionStuck, map[string]any{"name": "code", "agent": "code", "agent_name": "雅典娜", "count": 0, "minutes": 5, "starting": true})
+	event(t, m, platform.TopicSessionStuck, map[string]any{"name": "code-sec-1", "agent": "code", "agent_name": "雅典娜", "count": 2, "minutes": 12}) // 同一位：不再發
+	event(t, m, platform.TopicSessionStuck, map[string]any{"name": "life", "agent": "life", "agent_name": "阿媞米斯", "count": float64(2), "minutes": float64(7), "starting": true})
+	ns, err := m.List(ctx, nil, "", false)
+	if err != nil || len(ns) != 2 {
+		t.Fatalf("同一位秘書只留一則：%v %+v", err, ns)
+	}
+	for i := range ns {
+		n := &ns[i]
+		if n.Title != "秘書卡在啟動中" || n.Source != "system.alert" || !strings.Contains(n.Context, "重開對話") || !strings.Contains(n.Context, platform.RescueName) {
+			t.Fatalf("標題與下一步：%+v", n)
+		}
+		switch n.Agent {
+		case "code":
+			if !strings.HasPrefix(n.Context, "雅典娜卡在啟動中已經 5 分鐘。") {
+				t.Fatalf("沒有話排著就不寫幾則：%q", n.Context)
+			}
+		case "life":
+			if !strings.HasPrefix(n.Context, "阿媞米斯卡在啟動中已經 7 分鐘，有 2 則話排著。") {
+				t.Fatalf("有話排著要寫幾則：%q", n.Context)
+			}
+		}
+	}
+	if len(p.payloads) != 2 {
+		t.Fatalf("推到手機（每位一次）：%d", len(p.payloads))
+	}
+	event(t, m, platform.TopicSessionUnstuck, map[string]any{"name": "code", "agent": "code", "agent_stuck": false})
+	open, err := m.List(ctx, []sdk.NotificationState{sdk.NotificationStateUnread, sdk.NotificationStateRead}, "", false)
+	if err != nil || len(open) != 1 || open[0].Agent != "life" {
+		t.Fatalf("準備好了那則要收掉、別位留著：%v %+v", err, open)
+	}
+	event(t, m, platform.TopicSessionUnstuck, map[string]any{"reset": true, "agents": []any{}})
+	if open, _ = m.List(ctx, []sdk.NotificationState{sdk.NotificationStateUnread, sdk.NotificationStateRead}, "", false); len(open) != 0 {
+		t.Fatalf("核心重開後名單上沒有就收掉：%+v", open)
+	}
+}

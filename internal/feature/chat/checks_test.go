@@ -167,6 +167,7 @@ func TestStuckCheck(t *testing.T) {
 	m := New(Deps{Sessions: fakeStuck{stuck: []platform.SessionStuck{
 		{Name: "admin", Agent: "admin", AgentName: "輝夜", Count: 3, Minutes: 25},
 		{Name: "code-sec-1", Agent: "code", Count: 1, Minutes: 25},
+		{Name: "life", Agent: "life", AgentName: "阿媞米斯", Minutes: 6, Starting: true},
 	}}})
 	var check *app.Check
 	for _, c := range m.Checks() {
@@ -178,12 +179,15 @@ func TestStuckCheck(t *testing.T) {
 		t.Fatalf("要登記 sessions.stuck：%v", checkNames(m.Checks()))
 	}
 	got := check.RunAll(context.Background())
-	if len(got) != 2 || got[0].Status != app.StatusError || got[0].Message != "輝夜有 3 則話送不進去，已經等了 25 分鐘" ||
+	if len(got) != 3 || got[0].Status != app.StatusError || got[0].Message != "輝夜有 3 則話送不進去，已經等了 25 分鐘" ||
 		!strings.Contains(got[0].Fix, "重開對話") || !strings.Contains(got[0].Fix, platform.RescueName) {
 		t.Fatalf("卡住是紅字，寫出誰、幾則、多久與下一步：%+v", got)
 	}
 	if got[1].Status != app.StatusError || got[1].Message != "code（code-sec-1）有 1 則話送不進去，已經等了 25 分鐘" {
 		t.Fatalf("不是主要對話要寫出是哪個對話：%+v", got[1])
+	}
+	if got[2].Status != app.StatusError || got[2].Message != "阿媞米斯卡在啟動中已經 6 分鐘" {
+		t.Fatalf("卡在啟動中要這樣說（DEV-169）：%+v", got[2])
 	}
 	if got := stuckCheck(context.Background(), fakeStuck{}); len(got) != 1 || got[0].Status != app.StatusOK {
 		t.Fatalf("沒有卡住是綠字：%+v", got)

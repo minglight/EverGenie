@@ -19,7 +19,9 @@ const (
 	// TopicSessionStuck：給這個對話的話送不進去（SES-77，DEV-162）——她待命著（不是在忙、等主人回答、額度用完、停了），
 	//   經核心送的話卻排了 10 分鐘以上；核心有安全動作可做的（放掉沒動靜的那一則重送）已經先試過。payload
 	//   {name, agent, agent_name: 她現在的角色名（讀不到就沒有）, count: 幾則話送不進去, minutes: 已經等了幾分鐘,
-	//    dialog: 引擎說她的畫面開著確認框（bool）}。
+	//    dialog: 引擎說她的畫面開著確認框（bool）, starting: 卡在啟動中（bool，DEV-169）}。
+	//   starting：對話開了 5 分鐘以上還沒準備好（多半停在平台新出、引擎認不得的畫面上），不管有沒有話排著都算；
+	//   count 是排著的話（可能是 0），minutes 從開始啟動算。
 	//   同一次卡住只發一次；通了（TopicSessionUnstuck）之後再卡才再發。
 	TopicSessionStuck = "session.stuck"
 	// TopicSessionUnstuck：報過 TopicSessionStuck 的對話通了（有一則話真的進去了，或排著的話清空了）。payload
@@ -38,4 +40,5 @@ type SessionStuck struct {
 	Since     time.Time // 從什麼時候開始等
 	Minutes   int       // 已經等了幾分鐘（session 的時鐘算的）
 	Dialog    bool      // 引擎說她的畫面開著確認框
+	Starting  bool      // 卡在啟動中：開了 StartingStuckAfter 還沒準備好（DEV-169）
 }

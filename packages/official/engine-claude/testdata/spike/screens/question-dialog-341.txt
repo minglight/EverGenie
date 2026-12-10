@@ -1,0 +1,41 @@
+# recorded 2026-12-10 Claude Code 2.1.341 選擇題（一題）：小標從「☐ 小標」改成「Ask · 小標」，打字那項改成 Type something else、沒有 Chat about this，footer 小寫（DEV-169）
+
+ ▐▛███▛█   Claude Code v2.1.341
+▝▜██████▀  Opus 5.5 · Claude Team
+ ▝▝   ▝▝   /tmp/hg-spike/run
+
+
+❯ Use the Bash tool to run exactly: touch spike-a.txt   (nothing else, no explanation)
+
+  Did not run 1 call
+  ⎿  $ touch spike-a.txt
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ Use the AskUserQuestion tool once: question "Pick one", header "Pick", options "Alpha" and "Beta". Nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Pick
+
+  Pick one
+  ❯ 1. Alpha
+       Alpha
+    2. Beta
+       Beta
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

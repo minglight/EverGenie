@@ -13,19 +13,38 @@ import (
 // 畫面辨識只有三個用途（ECL-N3）：啟動時的信任資料夾對話框、送 Enter 前的確認框檢查、
 // 逾時後替主人在原生確認框或選擇題上按（ECL-37、ECL-58）。
 // 關鍵字來自 testdata/spike/screens；其他畫面（Remote Control 已啟用等）都不算。
+//
+// 平台的畫面字一律不分大小寫比（DEV-169）：2.1.341 把 footer 從「Enter to confirm · Esc to cancel」改成小寫
+// 「enter to confirm · esc to cancel」，只認大寫的話信任框認不出來、新對話全卡在啟動中。比對平台的字都經過
+// hasPrefixFold／containsFold／equalFold，不要直接用 strings.HasPrefix／Contains／==。
+
+// hasPrefixFold：s 以 prefix 開頭（不分大小寫）。
+func hasPrefixFold(s, prefix string) bool {
+	return strings.HasPrefix(strings.ToLower(s), strings.ToLower(prefix))
+}
+
+// containsFold：s 裡有 sub（不分大小寫）。
+func containsFold(s, sub string) bool {
+	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
+}
+
+// equalFold：兩段字一樣（不分大小寫）。
+func equalFold(a, b string) bool { return strings.EqualFold(a, b) }
 
 // trustYesOptions：信任框第二個選項的寫法。工作資料夾第一次啟動是「Yes, I trust this folder」（trust-folder.txt）；
 // 2.1.326 起 --add-dir 帶進沒用過的資料夾另外跳「Adding a new directory」，選項是「Yes, add it」（trust-add-dir.txt）。
 // 兩種都是第一項 No、第二項 Yes，答法一樣（↓＋Enter）。2.1.337 起 --add-dir 那個框的 No 改寫成「No, start without it」
 // （footer 也從 Esc to cancel 變 Esc to exit，trust-add-dir-337.txt）：平台每次改一點字就認不得、整台的秘書卡在啟動中，
 // 所以 trustCursor 不再只認寫死的字，改看框的樣子（標題問資料夾＋No、Yes 兩項），見 trustCursor。
-var trustYesOptions = map[string]bool{"Yes, I trust this folder": true, "Yes, add it": true}
+// 2.1.341 起 footer 改成小寫（trust-folder-341.txt、trust-add-dir-341.txt）。鍵存小寫，查的時候先轉小寫。
+var trustYesOptions = map[string]bool{"yes, i trust this folder": true, "yes, add it": true}
 
 // isTrustScreen：啟動時的信任對話框（預設選項是 No 那一項）。
 // 只認畫面最底下、一行一行長成對話框的樣子：最後幾行裡有「Enter to confirm」那一行，緊接在它上面是 No、Yes 兩項。
 // 對話區引用到這些字（秘書在回覆裡說明這個框，底下還有輸入框）不算：以前只要整個畫面有關鍵字就算，
 // 秘書引用了「trust this folder」「No, exit」就被當成卡住，主人在看板按了只會把 ↓＋Enter 打進她的輸入框。
-// 格式照 2.1.309（trust-folder.txt）、2.1.326（trust-add-dir.txt）、2.1.337（trust-add-dir-337.txt）錄的樣本，換版本要重錄一份。
+// 格式照 2.1.309（trust-folder.txt）、2.1.326（trust-add-dir.txt）、2.1.337（trust-add-dir-337.txt）、
+// 2.1.341（trust-folder-341.txt、trust-add-dir-341.txt）錄的樣本，換版本要重錄一份。
 func isTrustScreen(screen string) bool {
 	_, ok := trustCursor(screen)
 	return ok
@@ -42,7 +61,7 @@ func trustCursor(screen string) (onYes bool, ok bool) {
 	n := len(lines)
 	// footer 下面可能多一行提示（例如「Press Ctrl-C again to exit」），所以看最後三行。
 	for i := n - 1; i >= 2 && i >= n-3; i-- {
-		if !strings.HasPrefix(lines[i], "Enter to confirm") {
+		if !hasPrefixFold(lines[i], "Enter to confirm") {
 			continue
 		}
 		no, yes := lines[i-2], lines[i-1]
@@ -54,7 +73,7 @@ func trustCursor(screen string) (onYes bool, ok bool) {
 		}
 		// 錄過的寫法直接認；沒錄過的（平台改了字）要 No、Yes 開頭，而且框裡有問資料夾的標題才算（權限確認框的選項有編號，
 		// 標題也不一樣，不會被當成信任框）。
-		if no == "No, exit" && trustYesOptions[yes] {
+		if equalFold(no, "No, exit") && trustYesOptions[strings.ToLower(yes)] {
 			return yesCur, true
 		}
 		if !isNoLabel(no) || !isYesLabel(yes) || !hasTrustHeader(lines[:i-2]) {
@@ -77,7 +96,7 @@ func looseTrustScreen(screen string) bool {
 	if isTrustScreen(screen) {
 		return false
 	}
-	if strings.Contains(screen, "Do you want to proceed?") || findBlocker(screen) != nil {
+	if containsFold(screen, "Do you want to proceed?") || findBlocker(screen) != nil {
 		return false
 	}
 	if _, ok := parseQuestionDialog(screen); ok {
@@ -100,7 +119,7 @@ func looseTrustScreen(screen string) bool {
 		option = option || looseNoExit.MatchString(l)
 		exit = exit || looseNoExitOld.MatchString(l)
 		header = header || isTrustHeader(l)
-		trust = trust || strings.Contains(strings.ToLower(l), "trust")
+		trust = trust || containsFold(l, "trust")
 	}
 	return option && (header || exit && trust)
 }
@@ -108,21 +127,21 @@ func looseTrustScreen(screen string) bool {
 const looseTrustTail = 14
 
 // looseNoExit：No 那一項自己一行（「No」或「No, …」，前面可以有游標、編號；2.1.337 起是「No, start without it」）。
-var looseNoExit = regexp.MustCompile(`^(` + dialogCursor + `)?\s*(\d+[.)]\s*)?No(, .+)?$`)
+var looseNoExit = regexp.MustCompile(`(?i)^(` + dialogCursor + `)?\s*(\d+[.)]\s*)?No(, .+)?$`)
 
 // looseNoExitOld：2.1.326 以前的「No, exit」自己一行（前面可以有游標、編號）。
-var looseNoExitOld = regexp.MustCompile(`^(` + dialogCursor + `)?\s*(\d+[.)]\s*)?No, exit$`)
+var looseNoExitOld = regexp.MustCompile(`(?i)^(` + dialogCursor + `)?\s*(\d+[.)]\s*)?No, exit$`)
 
 // isNoLabel／isYesLabel：信任框選項的開頭（去掉游標之後；有編號的不算，那是別種框或沒錄過的格式）。
-func isNoLabel(l string) bool  { return l == "No" || strings.HasPrefix(l, "No, ") }
-func isYesLabel(l string) bool { return l == "Yes" || strings.HasPrefix(l, "Yes, ") }
+func isNoLabel(l string) bool  { return equalFold(l, "No") || hasPrefixFold(l, "No, ") }
+func isYesLabel(l string) bool { return equalFold(l, "Yes") || hasPrefixFold(l, "Yes, ") }
 
 // trustHeaderLoose：沒錄過的信任框標題（例「Adding new directories:」）：一行、冒號結尾、講的是工作區、資料夾。
 var trustHeaderLoose = regexp.MustCompile(`(?i)^(accessing|adding|add|trust)\b.*\b(workspace|director(y|ies)|folders?)\b.*:$`)
 
 // isTrustHeader：這一行（已去掉前後空白）是信任框的標題。
 func isTrustHeader(l string) bool {
-	return slices.Contains(trustHeaders, l) || trustHeaderLoose.MatchString(l)
+	return slices.ContainsFunc(trustHeaders, func(h string) bool { return equalFold(h, l) }) || trustHeaderLoose.MatchString(l)
 }
 
 // hasTrustHeader：最後一條橫線之後（就是這個框裡）有信任框的標題。畫面上沒有橫線就不算：
@@ -147,7 +166,7 @@ func isConfirmDialog(screen string) bool {
 	if isTrustScreen(screen) || looseTrustScreen(screen) {
 		return true
 	}
-	return strings.Contains(screen, "Do you want to proceed?") && strings.Contains(screen, "1. Yes")
+	return containsFold(screen, "Do you want to proceed?") && containsFold(screen, "1. Yes")
 }
 
 // confirmDialog 是畫面上原生確認框的選項（ECL-37）：options 照畫面上的編號；cursor 是游標（❯）停的那一項（0＝看不到）；
@@ -168,7 +187,8 @@ const dialogCursor = "❯"
 var optionLine = regexp.MustCompile(`^\s*(` + dialogCursor + `)?\s*(\d+)\.\s+(\S.*?)\s*$`)
 
 // parseConfirmDialog：權限確認框（不含啟動時的信任資料夾）。樣本：testdata/spike/screens/permission-dialog.txt（四選一）、
-// hook-ask-dialog.txt（動手前檢查要主人確認的兩選一）。只看「Do you want to proceed?」之後到「Esc to cancel」之間的編號行。
+// hook-ask-dialog.txt（動手前檢查要主人確認的兩選一）、permission-dialog-341.txt（2.1.341：footer 小寫，前面多了 tab to amend…）。
+// 只看「Do you want to proceed?」之後到「Esc to cancel」那一行之間的編號行（不分大小寫）。
 // summaryOnScreen：看板顯示的摘要（指令或檔名的開頭）出現在確認框裡（去掉空白比，畫面會折行）。沒有摘要就不擋。
 func summaryOnScreen(body, summary string) bool {
 	strip := func(s string) string {
@@ -196,7 +216,7 @@ func parseConfirmDialog(screen string) (confirmDialog, bool) {
 	lines := strings.Split(screen, "\n")
 	q := -1
 	for i, l := range lines {
-		if strings.Contains(l, "Do you want to proceed?") {
+		if containsFold(l, "Do you want to proceed?") {
 			q = i
 		}
 	}
@@ -214,7 +234,7 @@ func parseConfirmDialog(screen string) (confirmDialog, bool) {
 	end := len(lines)
 	for i := q + 1; i < len(lines); i++ {
 		l := lines[i]
-		if strings.Contains(l, "Esc to cancel") {
+		if containsFold(l, "Esc to cancel") {
 			end = i
 			break
 		}
@@ -243,6 +263,9 @@ func parseConfirmDialog(screen string) (confirmDialog, bool) {
 // question-dialog-sidepane.txt（右邊有她開著的檔案，每行「│」後面是別的東西）。
 // 「☐ 小標」那一行開始、到「Enter to select · ↑/↓ to navigate」那一行；選項是編號行（說明在下一行縮排），
 // 「N. Type something.」是自己打字、「N. Chat about this」不是答案。tabs＝小標那一行有好幾題（多題一起問，要一題一題切）。
+// 2.1.341（DEV-169，question-dialog-341.txt、question-dialog-tabs-341.txt、question-dialog-typed-341.txt）：
+// 小標那一行改成「Ask · 小標」（多題是「Ask  小標1   小標2   Submit」，沒有 ☐）；打字那一項改成「Type something else」、
+// 沒有「Chat about this」；footer 小寫，游標停在打字那一項時 enter to select 變成 enter to submit。
 type questionDialog struct {
 	options []dialogOption
 	cursor  int
@@ -252,10 +275,23 @@ type questionDialog struct {
 }
 
 const (
-	questionFooter = "Enter to select"
-	questionType   = "Type something."
-	questionChat   = "Chat about this"
+	questionType = "Type something" // 2.1.341 以前是「Type something.」，之後是「Type something else」：比開頭
+	questionChat = "Chat about this"
 )
+
+// questionFooters：選擇題最後一行（跟「↑/↓」同一行）。游標停在打字那一項時是 submit（2.1.341，question-dialog-typed-341.txt）。
+var questionFooters = []string{"Enter to select", "Enter to submit"}
+
+// questionHeader：2.1.341 起選擇題的小標行「Ask · 小標」或多題的「Ask  小標1   小標2   Submit」（之前是「☐ 小標」）。
+var questionHeader = regexp.MustCompile(`(?i)^\s*Ask(\s+·\s+|\s{2,})\S`)
+
+// isTypeLabel：自己打字的那一項（「Type something.」「Type something else」）。
+func isTypeLabel(label string) bool { return hasPrefixFold(label, questionType) }
+
+// isQuestionFooter：這一行是選擇題的最後一行。
+func isQuestionFooter(l string) bool {
+	return strings.Contains(l, "↑/↓") && slices.ContainsFunc(questionFooters, func(f string) bool { return containsFold(l, f) })
+}
 
 // beforeSidePane：一行裡「│」以後是右邊別的窗格（選項行、小標行用）。行首就是「│」的（題目框）不切。
 func beforeSidePane(l string) string {
@@ -269,7 +305,7 @@ func parseQuestionDialog(screen string) (questionDialog, bool) {
 	lines := strings.Split(screen, "\n")
 	end := -1
 	for i := len(lines) - 1; i >= 0; i-- {
-		if l := beforeSidePane(lines[i]); strings.Contains(l, questionFooter) && strings.Contains(l, "↑/↓") {
+		if isQuestionFooter(beforeSidePane(lines[i])) {
 			end = i
 			break
 		}
@@ -303,7 +339,7 @@ func parseQuestionDialog(screen string) (questionDialog, bool) {
 	}
 	top := -1
 	for i := first; i >= 0; i-- {
-		if strings.ContainsAny(beforeSidePane(lines[i]), "☐☒✔") {
+		if l := beforeSidePane(lines[i]); strings.ContainsAny(l, "☐☒✔") || questionHeader.MatchString(l) {
 			top = i
 			break
 		}
@@ -313,12 +349,12 @@ func parseQuestionDialog(screen string) (questionDialog, bool) {
 	}
 	d := questionDialog{options: opts, cursor: cursor}
 	for _, o := range opts {
-		if o.label == questionType {
+		if isTypeLabel(o.label) {
 			d.typeN = o.n
 		}
 	}
 	head := beforeSidePane(lines[top])
-	d.tabs = strings.Count(head, "☐")+strings.Count(head, "☒")+strings.Count(head, "✔") > 1 || strings.Contains(head, "Submit")
+	d.tabs = strings.Count(head, "☐")+strings.Count(head, "☒")+strings.Count(head, "✔") > 1 || containsFold(head, "Submit")
 	// body：小標到第一個選項之間（題目），比對看板那一題用。
 	body := make([]string, 0, first-top)
 	for _, l := range lines[top:first] {
@@ -355,7 +391,7 @@ func (d questionDialog) labelOf(n int) string {
 func (d questionDialog) pick(answer string) int {
 	answer = strings.TrimSpace(answer)
 	for _, o := range d.options {
-		if o.label == questionType || o.label == questionChat {
+		if isTypeLabel(o.label) || equalFold(o.label, questionChat) {
 			continue
 		}
 		if o.label == answer {
@@ -386,13 +422,13 @@ func questionOnScreen(body, text string) bool {
 }
 
 // choice：允許＝標籤剛好是「Yes」的那一項（不選「Yes, and always allow…」「switch to auto mode」這種會改設定的）；
-// 拒絕＝標籤是「No」或以「No,」「No 」開頭的那一項。找不到回 0。
+// 拒絕＝標籤是「No」或以「No,」「No 」開頭的那一項（都不分大小寫）。找不到回 0。
 func (d confirmDialog) choice(allow bool) int {
 	for _, o := range d.options {
-		if allow && o.label == "Yes" {
+		if allow && equalFold(o.label, "Yes") {
 			return o.n
 		}
-		if !allow && (o.label == "No" || strings.HasPrefix(o.label, "No,") || strings.HasPrefix(o.label, "No ")) {
+		if !allow && (equalFold(o.label, "No") || hasPrefixFold(o.label, "No,") || hasPrefixFold(o.label, "No ")) {
 			return o.n
 		}
 	}
@@ -430,7 +466,7 @@ func trustDir(screen string) string {
 		ok := filepath.IsAbs(dir) && !strings.Contains(dir, "…") && !strings.Contains(dir, "...") &&
 			(width == 0 || utf8.RuneCountInString(dir) < width-2)
 		// 沒錄過的說明句只在路徑沒有空白時採用：資料夾名有空白、在空白處折行，後半可能長得像一句話。
-		ok = ok && (slices.ContainsFunc(trustDirNext, func(p string) bool { return strings.HasPrefix(next, p) }) ||
+		ok = ok && (slices.ContainsFunc(trustDirNext, func(p string) bool { return hasPrefixFold(next, p) }) ||
 			!strings.Contains(dir, " ") && isSentence(next))
 		if !ok {
 			return ""
