@@ -69,6 +69,7 @@ const pillButton =
 
 // 任務單（頁內分頁「任務單｜Goal｜排程」的第一個）：?view= 分頁 未結（預設）／已結束；未結上面一排狀態標籤可複選（?status=）；
 // 再上面一個搜尋框（DEV-107；作者 2026-11-03 18:22 把六個分頁收成兩個＋標籤）。
+// 桌機預設是看板（DEV-174，WEB-195：一種狀態一欄、拖卡片改狀態），搜尋框右邊「清單｜看板」切換；上面這些是清單的樣子。
 export function TasksPage() {
   const desktop = useIsDesktop();
   const now = useNow();
