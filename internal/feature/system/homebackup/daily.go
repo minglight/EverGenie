@@ -31,7 +31,7 @@ func (m *Module) makeBackup(home, kind string, now time.Time) (*made, error) {
 	return &made{created: c}, nil
 }
 
-// tick 是定時工作：通知還原的結果、收掉沒用的上傳檔、照保留規則清舊備份（以前每天自動的那些全部收掉，HBK-2）。
+// tick 是定時工作：通知還原的結果、收掉沒用的上傳檔、一天一次清附件資料夾的舊暫存（HBK-13）、照保留規則清舊備份（以前每天自動的那些全部收掉，HBK-2）。
 // 不再每天自動做整個家的備份（2026-11-21 作者定：預設只留每次更新前的最新一份，system UPD 的規則）。
 func (m *Module) tick(ctx context.Context, now time.Time) {
 	home := m.homeDir()
@@ -43,6 +43,9 @@ func (m *Module) tick(ctx context.Context, now time.Time) {
 	}
 	m.notifyRestore(ctx, home)
 	cleanUploads(home, now)
+	if n, ran := sweepSharesDaily(home, now); ran && n > 0 {
+		m.logger().Info("old shared files removed", "removed", n)
+	}
 	// 有還原在等重開：先不動備份。等了超過 restartRetryAfter 還沒重開（重開的訊號當時沒送成），再請一次重開。
 	if HasPending(home) {
 		if p, err := loadPending(home); err == nil && p.Phase == phaseReady && now.Sub(p.StagedAt) > restartRetryAfter {

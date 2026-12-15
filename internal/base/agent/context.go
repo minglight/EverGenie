@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -168,7 +169,8 @@ func (m *Module) codeRule() string {
 // shareRule 告訴秘書看板附件的位置：使用者在聊天附上的檔案存在家的附件資料夾（第 1 版 <家>/runtime/share/，第 2 版 <家>/media/share/），訊息裡是 /share/<名字> 連結（REQ-82）。
 func (m *Module) shareRule() string {
 	rule := "使用者訊息裡的 `/share/<名字>` 連結，檔案就在 `" + platform.SharesDir(m.home) + "/<名字>`，可以直接讀（圖片也可以看）。" +
-		"任務單與待辦的附件（`evergenie tasks get`／`evergenie reminders get` 的 `attachments`）也是這種連結；要把檔案附上去，先 `evergenie share <完整路徑>`，再 `evergenie tasks set <單號> --add_attachments <它回的 /share/ 網址>`（待辦用 `evergenie reminders set <R-n> …`）。"
+		"任務單與待辦的附件（`evergenie tasks get`／`evergenie reminders get` 的 `attachments`）也是這種連結；要把檔案附上去，先 `evergenie share <完整路徑>`，再 `evergenie tasks set <單號> --add_attachments <它回的 /share/ 網址>`（待辦用 `evergenie reminders set <R-n> …`）。" +
+		"上傳與分享的檔案是暫存，" + strconv.Itoa(platform.ShareKeepDays) + " 天後會清掉；要長期留的，附到任務單或待辦（附上去的不會清），或搬到家裡長期的資料夾（圖放 `" + platform.LayoutFor(m.home).Media("art") + "/`，文件寫進筆記）。"
 
 	return rule
 }

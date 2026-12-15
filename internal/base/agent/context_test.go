@@ -93,7 +93,7 @@ func TestInstructionsGolden(t *testing.T) {
 
 這是正式家：只做客製，新套件建在 ` + "`packages/mine/`" + `。不改官方套件（` + "`packages/official/`" + `）、核心與 ` + "`evergenie`" + ` repo；只想換官方套件的行為時走擴充點（` + "`evergenie packages extensions <套件>`" + ` 看有哪些）；官方套件不能整包複製來改，擴充點做不到的就做一個自己的新套件，或說「這要到開發家改」，並把要改什麼講清楚。
 
-使用者訊息裡的 ` + "`/share/<名字>`" + ` 連結，檔案就在 ` + "`" + h.Dir + "/runtime/share/<名字>`" + `，可以直接讀（圖片也可以看）。任務單與待辦的附件（` + "`evergenie tasks get`" + `／` + "`evergenie reminders get`" + ` 的 ` + "`attachments`" + `）也是這種連結；要把檔案附上去，先 ` + "`evergenie share <完整路徑>`" + `，再 ` + "`evergenie tasks set <單號> --add_attachments <它回的 /share/ 網址>`" + `（待辦用 ` + "`evergenie reminders set <R-n> …`" + `）。
+使用者訊息裡的 ` + "`/share/<名字>`" + ` 連結，檔案就在 ` + "`" + h.Dir + "/runtime/share/<名字>`" + `，可以直接讀（圖片也可以看）。任務單與待辦的附件（` + "`evergenie tasks get`" + `／` + "`evergenie reminders get`" + ` 的 ` + "`attachments`" + `）也是這種連結；要把檔案附上去，先 ` + "`evergenie share <完整路徑>`" + `，再 ` + "`evergenie tasks set <單號> --add_attachments <它回的 /share/ 網址>`" + `（待辦用 ` + "`evergenie reminders set <R-n> …`" + `）。上傳與分享的檔案是暫存，30 天後會清掉；要長期留的，附到任務單或待辦（附上去的不會清），或搬到家裡長期的資料夾（圖放 ` + "`" + h.Dir + "/runtime/art/`" + `，文件寫進筆記）。
 
 ---
 
@@ -356,6 +356,10 @@ func TestShareRuleFollowsLayoutV2(t *testing.T) {
 	want := "檔案就在 `" + filepath.Join(h.Dir, "media", "share") + "/<名字>`"
 	if got := m.shareRule(); !strings.Contains(got, want) {
 		t.Fatalf("附件規則：%s", got)
+	}
+	// DEV-175（system HBK-13）：附件是暫存、30 天後清掉；要留的附到任務單、待辦，或搬到長期的資料夾
+	if got := m.shareRule(); !strings.Contains(got, "30 天後會清掉") || !strings.Contains(got, "圖放 `"+filepath.Join(h.Dir, "media", "art")+"/`") {
+		t.Fatalf("附件規則要說是暫存：%s", got)
 	}
 }
 
