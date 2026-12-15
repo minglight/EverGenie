@@ -11,3 +11,6 @@ internal/base/app/board/thismac_test.go  private-ip  # 測經 Tailscale 與內�
 internal/feature/packages/pkg/export_test.go  *  # 測匯出前的隱私掃描認得金鑰、信箱、家目錄的假資料
 internal/feature/system/report/build_test.go  users-path  # 測問題回報遮掉家目錄的假路徑
 LICENSES/web-third-party.txt  私人角色  # 第三方授權原文裡著作權人的名字含私人清單的字
+internal/feature/system/gitbackup/gitbackup_test.go  email  # 測遠端網址帶帳密（me:token@host）要擋，假的網址
+web/apps/board/e2e/backup.spec.ts  email  # 測遠端網址帶帳密要擋，假的網址
+web/apps/board/src/pages/settings/GitBackup.spec.tsx  email  # 測遠端網址帶帳密要擋，假的網址
