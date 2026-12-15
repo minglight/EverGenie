@@ -31,6 +31,17 @@ type file struct {
 // scope 是這個家這一次要收的檔，分成兩個 repo。
 type scope struct {
 	text, media []file
+	unreadable  []string // 讀不到、這次沒收的檔（只進日誌）
+}
+
+// readable：這個檔現在打得開（git 讀不到一個檔，整批都會失敗）。
+func readable(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
 }
 
 func (s scope) of(kind string) []file {
@@ -43,7 +54,7 @@ func (s scope) of(kind string) []file {
 // skipName：不管在哪一層都不收的名字：舊的複本（.bak-）、版本控制資料夾、AI 程式的工作資料夾、套件的下載資料夾、
 // 系統長出來的檔、寫到一半的暫存檔。
 func skipName(name string) bool {
-	return strings.Contains(name, ".bak-") || name == ".git" || name == "node_modules" || name == ".DS_Store" ||
+	return strings.Contains(name, ".bak-") || strings.EqualFold(name, ".git") || name == "node_modules" || name == ".DS_Store" ||
 		strings.HasPrefix(name, ".atomic-") || slices.Contains(registry.WorkDirNames(), name)
 }
 
@@ -132,6 +143,10 @@ func collect(home string) (scope, error) {
 			fi, err := d.Info()
 			if err != nil {
 				return nil // 剛被刪掉
+			}
+			if !readable(path) {
+				out.unreadable = append(out.unreadable, rel) // 讀不到的檔（權限、系統的隱私保護）跳過，不讓整批失敗
+				return nil
 			}
 			f := file{rel: rel, size: fi.Size()}
 			if isMedia(rel, mediaRoot) {

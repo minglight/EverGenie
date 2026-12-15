@@ -44,6 +44,7 @@ type Module struct {
 	home    string
 	log     *slog.Logger
 	sandbox bool
+	stopped bool            // Stop 之後不再開背景清理
 	ctx     context.Context // 背景清舊紀錄用：Stop 時取消
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
@@ -74,7 +75,7 @@ func (m *Module) Start(ctx context.Context) error {
 	}
 	bg, cancel := context.WithCancel(context.Background())
 	m.mu.Lock()
-	m.ctx, m.cancel = bg, cancel
+	m.ctx, m.cancel, m.stopped = bg, cancel, false
 	m.mu.Unlock()
 	home := m.homeDir()
 	if home == "" {
@@ -94,6 +95,7 @@ func (m *Module) Start(ctx context.Context) error {
 func (m *Module) Stop(ctx context.Context) error {
 	m.mu.Lock()
 	cancel := m.cancel
+	m.stopped = true
 	m.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -108,15 +110,6 @@ func (m *Module) Stop(ctx context.Context) error {
 }
 
 func (m *Module) homeDir() string { m.mu.Lock(); defer m.mu.Unlock(); return m.home }
-
-func (m *Module) bgCtx() context.Context {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.ctx == nil {
-		return context.Background()
-	}
-	return m.ctx
-}
 
 func (m *Module) logger() *slog.Logger {
 	m.mu.Lock()
@@ -209,8 +202,13 @@ func (m *Module) backup(ctx context.Context, kind string) bool {
 		rs.CheckedAt, rs.Bytes = now, bytes
 		if err != nil {
 			rs.Error = plainError(err)
-			if rs.FailingSince.IsZero() {
+			// 時限到了但這次有進展（第一次備份很多照片，要好幾個小時）不算「一直沒做成」
+			inProgress := errors.Is(err, context.DeadlineExceeded) && res.progress
+			if rs.FailingSince.IsZero() && !inProgress {
 				rs.FailingSince = now
+			}
+			if inProgress {
+				rs.FailingSince = time.Time{}
 			}
 			return
 		}
@@ -238,6 +236,9 @@ func (m *Module) commitScope(ctx context.Context, r repo, now time.Time) (commit
 	sc, err := collect(r.home)
 	if err != nil {
 		return commitResult{}, err
+	}
+	if len(sc.unreadable) > 0 {
+		m.logger().Warn("git backup skipped unreadable files", "count", len(sc.unreadable), "first", sc.unreadable[0])
 	}
 	return r.commit(ctx, sc.of(r.kind), now)
 }
@@ -329,14 +330,20 @@ func (m *Module) send(ctx context.Context, n *sdk.Notification) {
 
 // startPrune 在背景清照片的舊紀錄（等那個 repo 正在做的備份做完才開始）。已經在清就不再開一個。
 func (m *Module) startPrune(home, who string) bool {
-	if !m.pruning.CompareAndSwap(false, true) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopped || !m.pruning.CompareAndSwap(false, true) {
 		return false
+	}
+	ctx := m.ctx
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
 		defer m.pruning.Store(false)
-		m.prune(m.bgCtx(), home, who)
+		m.prune(ctx, home, who)
 	}()
 	return true
 }

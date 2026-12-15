@@ -246,8 +246,8 @@ func TestBoardOffersBackupSweep(t *testing.T) {
 	}
 }
 
-// git 備份的改遠端、清舊紀錄（DEV-175）：手機經 Tailscale、這台 Mac 本機都可以（交給核心）；從公網（Funnel、別的代理）轉進來的一律擋。
-// 看現況不擋。
+// git 備份（DEV-175）：看現況、改遠端、清舊紀錄，手機經 Tailscale、這台 Mac 本機都可以（交給核心）；從公網（Funnel、別的代理）轉進來的一律擋
+// （現況裡有遠端 repo 的網址）。
 // Guards: WEB-190
 func TestGitBackupChangesNotFromPublic(t *testing.T) {
 	e := newEnv(t, crossWeb)
@@ -275,8 +275,13 @@ func TestGitBackupChangesNotFromPublic(t *testing.T) {
 			}
 		}
 		before := e.api.calls
-		if w := phonePost(e.h, "/api/backup/git_status", `{}`, loopback, headers...); w.Code == http.StatusForbidden || e.api.calls != before+1 {
-			t.Errorf("git_status／%s：看現況不擋，得到 %d %s", name, w.Code, w.Body.String())
+		w := phonePost(e.h, "/api/backup/git_status", `{}`, loopback, headers...)
+		if public(name) {
+			if w.Code != http.StatusForbidden || e.api.calls != before {
+				t.Errorf("git_status／%s：公網轉進來的連看都不行（有遠端網址），得到 %d", name, w.Code)
+			}
+		} else if w.Code == http.StatusForbidden || e.api.calls != before+1 {
+			t.Errorf("git_status／%s：家裡的網路看現況不擋，得到 %d %s", name, w.Code, w.Body.String())
 		}
 	}
 }

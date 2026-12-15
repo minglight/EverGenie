@@ -41,6 +41,12 @@ func ValidRemote(s string) (string, error) {
 			if _, hasPass := u.User.Password(); hasPass || u.Scheme == "https" {
 				return "", creds
 			}
+			if strings.HasPrefix(u.User.Username(), "-") {
+				return "", platform.Invalid("remote", remoteHint)
+			}
+		}
+		if strings.HasPrefix(u.Hostname(), "-") {
+			return "", platform.Invalid("remote", remoteHint)
 		}
 		return s, nil
 	case strings.Contains(s, "://"):
@@ -76,7 +82,8 @@ func (r repo) push(ctx context.Context, remote string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
-	res := run(ctx, r.bin, r.dir, pushEnv(), nil, "--git-dir="+r.dir, "-c", "protocol.ext.allow=never", "push", "--quiet", "--", remote, branch+":"+branch)
+	res := run(ctx, r.bin, r.dir, pushEnv(), nil, "--git-dir="+r.dir, "-c", "protocol.allow=never",
+		"-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "push", "--quiet", "--no-verify", "--", remote, branch+":"+branch)
 	if res.err != nil {
 		return &gitError{op: "push", msg: res.msg, err: res.err}
 	}

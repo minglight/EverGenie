@@ -58,6 +58,15 @@ func (r repo) must(ctx context.Context, stdin []byte, args ...string) (string, e
 	return strings.TrimSpace(string(res.out)), nil
 }
 
+// mustRaw 同 must，但輸出原樣回（`-z` 的清單不能 trim：檔名開頭可能是空白）。
+func (r repo) mustRaw(ctx context.Context, stdin []byte, args ...string) (string, error) {
+	res := r.git(ctx, stdin, args...)
+	if res.err != nil {
+		return "", &gitError{op: args[0], msg: res.msg, err: res.err}
+	}
+	return string(res.out), nil
+}
+
 // gitError 留著 git 的原話（給日誌與分類原因用；給主人看的是 plainError）。
 type gitError struct {
 	op  string
@@ -68,8 +77,15 @@ type gitError struct {
 func (e *gitError) Error() string { return "git " + e.op + ": " + e.msg + ": " + e.err.Error() }
 func (e *gitError) Unwrap() error { return e.err }
 
+// rawAttributes 寫進 repo 的 info/attributes（優先順序最高）：家裡的 .gitattributes 不能改掉存進去的內容
+// （換行、編碼、過濾程式、$Id$ 展開都關掉），存進去的跟原檔一模一樣。
+const rawAttributes = "* -text -eol -filter -ident -diff -merge -working-tree-encoding\n"
+
+// staleLock：索引鎖放了這麼久還在，就當作上一次被切斷留下的（比兩個 repo 的時限都長，不會刪到正在用的）。
+const staleLock = 2 * time.Hour
+
 // ensure：repo 不在就建一個（第一次備份）。git 資料只放狀態資料夾；照片 repo 不壓縮（圖與影片本來就壓過，壓了只會慢）。
-// 上一次被切斷留下的索引鎖拿掉（同一個家同時只有這個模組在動這兩個 repo，拿著自己的鎖才會走到這裡）。
+// 每次都補寫 info/attributes；上一次被切斷留下的舊索引鎖拿掉（新的不動：可能是另一個行程正在用，這次失敗、下一小時再試）。
 func (r repo) ensure(ctx context.Context) error {
 	if _, err := os.Stat(filepath.Join(r.dir, "HEAD")); err != nil {
 		if err := os.MkdirAll(filepath.Dir(r.dir), 0o700); err != nil {
@@ -88,7 +104,19 @@ func (r repo) ensure(ctx context.Context) error {
 			}
 		}
 	}
-	_ = os.Remove(filepath.Join(r.dir, "index.lock"))
+	attr := filepath.Join(r.dir, "info", "attributes")
+	if old, err := os.ReadFile(attr); err != nil || string(old) != rawAttributes {
+		if err := os.MkdirAll(filepath.Dir(attr), 0o700); err != nil {
+			return err
+		}
+		if err := platform.AtomicWrite(attr, []byte(rawAttributes), 0o600); err != nil {
+			return err
+		}
+	}
+	lock := filepath.Join(r.dir, "index.lock")
+	if info, err := os.Stat(lock); err == nil && time.Since(info.ModTime()) > staleLock {
+		_ = os.Remove(lock)
+	}
 	return nil
 }
 
@@ -114,6 +142,7 @@ type commitResult struct {
 	committed bool
 	head      string
 	files     int
+	progress  bool // 沒做完時：這次至少有一批放進去了（下一次接著做）
 }
 
 // commit 把這次要收的檔放進索引（新的、改過的加進去，不在清單的拿掉），跟上一次一樣就不記，不一樣就記一筆（訊息帶時間）。
@@ -126,7 +155,7 @@ func (r repo) commit(ctx context.Context, files []file, now time.Time) (commitRe
 	for _, f := range files {
 		want[f.rel] = true
 	}
-	listed, err := r.must(ctx, nil, "ls-files", "-z")
+	listed, err := r.mustRaw(ctx, nil, "ls-files", "-z")
 	if err != nil {
 		return commitResult{}, err
 	}
@@ -154,7 +183,7 @@ func (r repo) commit(ctx context.Context, files []file, now time.Time) (commitRe
 		}
 		// --remove：走完清單之後才被刪掉的檔照樣拿掉；--replace：檔變資料夾（或反過來）也收得進去。
 		if _, err := r.must(ctx, batch.Bytes(), "update-index", "--add", "--remove", "--replace", "-z", "--stdin"); err != nil {
-			return commitResult{}, err
+			return commitResult{progress: start > 0}, err
 		}
 		start = end
 	}
@@ -242,7 +271,9 @@ func (r repo) squash(ctx context.Context, now time.Time) error {
 	if _, err := r.must(ctx, nil, "reflog", "expire", "--expire=now", "--all"); err != nil {
 		return err
 	}
-	_, err = r.must(ctx, nil, "gc", "--prune=now", "--quiet")
+	// 只刪用不到的散裝物件（prune），不重新打包：這兩個 repo 從來不打包（gc.auto 0），所以舊照片都是散裝的、刪得掉；
+	// 重新打包要另外一份跟整個 repo 一樣大的空間，照片 repo 可能好幾百 GB，會把磁碟寫滿。
+	_, err = r.must(ctx, nil, "prune", "--expire=now")
 	return err
 }
 

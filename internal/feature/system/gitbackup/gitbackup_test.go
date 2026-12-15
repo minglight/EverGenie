@@ -67,6 +67,8 @@ func TestGitBackupIgnoresHomeOwnGit(t *testing.T) {
 	home, state := fakeHome(t)
 	gitIn(t, home, "init", "-q")
 	write(t, filepath.Join(home, ".gitignore"), "vault/\n*.md\nsettings/\n")
+	write(t, filepath.Join(home, ".gitattributes"), "* text=auto eol=lf\n*.md filter=lfs ident\n")
+	write(t, filepath.Join(home, "vault", "notes", "crlf.md"), "第一行\r\n$Id$\r\n")
 	before := snapshotDir(t, filepath.Join(home, ".git"))
 	m := newModule(t, home, platform.NewFakeClock(testNow), nil)
 	m.backup(context.Background(), sdk.BackupGitText)
@@ -80,6 +82,10 @@ func TestGitBackupIgnoresHomeOwnGit(t *testing.T) {
 		if strings.HasPrefix(f, ".git/") {
 			t.Fatalf("家裡的 .git 不收：%s", f)
 		}
+	}
+	text := filepath.Join(state, "backups", "git", "text.git")
+	if got := gitIn(t, text, "--git-dir="+text, "cat-file", "blob", branch+":vault/notes/crlf.md"); got != strings.TrimSpace("第一行\r\n$Id$") {
+		t.Fatalf("家裡的 .gitattributes 不能改掉存進去的內容：%q", got)
 	}
 	if after := snapshotDir(t, filepath.Join(home, ".git")); after != before {
 		t.Fatal("家裡本來的 .git 一點都不能動")
@@ -259,7 +265,7 @@ func TestGitBackupValidRemote(t *testing.T) {
 			t.Fatalf("%q 要收：%v", s, err)
 		}
 	}
-	bad := []string{"https://me:token@github.com/me/b.git", "https://token@github.com/me/b.git", "ssh://me:pw@example.com/b.git", "http://github.com/me/b.git",
+	bad := []string{"ssh://-oProxyCommand=x/b.git", "ssh://-me@example.com/b.git", "https://me:token@github.com/me/b.git", "https://token@github.com/me/b.git", "ssh://me:pw@example.com/b.git", "http://github.com/me/b.git",
 		"file:///tmp/x", "ext::sh -c x", "-oProxyCommand=x:y", "github.com", "https://github.com/", "/tmp/repo", "https://github.com/me/b.git?x=1", "a b:c"}
 	for _, s := range bad {
 		if _, err := ValidRemote(s); err == nil {
@@ -360,8 +366,13 @@ func TestGitBackupMediaPrune(t *testing.T) {
 	if got := treeFiles(t, media); !slices.Equal(got, []string{"media/art/new.png", "media/art/new2.png", "media/art/pic.png"}) {
 		t.Fatalf("現在這版留著：%v", got)
 	}
-	if out := gitIn(t, media, "--git-dir="+media, "count-objects", "-v"); !strings.Contains(out, "count: 0") {
-		t.Fatalf("舊的資料清掉了：%s", out)
+	write(t, filepath.Join(filepath.Dir(home), "old-copy.png"), big)
+	blob := gitIn(t, media, "--git-dir="+media, "hash-object", filepath.Join(filepath.Dir(home), "old-copy.png"))
+	if _, err := os.Stat(filepath.Join(media, "objects", blob[:2], blob[2:])); !os.IsNotExist(err) {
+		t.Fatalf("舊照片的資料要刪掉：%v", err)
+	}
+	if packs, _ := filepath.Glob(filepath.Join(media, "objects", "pack", "*.pack")); len(packs) != 0 {
+		t.Fatalf("不重新打包（不要另外一份空間）：%v", packs)
 	}
 	if s := m.snapshot(home); s.Reclaimable != 0 || !strings.Contains(s.PruneResult, "清好了") {
 		t.Fatalf("結果記下來：%+v", s)
@@ -465,5 +476,27 @@ func TestGitBackupLayoutV1(t *testing.T) {
 	}
 	if got := treeFiles(t, filepath.Join(dir, "media.git")); !slices.Equal(got, []string{"runtime/art/pic.png"}) {
 		t.Fatalf("照片：%v", got)
+	}
+}
+
+// GBK-2：讀不到的檔跳過，不讓整個 repo 一直備份不成。
+func TestGitBackupSkipsUnreadableFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 讀得到所有檔")
+	}
+	home, state := fakeHome(t)
+	locked := filepath.Join(home, "vault", "notes", "locked.md")
+	write(t, locked, "讀不到\n")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o644) })
+	m := newModule(t, home, platform.NewFakeClock(testNow), nil)
+	if !m.backup(context.Background(), sdk.BackupGitText) {
+		t.Fatalf("其他的檔照樣備份：%+v", m.snapshot(home).Text)
+	}
+	got := treeFiles(t, filepath.Join(state, "backups", "git", "text.git"))
+	if slices.Contains(got, "vault/notes/locked.md") || !slices.Contains(got, "vault/tasks/T-1.md") {
+		t.Fatalf("%v", got)
 	}
 }

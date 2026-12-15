@@ -68,11 +68,11 @@ func localEnv() []string {
 }
 
 // pushEnv：推的時候用這台電腦本來的 git 登入方式（全域設定、鑰匙圈、ssh 金鑰都照舊），EverGenie 不碰帳密；
-// 但絕不互動：不問密碼、ssh 不問問題、連線有時限（GBK-4）。只拿掉會指錯 repo 的 GIT_* 環境。
+// 但絕不互動：不問密碼、沒有終端機、整次有時限（GBK-4）。只拿掉會指錯 repo 的 GIT_* 環境。
 func pushEnv() []string {
 	drop := map[string]bool{"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_INDEX_FILE": true, "GIT_OBJECT_DIRECTORY": true,
 		"GIT_ALTERNATE_OBJECT_DIRECTORIES": true, "GIT_NAMESPACE": true, "GIT_PREFIX": true, "GIT_TERMINAL_PROMPT": true,
-		"GIT_ASKPASS": true, "GIT_SSH_COMMAND": true, "LC_ALL": true}
+		"GIT_ASKPASS": true, "LC_ALL": true}
 	env := []string{}
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
@@ -80,8 +80,9 @@ func pushEnv() []string {
 			env = append(env, kv)
 		}
 	}
-	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "SSH_ASKPASS_REQUIRE=never", "LC_ALL=C",
-		"GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=20")
+	// ssh 的指令不換（主人在 git 設定裡指定的金鑰、指令照用）；git 跑在自己的行程群組、沒有終端機，ssh 問不了密碼，
+	// 也不用跳視窗問（SSH_ASKPASS_REQUIRE=never），卡住的靠整次的時限收掉。
+	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "SSH_ASKPASS_REQUIRE=never", "LC_ALL=C")
 }
 
 // run 跑 git：自己一個行程群組、脫離終端機（任何要問人的都直接失敗），ctx 到期或取消時整個群組一起收掉。
