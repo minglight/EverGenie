@@ -173,6 +173,6 @@ func (u *Upgrader) finishDeploy(mark *deployMark, clean bool) (*UpgradeHistory, 
 		keepNewestUpdateBackup(u.Home, mark.Backup)
 	}
 	_ = os.Remove(deployMarkPath(u.Home))
-	u.notify("更新完成，這次整理了資料格式："+mark.From+" → "+mark.To, "不用做什麼。更新前的備份留著最新一份；用起來有問題就跟秘書說要退回 "+mark.From+"，資料也會一起回到更新前。")
+	u.notify("更新完成，這次整理了資料格式："+mark.From+" → "+mark.To, "不用做什麼。更新前的備份留著最新一份；7 天內用起來有問題就跟秘書說要退回 "+mark.From+"，資料也會一起回到更新前。")
 	return &h, nil
 }

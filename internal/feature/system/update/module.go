@@ -97,7 +97,7 @@ func (m *Module) Jobs() []app.Job {
 			return nil
 		}
 		// 退回用的備份滿期限就放掉（UPD-17）：不看自動更新開沒開，部署工具更新的家也要收。
-		if expireRollback(m.home, m.now()) {
+		if expireRollback(m.home, platform.Version(), m.now()) {
 			m.logger().Info("rollback window over; old update backup pruned")
 		}
 		m.tick(ctx, m.now())

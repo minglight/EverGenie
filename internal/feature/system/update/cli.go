@@ -139,7 +139,7 @@ func upgradeCommand(e *cmdline.Env, args []string) error {
 			if rec == nil {
 				fmt.Fprintln(e.Out, "這次沒有整理資料；更新前的備份留著最新一份")
 			} else {
-				fmt.Fprintf(e.Out, "這次整理了資料（%s）：不用請主人確認，更新前的備份留著最新一份；有問題可以 evergenie upgrade --rollback 連資料一起退回 %s\n", strings.Join(rec.Migrations, "、"), rec.From)
+				fmt.Fprintf(e.Out, "這次整理了資料（%s）：不用請主人確認，更新前的備份留著最新一份；7 天內有問題可以 evergenie upgrade --rollback 連資料一起退回 %s\n", strings.Join(rec.Migrations, "、"), rec.From)
 			}
 		default:
 			return cmdline.Usagef("用法：%s", upgradeUsage)
@@ -247,7 +247,7 @@ func upgradeStatus(e *cmdline.Env, h *platform.Home, coreFound, asJSON bool) err
 		}
 	}
 	if waiting != nil && len(waiting.Migrations) > 0 {
-		fmt.Fprintf(e.Out, "最近一次整理過資料的升級：%s → %s；升級前的備份留著（只留最新一份），有問題可以退回（--rollback，資料一起回到升級前）。不用請主人確認\n", waiting.From, waiting.To)
+		fmt.Fprintf(e.Out, "最近一次整理過資料的升級：%s → %s；升級前的備份留著（只留最新一份），7 天內有問題可以退回（--rollback，資料一起回到升級前；滿 7 天自動算確認）。不用請主人確認\n", waiting.From, waiting.To)
 	}
 	if len(skipped) > 0 {
 		fmt.Fprintln(e.Out, "跳過的版本："+strings.Join(skipped, "、"))

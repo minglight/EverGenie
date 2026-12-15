@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/minglight/evergenie/internal/base/platform"
+	"github.com/minglight/evergenie/sdk"
 )
 
 // 更新前的備份只留最新一份（UPD-16，2026-11-21 作者定）：每次更新（升級、下載版升級、部署）成功之後，
@@ -54,13 +55,12 @@ func isUpdateBackup(e os.DirEntry) bool {
 const RollbackWindow = 7 * 24 * time.Hour
 
 // expireRollback：整理過資料、還沒確認也沒退回的那次升級（PendingAcceptance）滿 RollbackWindow，就替主人記一筆確認（accept，Auto），
-// 再照 UPD-16 只留最新一份更新前的備份——不然那份退回用的備份會一直留著（一份可能將近 1 GB）。
-// 之後「退回上一版」照 accept 的規矩拒絕。有換不回去的紀錄（rescue.json）或正在升級（拿不到鎖）就不動，下次再看。回有沒有記。
-func expireRollback(home string, now time.Time) bool {
-	if p := PendingAcceptance(home); p == nil || len(p.Migrations) == 0 || now.Sub(p.At) < RollbackWindow {
-		return false
-	}
-	if readRescue(home) != nil {
+// 再照 UPD-16 只留最新一份更新前的備份——不然那份退回用的備份會一直被當成退回要用的留著（一份可能將近 1 GB）。
+// 之後「退回上一版」照 accept 的規矩拒絕。running 是現在跑的核心版本（platform.Version()）。
+// 不動的情況（下次再看）：有換不回去的紀錄（rescue.json）、正在升級或退回（拿不到鎖）、退回做到一半停了
+// （state.json 是退回而且停在一半，或現在跑的就是那次升級前的版本：再按一次退回要能接著做完，UPD-9）。回有沒有記。
+func expireRollback(home, running string, now time.Time) bool {
+	if rollbackExpired(home, running, now) == nil {
 		return false
 	}
 	u := &Upgrader{Home: home}
@@ -69,8 +69,8 @@ func expireRollback(home string, now time.Time) bool {
 		return false
 	}
 	defer unlock()
-	p := PendingAcceptance(home) // 拿到鎖之後再看一次：等鎖的時候可能剛升級或退回過
-	if p == nil || len(p.Migrations) == 0 || now.Sub(p.At) < RollbackWindow {
+	p := rollbackExpired(home, running, now) // 拿到鎖之後整個再看一次：等鎖的時候可能剛升級、退回或留下換不回去的紀錄
+	if p == nil {
 		return false
 	}
 	if err := AppendUpgradeHistory(home, UpgradeHistory{At: now, Kind: "accept", From: p.From, To: p.To, FromCommit: p.FromCommit, ToCommit: p.ToCommit, OK: true, Auto: true}); err != nil {
@@ -79,6 +79,24 @@ func expireRollback(home string, now time.Time) bool {
 	u.detail("rollback window over: %s -> %s auto-accepted; older update backups pruned", p.From, p.To)
 	keepNewestUpdateBackup(home, newestUpdateBackup(home))
 	return true
+}
+
+// rollbackExpired 回滿期限、可以替主人確認的那次升級；不該動就回 nil（條件見 expireRollback）。
+func rollbackExpired(home, running string, now time.Time) *UpgradeHistory {
+	p := PendingAcceptance(home)
+	if p == nil || len(p.Migrations) == 0 || now.Sub(p.At) < RollbackWindow {
+		return nil
+	}
+	if readRescue(home) != nil {
+		return nil
+	}
+	if st, _ := ReadUpgradeState(home); st != nil && st.Kind == sdk.UpdateKindRollback && st.Outcome == sdk.UpdateOutcomeStranded {
+		return nil
+	}
+	if running != "" && running == p.From && p.From != p.To {
+		return nil // 退回換完程式、資料還沒回去就停了（Rollback 的 resume）
+	}
+	return p
 }
 
 // newestUpdateBackup 回 runtime/backups/ 最上層最新的一份更新前備份（看修改時間）；沒有回空字串。

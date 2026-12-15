@@ -102,7 +102,7 @@ func (r UpgradeReport) Text() string {
 	if todo == 0 {
 		b.WriteString("沒有發現要整理的東西。\n")
 	}
-	b.WriteString("要你做的：①上面有列的逐項處理，修到每一項都能用；主人改過的東西一律留著。②不用請主人確認升級、也不要問他要不要刪備份：升級前的備份會留著最新一份，不用執行 evergenie upgrade --accept。③主人說用起來有問題而且修不好，問過主人後 evergenie upgrade --rollback（程式與資料一起回到升級前；升級之後新增的東西會另外留一份）。")
+	b.WriteString("要你做的：①上面有列的逐項處理，修到每一項都能用；主人改過的東西一律留著。②不用請主人確認升級、也不要問他要不要刪備份：升級前的備份會留著最新一份，不用執行 evergenie upgrade --accept。③主人說用起來有問題而且修不好，問過主人後 evergenie upgrade --rollback（程式與資料一起回到升級前；升級之後新增的東西會另外留一份；整理過資料的升級只能在 7 天內退回）。")
 	if r.Backup != "" {
 		b.WriteString("升級前的備份：" + r.Backup)
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/minglight/evergenie/internal/base/platform"
+	"github.com/minglight/evergenie/sdk"
 )
 
 // 更新前的備份只留最新一份（UPD-16）：更早的 upgrade-*／deploy-* 收掉；換不回去的紀錄要用的、
@@ -69,7 +70,7 @@ func TestKeepNewestUpdateBackup(t *testing.T) {
 
 // 退回期限（UPD-17）：整理過資料、沒確認也沒退回的升級滿 7 天，核心替主人記一筆確認（auto），
 // 更新前的備份只留最新一份；之後「退回上一版」照確認過的規矩拒絕。沒滿期限、沒整理資料、有換不回去的紀錄、
-// 正在升級（鎖被拿著）都不動。
+// 正在升級（鎖被拿著）、退回做到一半停了都不動。
 func TestExpireRollbackAfterWindow(t *testing.T) {
 	e := newUpEnv(t)
 	dir := platform.RuntimeDir(e.home, "backups")
@@ -101,14 +102,14 @@ func TestExpireRollbackAfterWindow(t *testing.T) {
 	}
 
 	// 還在期限內（看的是那次升級的時間）：不動
-	if expireRollback(e.home, now.Add(-24*day+6*day)) {
+	if expireRollback(e.home, "0.3.1", now.Add(-24*day+6*day)) {
 		t.Fatal("期限內不該記確認")
 	}
 	// 有換不回去的紀錄：不動
 	if err := writeRescue(e.home, upgradeRescue{From: "0.3.0", To: "0.3.1"}); err != nil {
 		t.Fatal(err)
 	}
-	if expireRollback(e.home, now) {
+	if expireRollback(e.home, "0.3.1", now) {
 		t.Fatal("有換不回去的紀錄時不該動")
 	}
 	removeRescue(e.home)
@@ -120,15 +121,27 @@ func TestExpireRollbackAfterWindow(t *testing.T) {
 	if err := os.WriteFile(lock, []byte(strconv.Itoa(os.Getppid())+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if expireRollback(e.home, now) {
+	if expireRollback(e.home, "0.3.1", now) {
 		t.Fatal("正在升級時不該動")
 	}
 	_ = os.Remove(lock)
+	// 退回做到一半停了：現在跑的是那次升級前的版本（再按一次退回要接著做完），或 state.json 是停在一半的退回
+	if expireRollback(e.home, "0.2.0", now) {
+		t.Fatal("退回換完程式、資料還沒回去時不該動")
+	}
+	statePath := filepath.Join(UpgradeDir(e.home), UpgradeStateFile)
+	if err := platform.WriteJSONFile(statePath, sdk.UpdateState{Kind: sdk.UpdateKindRollback, Outcome: sdk.UpdateOutcomeStranded}); err != nil {
+		t.Fatal(err)
+	}
+	if expireRollback(e.home, "0.3.1", now) {
+		t.Fatal("退回停在一半時不該動")
+	}
+	_ = os.Remove(statePath)
 	if !exists(pending) || !exists(older) {
 		t.Fatal("上面幾種情況都不能刪備份")
 	}
 
-	if !expireRollback(e.home, now) {
+	if !expireRollback(e.home, "0.3.1", now) {
 		t.Fatal("滿 7 天要記確認")
 	}
 	hist := ReadUpgradeHistory(e.home)
@@ -139,7 +152,7 @@ func TestExpireRollbackAfterWindow(t *testing.T) {
 	if exists(pending) || exists(older) || !exists(newest) || !exists(other) {
 		t.Fatal("只留最新一份更新前備份，別種備份不碰")
 	}
-	if expireRollback(e.home, now.Add(day)) {
+	if expireRollback(e.home, "0.3.1", now.Add(day)) {
 		t.Fatal("記過了不該再記")
 	}
 	n := len(ReadUpgradeHistory(e.home))
@@ -148,7 +161,7 @@ func TestExpireRollbackAfterWindow(t *testing.T) {
 	if err := AppendUpgradeHistory(e.home, UpgradeHistory{At: now.Add(-20 * day), Kind: "upgrade", From: "0.3.0", To: "0.3.1", FromCommit: "def", OK: true, Backup: newest}); err != nil {
 		t.Fatal(err)
 	}
-	if expireRollback(e.home, now) || len(ReadUpgradeHistory(e.home)) != n+1 {
+	if expireRollback(e.home, "0.3.1", now) || len(ReadUpgradeHistory(e.home)) != n+1 {
 		t.Fatal("沒整理資料的升級不該替主人確認")
 	}
 }

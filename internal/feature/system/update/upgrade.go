@@ -520,7 +520,7 @@ func (u *Upgrader) Apply(ctx context.Context, to string) error {
 	if u.Report != nil {
 		u.Report(ctx, UpgradeReport{From: u.From, To: toVersion, OK: true, Migrations: ranMigrations, Backup: backupPath})
 	}
-	u.notify("升級完成："+u.From+" → "+toVersion, "EverGenie 已經升級到 "+toVersion+"，不用做什麼。升級前的備份留著最新一份；用起來有問題就跟秘書說要退回 "+u.From+"，資料也會一起回到升級前。")
+	u.notify("升級完成："+u.From+" → "+toVersion, "EverGenie 已經升級到 "+toVersion+"，不用做什麼。升級前的備份留著最新一份；7 天內用起來有問題就跟秘書說要退回 "+u.From+"，資料也會一起回到升級前。")
 	return nil
 }
 
@@ -660,7 +660,7 @@ func (u *Upgrader) rollbackOr(ctx context.Context, rescueOnly bool) error {
 			return failMsg(UpgradeExitFailed, "最近一次升級已經退回過了（現在是 "+hist[i].To+"）；沒有動任何東西", nextNothing)
 		case hist[i].Kind == "accept" && hist[i].Auto:
 			// 滿退回期限、核心自己記的確認（UPD-17）：退回用的備份已經收掉了。
-			return failMsg(UpgradeExitFailed, "最近一次升級（"+hist[i].From+" → "+hist[i].To+"）已經超過 7 天，退回用的備份收掉了，不能自動退回。沒有動任何東西", nextAsk)
+			return failMsg(UpgradeExitFailed, "最近一次升級（"+hist[i].From+" → "+hist[i].To+"）已經超過 7 天，不能再自動退回（更新前的備份只留最新一份）。沒有動任何東西", nextAsk)
 		case hist[i].Kind == "accept":
 			// 主人確認過沒問題的升級不自動退回（備份還在，要找回個別資料請秘書從備份拿）。
 			return failMsg(UpgradeExitFailed, "最近一次升級（"+hist[i].From+" → "+hist[i].To+"）已經確認過沒問題，不自動退回；升級前的備份還留著。沒有動任何東西", nextAsk)

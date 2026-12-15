@@ -755,7 +755,7 @@ func (u *Upgrader) applyDownload(ctx context.Context, to string) error {
 	if u.Report != nil {
 		u.Report(ctx, UpgradeReport{From: u.From, To: want, OK: true, Migrations: ranMigrations, Backup: backupPath})
 	}
-	u.notify("升級完成："+u.From+" → "+want, "EverGenie 已經升級到 "+want+"，不用做什麼。升級前的備份留著最新一份；用起來有問題就跟秘書說要退回 "+u.From+"，資料也會一起回到升級前。")
+	u.notify("升級完成："+u.From+" → "+want, "EverGenie 已經升級到 "+want+"，不用做什麼。升級前的備份留著最新一份；7 天內用起來有問題就跟秘書說要退回 "+u.From+"，資料也會一起回到升級前。")
 	return nil
 }
 
