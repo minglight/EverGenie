@@ -12,7 +12,8 @@ import (
 )
 
 // 保留規則（HBK-3）：手動做的、還原前自動留的最新 KeepCount 份一定留，其餘超過 KeepDays 天的刪。
-// 以前每天自動的（daily/）已經不做了（2026-11-21），留下來的只留最新一份（完整的家備份，更新前那份不收大檔）。
+// 以前每天自動的（daily/）已經不做了（2026-11-21），留下來的只留最新一份（完整的家備份，更新前那份不收大檔）；
+// 其中改名前的舊版（.hgbackup）這一版不能還原，一份就好幾 GB 卻救不了家，一律收掉（DEV-175，作者 2026-12-15）。
 // 備份只放在這台電腦（法律第 7 條：備份由主人自己做，EverGenie 不做跨台備份；要另外存一份，主人自己下載）。
 // 以前試做過的「第二個位置」（settings/backup.toml 的 copy_dir）已拿掉：那個檔還在的話沒有人讀，不報錯。
 const (
@@ -81,7 +82,19 @@ func Prune(home string, now time.Time) int {
 	for _, kind := range platform.HomeBackupKinds {
 		dir := platform.HomeBackupDir(home, kind)
 		keep, days := keepRule(kind)
-		for _, f := range PlanPrune(listDir(dir), keep, days, now) {
+		list := listDir(dir)
+		if kind == sdk.HomeBackupKindDaily {
+			var restorable []sdk.HomeBackupFile
+			for _, f := range list {
+				if !strings.HasSuffix(f.Name, platform.LegacyHomeBackupExt) {
+					restorable = append(restorable, f)
+				} else if os.Remove(filepath.Join(dir, f.Name)) == nil {
+					n++ // 改名前的舊版：這一版還原不了，留著只佔空間（DEV-175）
+				}
+			}
+			list = restorable
+		}
+		for _, f := range PlanPrune(list, keep, days, now) {
 			if os.Remove(filepath.Join(dir, f.Name)) == nil {
 				n++
 			}

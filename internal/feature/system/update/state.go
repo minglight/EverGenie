@@ -88,6 +88,8 @@ type UpgradeHistory struct {
 	Backup     string   `json:"backup,omitempty"`
 	// Install 是這次是哪一種安裝換的版：download（下載版，換 current；沒有 commit）；原始碼版不寫（舊紀錄也沒有）。
 	Install string `json:"install,omitempty"`
+	// Auto 只出現在 accept：不是主人按的，是那次升級滿 RollbackWindow 沒退回、核心自己記的（UPD-17）。
+	Auto bool `json:"auto,omitempty"`
 }
 
 // PendingAcceptance 回「升級好了、還沒退回也沒確認過」的那一筆升級紀錄（DEV-154；不用請主人確認，只是還能退回的那次）：最後一筆成功的升級，後面沒有

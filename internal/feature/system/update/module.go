@@ -90,11 +90,15 @@ func (m *Module) Start(ctx context.Context) error {
 // Stop 沒有自己的背景工作要收（定時工作由 timer 的 JobRunner 先停）。
 func (m *Module) Stop(context.Context) error { return nil }
 
-// Jobs 登記每分鐘一次的檢查：到時間查新版、叫起今晚更新。沙盒家（[runtime] sandbox）不自動檢查、不自動升級。
+// Jobs 登記每分鐘一次的檢查：退回期限到了就放掉退回用的備份（UPD-17）、到時間查新版、叫起今晚更新。沙盒家（[runtime] sandbox）不自動檢查、不自動升級。
 func (m *Module) Jobs() []app.Job {
 	return []app.Job{{Name: "update.check", Every: time.Minute, Run: func(ctx context.Context) error {
 		if h, err := platform.LoadHome(m.home); err != nil || h.Runtime.Sandbox {
 			return nil
+		}
+		// 退回用的備份滿期限就放掉（UPD-17）：不看自動更新開沒開，部署工具更新的家也要收。
+		if expireRollback(m.home, m.now()) {
+			m.logger().Info("rollback window over; old update backup pruned")
 		}
 		m.tick(ctx, m.now())
 		return nil

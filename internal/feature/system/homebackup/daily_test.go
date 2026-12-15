@@ -159,3 +159,44 @@ func TestPruneKeepsNewestSevenAndDailyKeepsOne(t *testing.T) {
 		t.Fatalf("手動的 30 天內 12 份＋新的 1 份都要留、40 天前的 3 份要刪，剩 %d 份", n)
 	}
 }
+
+// 以前每天自動的備份裡，改名前的舊版（.hgbackup）這一版還原不了：就算是最新的一份也收掉（DEV-175）；
+// 新版的照「只留最新一份」；手動做的舊版不歸這條管（主人自己做的，可能要拿舊版程式還原）。
+func TestPruneDropsLegacyDailyBackups(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	home := fakeHome(t, "h", true, 18001)
+	daily := platform.HomeBackupDir(home, sdk.HomeBackupKindDaily)
+	manual := platform.HomeBackupDir(home, sdk.HomeBackupKindManual)
+	put := func(dir, name string, at time.Time) {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		write(t, p, "old")
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(daily, "h-legacy-new"+platform.LegacyHomeBackupExt, now.AddDate(0, 0, -1))
+	put(daily, "h-legacy-old"+platform.LegacyHomeBackupExt, now.AddDate(0, 0, -5))
+	put(daily, "h-new"+platform.HomeBackupExt, now.AddDate(0, 0, -3))
+	put(daily, "h-new-older"+platform.HomeBackupExt, now.AddDate(0, 0, -4))
+	put(manual, "h-manual"+platform.LegacyHomeBackupExt, now.AddDate(0, 0, -2))
+
+	if n := Prune(home, now); n != 3 {
+		t.Fatalf("該收 3 份（兩份舊版每天的＋一份較舊的新版每天的），收了 %d 份", n)
+	}
+	left := listDir(daily)
+	if len(left) != 1 || left[0].Name != "h-new"+platform.HomeBackupExt {
+		t.Fatalf("每天的只該留最新那份新版的，留了 %v", left)
+	}
+	if len(listDir(manual)) != 1 {
+		t.Fatal("手動做的舊版備份不該被收")
+	}
+
+	// 只剩舊版的每天備份：全部收掉，一份都不留。
+	put(daily, "h-only"+platform.LegacyHomeBackupExt, now.AddDate(0, 0, -1))
+	_ = os.Remove(filepath.Join(daily, "h-new"+platform.HomeBackupExt))
+	Prune(home, now)
+	if n := len(listDir(daily)); n != 0 {
+		t.Fatalf("只有舊版的每天備份時要全部收掉，剩 %d 份", n)
+	}
+}

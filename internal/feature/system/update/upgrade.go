@@ -658,6 +658,9 @@ func (u *Upgrader) rollbackOr(ctx context.Context, rescueOnly bool) error {
 		case hist[i].Kind == "rollback":
 			// 最近一次升級已經退回過了：不能對同一次升級再退一次（會把退回之後新增的資料又倒回升級前）。
 			return failMsg(UpgradeExitFailed, "最近一次升級已經退回過了（現在是 "+hist[i].To+"）；沒有動任何東西", nextNothing)
+		case hist[i].Kind == "accept" && hist[i].Auto:
+			// 滿退回期限、核心自己記的確認（UPD-17）：退回用的備份已經收掉了。
+			return failMsg(UpgradeExitFailed, "最近一次升級（"+hist[i].From+" → "+hist[i].To+"）已經超過 7 天，退回用的備份收掉了，不能自動退回。沒有動任何東西", nextAsk)
 		case hist[i].Kind == "accept":
 			// 主人確認過沒問題的升級不自動退回（備份還在，要找回個別資料請秘書從備份拿）。
 			return failMsg(UpgradeExitFailed, "最近一次升級（"+hist[i].From+" → "+hist[i].To+"）已經確認過沒問題，不自動退回；升級前的備份還留著。沒有動任何東西", nextAsk)
