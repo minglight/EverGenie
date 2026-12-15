@@ -90,14 +90,73 @@ func (r repo) push(ctx context.Context, remote, lease string) error {
 	}
 	args = append(args, "--", remote, branch+":"+branch)
 	res := run(ctx, r.bin, r.dir, pushEnv(), nil, args...)
+	var err error
 	if res.err != nil {
-		return &gitError{op: "push", msg: res.msg, err: res.err}
+		err = &gitError{op: "push", msg: res.msg, err: res.err}
 	}
-	return nil
+	if pushResultOverride != nil {
+		err = pushResultOverride(err)
+	}
+	return err
+}
+
+// pushResultOverride 只給測試用：把推的結果換掉（例：推上去了但回報逾時）。
+var pushResultOverride func(error) error
+
+// lsRemoteTimeout：查遠端現在是哪一版最多等這麼久。
+const lsRemoteTimeout = time.Minute
+
+// remoteHead 查遠端的 main 現在是哪一版（git ls-remote；跟推同一套：用這台本來的 git 登入方式、不互動、只開 https 與 ssh、有時限）。
+// 遠端沒有這個分支回空字串。
+func (r repo) remoteHead(ctx context.Context, remote string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, lsRemoteTimeout)
+	defer cancel()
+	res := run(ctx, r.bin, r.dir, pushEnv(), nil, "--git-dir="+r.dir, "-c", "protocol.allow=never",
+		"-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "ls-remote", "--", remote, branch)
+	if res.err != nil {
+		return "", &gitError{op: "ls-remote", msg: res.msg, err: res.err}
+	}
+	for _, line := range strings.Split(string(res.out), "\n") {
+		sha, ref, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		if ok && ref == branch {
+			return sha, nil
+		}
+	}
+	return "", nil
+}
+
+// errOthersChanged：清舊紀錄之後要蓋掉遠端，但遠端現在那一版不是我們推過的。
+var errOthersChanged = errors.New("remote has commits this backup did not push")
+
+// staleLease：強推被拒，因為遠端已經不是預期的那一版。
+func staleLease(err error) bool {
+	var ge *gitError
+	return errors.As(err, &ge) && strings.Contains(strings.ToLower(ge.msg), "stale info")
+}
+
+// interrupted：推到一半斷掉（逾時、連線中斷），遠端可能已經收到了。
+func interrupted(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var ge *gitError
+	if !errors.As(err, &ge) {
+		return false
+	}
+	low := strings.ToLower(ge.msg)
+	for _, s := range []string{"connection reset", "broken pipe", "early eof", "remote end hung up", "unexpected disconnect", "connection closed", "timed out"} {
+		if strings.Contains(low, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // plainPushError 是推不上去的白話原因（git 的原話只進日誌）。
 func plainPushError(err error) string {
+	if errors.Is(err, errOthersChanged) {
+		return "遠端有別人改過的東西，先不蓋掉；請確認那個 repo 只給這個備份用，或換一個新的、空的私人 repo"
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "推太久沒有完成（網路太慢或連不上），下一小時會再試"
 	}
@@ -115,7 +174,7 @@ func plainPushError(err error) string {
 	case strings.Contains(low, "permission denied") || strings.Contains(low, "authentication failed") || strings.Contains(low, "could not read username") || strings.Contains(low, "host key verification failed") || strings.Contains(low, "403"):
 		return "這台電腦沒有權限推到那個 repo：請確認這台電腦登入過 git、那個 repo 是你自己的"
 	case strings.Contains(low, "stale info"):
-		return "遠端在上次推之後被別的地方改過，為了不蓋掉那些改動，這次沒有推；請確認那個 repo 只給這個備份用"
+		return "遠端有別人改過的東西，先不蓋掉；請確認那個 repo 只給這個備份用"
 	case strings.Contains(low, "rejected") || strings.Contains(low, "fetch first") || strings.Contains(low, "non-fast-forward"):
 		return "遠端已經有不一樣的紀錄，推不上去；請用一個新的、空的私人 repo"
 	case strings.Contains(low, "large") || strings.Contains(low, "exceeds"):

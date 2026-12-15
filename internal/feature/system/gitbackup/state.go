@@ -27,10 +27,15 @@ type repoState struct {
 	SecretLikeEx []string `json:"secret_like_ex,omitempty"`
 	TooBig       int      `json:"too_big"`
 	TooBigEx     []string `json:"too_big_ex,omitempty"`
+	// VaultIncomplete：vault 沒讀完，附件的引用清單不完整（這次附件一個都沒收，GBK-10）
+	VaultIncomplete bool `json:"vault_incomplete,omitempty"`
 }
 
 // skipped 是一次備份沒收的檔。
-type skipped struct{ unreadable, secretLike, tooBig []string }
+type skipped struct {
+	unreadable, secretLike, tooBig []string
+	vaultIncomplete                bool
+}
 
 func (r *repoState) setSkipped(sk skipped) {
 	ex := func(list []string) []string {
@@ -42,6 +47,20 @@ func (r *repoState) setSkipped(sk skipped) {
 	r.Unreadable, r.UnreadableEx = len(sk.unreadable), ex(sk.unreadable)
 	r.SecretLike, r.SecretLikeEx = len(sk.secretLike), ex(sk.secretLike)
 	r.TooBig, r.TooBigEx = len(sk.tooBig), ex(sk.tooBig)
+	r.VaultIncomplete = sk.vaultIncomplete
+}
+
+// pruneBlocked：上一次這個 repo 的備份有東西讀不到（或 vault 沒讀完）時不准清舊紀錄（GBK-5）——那些檔這一版不在，
+// 清掉舊紀錄就連舊版本一起永久不見。回給主人看的白話；空＝可以清。
+func pruneBlocked(r repoState) string {
+	if r.Unreadable == 0 && !r.VaultIncomplete {
+		return ""
+	}
+	example := "vault 裡的檔"
+	if len(r.UnreadableEx) > 0 {
+		example = r.UnreadableEx[0]
+	}
+	return "上一次備份有資料夾讀不到（例：" + example + "），現在清會把那些檔的舊版本一起清掉。先讓它讀得到、等下一次備份成功再清。"
 }
 
 // state 是 git 備份的紀錄（<GitBackupDir>/status.json）。
@@ -60,6 +79,8 @@ type state struct {
 	// （--force-with-lease=<分支>:<ForcePushLease>）；推成功就清掉，之後照常不強推。
 	ForcePushRemote string `json:"force_push_remote,omitempty"`
 	ForcePushLease  string `json:"force_push_lease,omitempty"`
+	// PushTried：最近推過（試過）的 commit，最多 pushTriedMax 個；強推被拒時拿來認遠端那一版是不是我們推的。
+	PushTried []string `json:"push_tried,omitempty"`
 
 	Reclaimable     int64     `json:"reclaimable"`
 	PruneCheckMonth string    `json:"prune_check_month"` // 每月看一次：上次看的月份（2006-01）

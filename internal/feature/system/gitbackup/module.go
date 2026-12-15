@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -246,6 +247,7 @@ func (m *Module) commitScope(ctx context.Context, r repo, now time.Time) (commit
 	if text {
 		sk.secretLike, sk.tooBig = sc.secretLike, sc.tooBig
 	}
+	sk.vaultIncomplete = sc.shareErr != nil
 	log := m.logger()
 	if len(sk.unreadable) > 0 {
 		log.Warn("git backup skipped unreadable paths", "repo", r.kind, "count", len(sk.unreadable), "first", sk.unreadable[0])
@@ -278,9 +280,12 @@ func (m *Module) pushIfNeeded(ctx context.Context, r repo, now time.Time) {
 	if s.ForcePushLease != "" && s.ForcePushRemote == raw {
 		lease = s.ForcePushLease // 清掉舊紀錄之後的第一次推（GBK-5）
 	}
+	head := s.Text.Head
 	remote, err := ValidRemote(raw) // 家的設定被直接改過也一樣擋：帶帳密、怪樣子的網址不推
 	if err == nil {
-		err = r.push(ctx, remote, lease)
+		tried := s.PushTried
+		m.update(r.home, func(st *state) { st.PushTried = addTried(st.PushTried, head) })
+		err = m.pushChecked(ctx, r, remote, head, lease, append(tried, head))
 	}
 	if err != nil && ctx.Err() != nil {
 		return
@@ -319,6 +324,54 @@ func (m *Module) pushIfNeeded(ctx context.Context, r repo, now time.Time) {
 			Todo:    "到「設定 → 電腦 → 備份」看 git 備份那一組；修好之後會自己再推",
 		})
 	}
+}
+
+// pushTriedMax：記最近推過（試過）的幾個 commit，拿來認「遠端那一版是不是我們推的」（GBK-5）。
+const pushTriedMax = 20
+
+func addTried(list []string, head string) []string {
+	if slices.Contains(list, head) {
+		return list
+	}
+	list = append(list, head)
+	if len(list) > pushTriedMax {
+		list = list[len(list)-pushTriedMax:]
+	}
+	return list
+}
+
+// pushChecked 推一次，失敗時查遠端現在是哪一版（GBK-4、5）：
+//   - 強推回「遠端在那之後被改過」（stale info）：遠端那一版是我們推過的（ours）就換成它再推一次；不是就停下來（errOthersChanged）。
+//   - 逾時、連線中斷：遠端已經是這次要推的版本，就當推成功（不讓「其實推上去了」卡住下一次的強推）。
+func (m *Module) pushChecked(ctx context.Context, r repo, remote, head, lease string, ours []string) error {
+	err := r.push(ctx, remote, lease)
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	if lease != "" && staleLease(err) {
+		rh, lerr := r.remoteHead(ctx, remote)
+		switch {
+		case lerr != nil:
+			return err
+		case rh == head:
+			return nil
+		case rh != "" && rh != lease && slices.Contains(ours, rh):
+			m.logger().Info("git backup force push retried with the remote's current head", "lease", rh)
+			err = r.push(ctx, remote, rh)
+			if err == nil || ctx.Err() != nil {
+				return err
+			}
+		default:
+			return errOthersChanged
+		}
+	}
+	if interrupted(err) {
+		if rh, lerr := r.remoteHead(ctx, remote); lerr == nil && rh == head {
+			m.logger().Info("git backup push was interrupted but the remote has this version")
+			return nil
+		}
+	}
+	return err
 }
 
 // checkPrune：每個月看一次照片的舊紀錄清掉能省多少；超過 1 GiB 就問主人（一個月最多問一次，GBK-5）。
@@ -387,7 +440,14 @@ func (m *Module) prune(ctx context.Context, home, kind, who string) {
 	if kind == sdk.BackupGitText {
 		label = "文字"
 	}
-	m.update(home, func(s *state) { s.PruneKind = kind })
+	var blocked string
+	m.update(home, func(s *state) { s.PruneKind, blocked = kind, pruneBlocked(*s.repo(kind)) })
+	if blocked != "" { // 送出之後才有一次備份讀不到東西：一樣不清
+		m.logger().Warn("git backup prune refused: last backup could not read everything", "repo", kind, "by", who)
+		now := m.now()
+		m.update(home, func(s *state) { s.PruneAt, s.PruneResult = now, "沒清："+blocked })
+		return
+	}
 	bin, err := m.git()
 	var result, head string
 	var after int64

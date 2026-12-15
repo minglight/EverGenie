@@ -53,6 +53,9 @@ type Clock interface{ Now() time.Time }
 func NewID() string                                   // ULID
 func AtomicWrite(path string, data []byte, mode os.FileMode) error
 func ShareName(base string) string                    // 分享檔名清理：只留 [A-Za-z0-9._-] 與中日韓文字，其他換 `_`，最長 80 字元（notify.Share 與看板上傳共用，P6-3b）
+func UploadShareName(now time.Time, salt [2]byte, part string) string // 看板上傳的附件名字 <20060102-150405>-<4 位十六進位>-<清過的原檔名>
+func IDShareName(base string) string                  // evergenie share 的附件名字 <ULID>-<ShareName(原檔名)>
+func ShareOriginalName(name string) string            // 去掉上面兩種前綴回原檔名，不是這兩種就原樣（system GBK-8 的檔名規則用）
 type Quiet struct{ Start, End, DeferTo string; Loc *time.Location }
 func (q Quiet) Contains(t time.Time) bool
 func (q Quiet) Defer(t time.Time) time.Time           // 落在安靜時段就回 DeferTo

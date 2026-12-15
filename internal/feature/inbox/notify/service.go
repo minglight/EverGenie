@@ -389,7 +389,7 @@ func (m *Module) Share(ctx context.Context, path string) (Attachment, error) {
 	if err != nil {
 		return nil, err
 	}
-	name := platform.NewID() + "-" + platform.ShareName(filepath.Base(path))
+	name := platform.IDShareName(filepath.Base(path))
 	dir := platform.SharesDir(home)
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -148,6 +148,10 @@ func (s *service) PruneGitHistory(ctx context.Context, req *sdk.BackupPruneGitHi
 	if _, err := s.m.git(); err != nil {
 		return nil, s.fail(platform.Unavailable(noGitProblem))
 	}
+	st := s.m.snapshot(home)
+	if msg := pruneBlocked(*st.repo(req.Kind)); msg != "" { // 上一次有東西讀不到：清了就永久不見（GBK-5）
+		return nil, s.fail(platform.Conflict(msg))
+	}
 	if !s.m.startPrune(home, req.Kind, who) {
 		return nil, s.fail(platform.Conflict("已經在清了，等一下看結果"))
 	}

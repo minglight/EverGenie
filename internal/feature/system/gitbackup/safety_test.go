@@ -26,7 +26,8 @@ func TestGitBackupSkipsSecretLookingFiles(t *testing.T) {
 		"vault/.env", "packages/mine/diary/.ENV.local", "settings/server.PEM", "vault/notes/my.key", "settings/cert.p12", "settings/c.pfx",
 		"settings/app.keystore", "settings/app.JKS", "vault/id_rsa", "vault/id_rsa.pub", "vault/id_ed25519", "vault/ID_ECDSA_work", "vault/id_dsa",
 		"packages/mine/diary/.npmrc", "vault/.netrc", "vault/.pypirc", "settings/credentials.json", "settings/Credentials-prod.json",
-		"vault/passwords.kdbx", "vault/.htpasswd",
+		"vault/passwords.kdbx", "vault/.htpasswd", "vault/prod.env", "vault/.git-credentials", "vault/.aws/credentials", "vault/work.OVPN",
+		"vault/.pgpass", "vault/putty.ppk",
 	}
 	for _, rel := range secrets {
 		write(t, filepath.Join(home, filepath.FromSlash(rel)), "secret\n")
@@ -176,7 +177,7 @@ func TestGitBackupForcePushNeedsRemoteUnchanged(t *testing.T) {
 	clock.Advance(time.Hour)
 	m.backup(ctx, sdk.BackupGitText)
 	s := m.snapshot(home)
-	if s.PushOK || !strings.Contains(s.PushError, "被別的地方改過") || s.ForcePushLease == "" {
+	if s.PushOK || !strings.Contains(s.PushError, "遠端有別人改過的東西，先不蓋掉") || s.ForcePushLease == "" {
 		t.Fatalf("遠端被改過就不蓋，下一次還是只在一樣時才蓋：%+v", s)
 	}
 	if got := treeFiles(t, remote); !slices.Contains(got, "x.md") {
@@ -327,5 +328,173 @@ func TestGitBackupTakesAttachmentsUsedInVault(t *testing.T) {
 		if slices.Contains(text, rel) || slices.Contains(media, rel) {
 			t.Fatalf("%s 不收：%v / %v", rel, text, media)
 		}
+	}
+}
+
+// GBK-8（第三輪）：附件的名字前面有上傳前綴（看板上傳、evergenie share），檔名規則也比去掉前綴後的名字；
+// 附件不管進哪個 repo 都看內容（圖片副檔名的私鑰檔也擋）。
+func TestGitBackupAttachmentSecretsCaughtByNameAndContent(t *testing.T) {
+	home, state := fakeHome(t)
+	share := filepath.Join(home, "media", "share")
+	names := []string{
+		platform.UploadShareName(testNow, [2]byte{0xab, 0x01}, ".env"),
+		platform.UploadShareName(testNow, [2]byte{0x00, 0x02}, "prod.env"),
+		platform.IDShareName("id_rsa"),
+		platform.IDShareName(".git-credentials"),
+	}
+	for _, n := range names {
+		write(t, filepath.Join(share, n), "secret\n")
+	}
+	keyPic := platform.UploadShareName(testNow, [2]byte{0x00, 0x03}, "key.png")
+	keyTxt := platform.IDShareName("notes.txt")
+	okPic := platform.IDShareName("ok.png")
+	write(t, filepath.Join(share, keyPic), keyHeader+"\nabc\n")
+	write(t, filepath.Join(share, keyTxt), keyHeader+"\nabc\n")
+	write(t, filepath.Join(share, okPic), "PNG")
+	refs := "---\nattachments:\n"
+	for _, n := range append(names, keyPic, keyTxt, okPic) {
+		refs += "  - /share/" + n + "\n"
+	}
+	write(t, filepath.Join(home, "vault", "tasks", "T-1.md"), refs+"---\n")
+	m := newModule(t, home, platform.NewFakeClock(testNow), nil)
+	m.backup(context.Background(), sdk.BackupGitText)
+	m.backup(context.Background(), sdk.BackupGitMedia)
+	text := treeFiles(t, filepath.Join(state, "backups", "git", "text.git"))
+	media := treeFiles(t, filepath.Join(state, "backups", "git", "media.git"))
+	for _, n := range append(names, keyPic, keyTxt) {
+		rel := "media/share/" + n
+		if slices.Contains(text, rel) || slices.Contains(media, rel) {
+			t.Fatalf("%s 不能進備份：%v / %v", rel, text, media)
+		}
+	}
+	if !slices.Contains(media, "media/share/"+okPic) {
+		t.Fatalf("一般的附件照收：%v", media)
+	}
+	if st := m.snapshot(home); st.Text.SecretLike != len(names)+2 {
+		t.Fatalf("現況算進去：%d %v", st.Text.SecretLike, st.Text.SecretLikeEx)
+	}
+}
+
+// GBK-5（第三輪）：上一次備份有東西讀不到（或 vault 沒讀完）時不准清舊紀錄（那些檔這一版不在，清了舊版本就永久不見），
+// 回白話原因；讀得到、下一次備份成功之後就可以清。
+func TestGitBackupPruneRefusedWhileSomethingUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 讀得到所有資料夾")
+	}
+	home, _ := fakeHome(t)
+	locked := filepath.Join(home, "vault", "locked")
+	write(t, filepath.Join(locked, "x.md"), "暫時讀不到\n")
+	m := newModule(t, home, platform.NewFakeClock(testNow), nil)
+	ctx := context.Background()
+	m.backup(ctx, sdk.BackupGitText)
+	m.backup(ctx, sdk.BackupGitMedia)
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	m.backup(ctx, sdk.BackupGitText)
+	m.backup(ctx, sdk.BackupGitMedia)
+	svc := &service{m: m}
+	_, err := svc.PruneGitHistory(ctx, &sdk.BackupPruneGitHistoryRequest{Kind: sdk.BackupGitText, By: ownerActor()})
+	if !isCode(err, sdk.ErrorCodeConflict) || !strings.Contains(err.Error(), "上一次備份有資料夾讀不到（例：vault/locked），現在清會把那些檔的舊版本一起清掉。先讓它讀得到、等下一次備份成功再清。") {
+		t.Fatalf("文字的不能清：%v", err)
+	}
+	// vault 沒讀完：照片那邊（附件的引用清單不完整）也不清
+	if _, err := svc.PruneGitHistory(ctx, &sdk.BackupPruneGitHistoryRequest{Kind: sdk.BackupGitMedia, By: ownerActor()}); !isCode(err, sdk.ErrorCodeConflict) || !strings.Contains(err.Error(), "vault 裡的檔") {
+		t.Fatalf("照片的也不能清：%v", err)
+	}
+	if m.pruning.Load() {
+		t.Fatal("不能開始清")
+	}
+	if err := os.Chmod(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.backup(ctx, sdk.BackupGitText)
+	if r, err := svc.PruneGitHistory(ctx, &sdk.BackupPruneGitHistoryRequest{Kind: sdk.BackupGitText, By: ownerActor()}); err != nil || !r.Started {
+		t.Fatalf("讀得到之後可以清：%+v %v", r, err)
+	}
+	waitFor(t, func() bool { return !m.pruning.Load() })
+}
+
+// GBK-4、5（第三輪）：推的時候逾時或連線中斷，查遠端現在的版本：已經是這次要推的就當推成功（強推的紀錄也清掉）；
+// 遠端也查不到（真的沒推上去）就照舊算失敗。
+func TestGitBackupInterruptedPushCheckedAgainstRemote(t *testing.T) {
+	home, _ := fakeHome(t)
+	remote := filepath.Join(filepath.Dir(home), "remote.git")
+	const url = "https://example.invalid/me/backup.git"
+	clock := platform.NewFakeClock(testNow)
+	m := newModule(t, home, clock, nil)
+	gitIn(t, filepath.Dir(home), "init", "-q", "--bare", remote)
+	fakeRemote(t, url, remote)
+	svc := &service{m: m}
+	ctx := context.Background()
+	if _, err := svc.SetGitRemote(ctx, &sdk.BackupSetGitRemoteRequest{Remote: url, By: ownerActor()}); err != nil {
+		t.Fatal(err)
+	}
+	timedOut := func(err error) error { return &gitError{op: "push", msg: "", err: context.DeadlineExceeded} }
+	pushResultOverride = timedOut
+	t.Cleanup(func() { pushResultOverride = nil })
+	m.backup(ctx, sdk.BackupGitText)
+	if s := m.snapshot(home); !s.PushOK || s.PushedHead != s.Text.Head {
+		t.Fatalf("推上去了只是沒等到回覆：當成功：%+v", s)
+	}
+	// 清舊紀錄之後的強推也一樣：逾時但遠端已經是新的那版，就清掉強推的紀錄
+	write(t, filepath.Join(home, "vault", "tasks", "T-2.md"), "二\n")
+	clock.Advance(time.Hour)
+	m.backup(ctx, sdk.BackupGitText)
+	pushResultOverride = nil
+	if _, err := svc.PruneGitHistory(ctx, &sdk.BackupPruneGitHistoryRequest{Kind: sdk.BackupGitText, By: ownerActor()}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return !m.pruning.Load() })
+	pushResultOverride = timedOut
+	clock.Advance(time.Hour)
+	m.backup(ctx, sdk.BackupGitText)
+	if s := m.snapshot(home); !s.PushOK || s.ForcePushLease != "" || commitCount(t, remote) != 1 {
+		t.Fatalf("強推逾時但遠端已經換好：不再強推：%+v", s)
+	}
+	// 真的沒推上去（遠端不見了，查也查不到）：算失敗
+	if err := os.RemoveAll(remote); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(home, "vault", "tasks", "T-3.md"), "三\n")
+	clock.Advance(time.Hour)
+	m.backup(ctx, sdk.BackupGitText)
+	if s := m.snapshot(home); s.PushOK || !strings.Contains(s.PushError, "推太久") {
+		t.Fatalf("查不到遠端就算失敗：%+v", s)
+	}
+}
+
+// GBK-5（第三輪）：強推被拒（遠端不是記下來的那一版），但遠端那一版是我們推過的（例：上次推上去了卻沒記到）：換成它再推一次。
+func TestGitBackupForcePushRetriesWhenRemoteIsOurs(t *testing.T) {
+	home, _ := fakeHome(t)
+	remote := filepath.Join(filepath.Dir(home), "remote.git")
+	const url = "https://example.invalid/me/backup.git"
+	clock := platform.NewFakeClock(testNow)
+	m := newModule(t, home, clock, nil)
+	gitIn(t, filepath.Dir(home), "init", "-q", "--bare", remote)
+	fakeRemote(t, url, remote)
+	svc := &service{m: m}
+	ctx := context.Background()
+	if _, err := svc.SetGitRemote(ctx, &sdk.BackupSetGitRemoteRequest{Remote: url, By: ownerActor()}); err != nil {
+		t.Fatal(err)
+	}
+	m.backup(ctx, sdk.BackupGitText)
+	first := m.snapshot(home).Text.Head
+	write(t, filepath.Join(home, "vault", "tasks", "T-2.md"), "二\n")
+	clock.Advance(time.Hour)
+	m.backup(ctx, sdk.BackupGitText)
+	if _, err := svc.PruneGitHistory(ctx, &sdk.BackupPruneGitHistoryRequest{Kind: sdk.BackupGitText, By: ownerActor()}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return !m.pruning.Load() })
+	m.update(home, func(s *state) { s.ForcePushLease = first }) // 記到的是舊的那一版（遠端其實已經是第二版，也是我們推的）
+	clock.Advance(time.Hour)
+	m.backup(ctx, sdk.BackupGitText)
+	if s := m.snapshot(home); !s.PushOK || s.ForcePushLease != "" {
+		t.Fatalf("遠端那一版是我們推的：換 lease 再推一次：%+v", s)
+	}
+	if n := commitCount(t, remote); n != 1 {
+		t.Fatalf("遠端換成只剩現在這版：%d", n)
 	}
 }

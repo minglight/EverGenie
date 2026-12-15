@@ -1,7 +1,10 @@
 package platform
 
 import (
+	"encoding/hex"
+	"regexp"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -29,4 +32,30 @@ func ShareName(base string) string {
 		n++
 	}
 	return b.String()
+}
+
+// 附件資料夾裡的名字都是「前綴-原檔名」，前綴讓同名的檔不會互蓋。產生的兩種寫法與解析放在一起（DEV-175，system GBK-8）：
+//   - 看板上傳（board/upload.go）：<20060102-150405>-<4 位小寫十六進位>-<清過的原檔名>
+//   - evergenie share（notify.Share）：<ULID，26 個 Crockford base32 大寫字>-<ShareName(原檔名)>
+var (
+	uploadSharePrefix = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}-`)
+	idSharePrefix     = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}-`)
+)
+
+// UploadShareName 是看板上傳的附件名字；part 是已經清過的原檔名。
+func UploadShareName(now time.Time, salt [2]byte, part string) string {
+	return now.Format("20060102-150405") + "-" + hex.EncodeToString(salt[:]) + "-" + part
+}
+
+// IDShareName 是 evergenie share 的附件名字。
+func IDShareName(base string) string { return NewID() + "-" + ShareName(base) }
+
+// ShareOriginalName 去掉上面兩種前綴、回原檔名（清過的）；不是這兩種寫法就原樣回。
+func ShareOriginalName(name string) string {
+	for _, p := range []*regexp.Regexp{uploadSharePrefix, idSharePrefix} {
+		if loc := p.FindStringIndex(name); loc != nil && loc[1] < len(name) {
+			return name[loc[1]:]
+		}
+	}
+	return name
 }

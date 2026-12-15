@@ -33,15 +33,20 @@ const (
 
 // secretNames：檔名（不分大小寫）像密碼、金鑰的一律不收（GBK-8）。只看檔名，不看在哪一層。
 var secretNames = []string{
-	".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks",
-	"id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", ".npmrc", ".netrc", ".pypirc", "credentials*.json", "*.kdbx", ".htpasswd",
+	".env", ".env.*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks", "*.ppk", "*.ovpn",
+	"id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", ".npmrc", ".netrc", ".pypirc", ".pgpass", ".git-credentials",
+	"credentials", "credentials*.json", "*.kdbx", ".htpasswd",
 }
 
+// secretName 比兩個名字：原檔名，以及附件去掉上傳前綴後的名字（platform.ShareOriginalName：看板上傳、evergenie share
+// 的檔名前面都加了前綴，例「20261215-101010-ab01-.env」）。
 func secretName(name string) bool {
-	low := strings.ToLower(name)
-	for _, p := range secretNames {
-		if ok, _ := path.Match(p, low); ok {
-			return true
+	for _, n := range []string{name, platform.ShareOriginalName(name)} {
+		low := strings.ToLower(n)
+		for _, p := range secretNames {
+			if ok, _ := path.Match(p, low); ok {
+				return true
+			}
 		}
 	}
 	return false
@@ -176,6 +181,18 @@ func collect(home string, checkText bool) (scope, error) {
 		fi, err := d.Info()
 		if err != nil {
 			return // 剛被刪掉
+		}
+		// 附件（不管進哪個 repo）一律看內容：上傳的檔改個名字、加個前綴就能繞過檔名規則（GBK-8）
+		if share && fi.Size() < keyScanMax {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				cantRead(rel, media)
+				return
+			}
+			if privateKey.Match(data) {
+				out.secretLike = append(out.secretLike, rel)
+				return
+			}
 		}
 		if media {
 			if !readable(path) {

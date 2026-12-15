@@ -2,7 +2,6 @@ package board
 
 import (
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -65,7 +64,7 @@ func (m *Module) serveUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, &sdk.Error{Code: sdk.ErrorCodeInternal, Message: "內部錯誤"})
 		return
 	}
-	name := m.now().Format("20060102-150405") + "-" + hex.EncodeToString(salt[:]) + "-" + uploadBaseName(r.Header.Get("X-Filename"))
+	name := platform.UploadShareName(m.now(), salt, uploadBaseName(r.Header.Get("X-Filename")))
 	dir := platform.SharesDir(home)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		writeJSONError(w, &sdk.Error{Code: sdk.ErrorCodeUnavailable, Message: "無法建立分享目錄"})
