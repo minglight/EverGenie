@@ -192,6 +192,28 @@ BackupGetStatusResponse.LastKind string last_kind,omitempty
 BackupGetStatusResponse.LastRestore *sdk.HomeRestoreResult last_restore,omitempty
 BackupGetStatusResponse.Local bool local
 BackupGetStatusResponse.Restoring bool restoring
+BackupGitRepo struct
+BackupGitRepo.Bytes int64 bytes
+BackupGitRepo.CheckedAt time.Time checked_at
+BackupGitRepo.Error string error,omitempty
+BackupGitRepo.FailingSince time.Time failing_since
+BackupGitRepo.Files int32 files
+BackupGitRepo.Kind string kind,omitempty
+BackupGitRepo.LastAt time.Time last_at
+BackupGitRepo.Running bool running,omitempty
+BackupGitStatusRequest struct
+BackupGitStatusResponse struct
+BackupGitStatusResponse.Media sdk.BackupGitRepo media
+BackupGitStatusResponse.Problem string problem,omitempty
+BackupGitStatusResponse.PruneAt time.Time prune_at
+BackupGitStatusResponse.PruneResult string prune_result,omitempty
+BackupGitStatusResponse.Pruning bool pruning,omitempty
+BackupGitStatusResponse.PushAt time.Time push_at
+BackupGitStatusResponse.PushError string push_error,omitempty
+BackupGitStatusResponse.PushOK bool push_ok
+BackupGitStatusResponse.Reclaimable int64 reclaimable
+BackupGitStatusResponse.Remote string remote,omitempty
+BackupGitStatusResponse.Text sdk.BackupGitRepo text
 BackupPreviewRequest struct
 BackupPreviewRequest.Kind string kind,omitempty
 BackupPreviewRequest.Name string name,omitempty
@@ -213,6 +235,10 @@ BackupPreviewResponse.Problem string problem,omitempty
 BackupPreviewResponse.Sections []sdk.HomeBackupSection sections,omitempty
 BackupPreviewResponse.Size int64 size
 BackupPreviewResponse.Skipped []string skipped,omitempty
+BackupPruneMediaHistoryRequest struct
+BackupPruneMediaHistoryRequest.By *sdk.Actor by,omitempty
+BackupPruneMediaHistoryResponse struct
+BackupPruneMediaHistoryResponse.Started bool started
 BackupRestoreRequest struct
 BackupRestoreRequest.By *sdk.Actor by,omitempty
 BackupRestoreRequest.Kind string kind,omitempty
@@ -222,6 +248,12 @@ BackupRestoreRequest.Upload string upload,omitempty
 BackupRestoreResponse struct
 BackupRestoreResponse.Restarting bool restarting
 BackupRestoreResponse.Safety string safety,omitempty
+BackupSetGitRemoteRequest struct
+BackupSetGitRemoteRequest.By *sdk.Actor by,omitempty
+BackupSetGitRemoteRequest.Remote string remote,omitempty
+BackupSetGitRemoteResponse struct
+BackupSetGitRemoteResponse.Backup string backup,omitempty
+BackupSetGitRemoteResponse.Remote string remote,omitempty
 BackupSweepItem struct
 BackupSweepItem.Checked string checked,omitempty
 BackupSweepItem.Date string date,omitempty
@@ -2456,6 +2488,8 @@ enum.AnswerViaButton button
 enum.AnswerViaChat chat
 enum.ApprovalKindPermission permission
 enum.ApprovalKindQuestion question
+enum.BackupGitMedia media
+enum.BackupGitText text
 enum.BackupSweepExpired expired
 enum.BackupSweepInUse in_use
 enum.BackupSweepMisnamed misnamed

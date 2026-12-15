@@ -157,7 +157,7 @@ scripts/deploy.sh --workshop office  # office 是本機，不經 ssh；office �
 
 ## 退路
 - 部署後檢查沒過：`scripts/deploy.sh` 已自動把 `bin.prev/` 換回 `bin/` 並重開（看輸出的 FAIL 行與 `bin.failed/`），再查原因；已經部署完才發現有問題用 `scripts/deploy.sh --rollback <機器>`。main 不用 revert（下一版修好再部署）。
-- 資料出問題：EverGenie 不做跨台備份（法律第 7 條：每台一個家、兩家不連線），家的資料由主人自己備份；`config set` 改壞的設定看 `runtime/backups/home/`。
+- 資料出問題：每小時的 git 備份（system GBK，`evergenie backup git status`）找得回筆記、設定以前的版本；整個家的備份檔主人手動做（法律第 7 條：除了主人自己設遠端的文字 git 備份，不做跨台備份）；`config set` 改壞的設定看 `runtime/backups/home/`。
 
 ## 開發家
 現在有兩個開發家：office 開發家（原名工坊，見下面「工坊」）與 mini 開發家。各自做什麼、什麼東西的正本在哪、怎麼更新、東西怎麼上線、部署工具怎麼換它們，都在 [homes.md](homes.md)，這裡不重複。
@@ -187,7 +187,7 @@ scripts/deploy.sh --workshop office  # office 是本機，不經 ssh；office �
 | tmux socket | `eg`（預設） | `hg-ws`（`[runtime] tmux_socket`） |
 | 遠端存取名稱 | `<人名>-<owner>-office`（office 的家；`<角色名>-<owner>-<machine>`） | `<人名>-<owner>-office@dev`（`[runtime] env = "dev"`、`machine = "office"`；`remote_suffix` 2026-11-01 退休） |
 | 秘書卡（帳號 `agents/<id>.md`） | 不寫（`[runtime] cards = false`） | 寫 |
-| 備份 | 主人自己處理 | 主人自己處理（法律第 7 條：EverGenie 不做跨台備份） |
+| 備份 | 每小時的 git 備份＋主人手動的整個家備份 | 同左（法律第 7 條：只有主人設了遠端的文字 git 備份會離開這台） |
 | 更新頻道 | `off` | `off` |
 
 - **建家**：`scripts/workshop-init.sh <工坊> --daily <日常的家> --public-url <網址>`：`evergenie init`（看板 8880）後改寫 `home.toml` 的 `[ids]`、`[runtime]`、`[tasks] keep_review_open = true`、`[update] channel = "off"`，`[user]`、`[slots]`、`[accounts]`、`[admin]`、`[secrets]` 照日常抄（帳號的 `usage_warmup` 關掉）；`settings/packages.toml` 只開 engine-claude、admin 與帶過來的 mine 套件；可以重跑（已有的不蓋，`home.toml` 不一樣的只列出來）。檢查：`EVERGENIE_HOME=<工坊> evergenie doctor` 的【設定】沒有紅字。

@@ -14,3 +14,10 @@ export const backupSweepQuery = queryOptions({
   queryFn: () => api.system.backupSweep({}),
   staleTime: 60_000,
 });
+
+// git 備份（DEV-175）：文字與照片影片兩個 repo 的現況、遠端與上一次推的結果、照片的舊紀錄能省多少。
+export const backupGitQuery = queryOptions({
+  queryKey: ["backup.git_status"],
+  queryFn: () => api.backup.gitStatus({}),
+  staleTime: 30_000,
+});

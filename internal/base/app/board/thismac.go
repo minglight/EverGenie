@@ -24,6 +24,8 @@ const (
 	localOnly
 	// localForUpload：請求指的是看板上傳的檔（`upload`）時才要求本機；另外帶公網轉送標頭的一律擋（backup.preview、backup.restore）。
 	localForUpload
+	// notPublic：不限本機，但帶公網轉送標頭的一律擋（backup.set_git_remote、backup.prune_media_history）。
+	notPublic
 )
 
 // localAware：要知道「是不是本機」的方法（服務 → 方法 → 規則）。
@@ -31,15 +33,18 @@ const (
 //     關掉是變安全的動作，主人從哪裡都能關（SET-12）。
 //   - 整個家的備份（WEB-190）：從看板**上傳**備份檔再還原只准本機（上傳的檔可以是任何人做的家，換上去等於整個家交給那個檔）；
 //     挑這台**現有的**備份還原不限本機（主人在手機上也能退回昨天），但從公網轉送進來的請求一律擋。
+//   - git 備份（WEB-190，DEV-175）：改遠端（換成別人的 repo 等於把筆記送給別人）、清照片的舊紀錄（找不回來）不限本機，
+//     但從公網轉送進來的請求一律擋（看板沒有登入，Funnel 開著時任何人拿到網址都能送）。
 var localAware = map[string]map[string]localRule{
 	"web":    {"get_phone": localInfo, "phone_setup": localOnly, "phone_close_funnel": localInfo},
-	"backup": {"get_status": localInfo, "preview": localForUpload, "restore": localForUpload},
+	"backup": {"get_status": localInfo, "preview": localForUpload, "restore": localForUpload, "set_git_remote": notPublic, "prune_media_history": notPublic},
 }
 
 const (
 	thisMacOnlyMessage   = "這個設定只能在跑看板的那台 Mac 上按：請到那台 Mac，用它自己的瀏覽器打開看板"
 	uploadThisMacMessage = "用上傳的備份檔還原，要在跑看板的那台 Mac 上做：請到那台 Mac，用它自己的瀏覽器打開看板的「設定 → 電腦 → 備份」"
 	viaPublicMessage     = "這個請求是從整個網路（公開的網址）轉進來的，不能還原；請從家裡的網路或那台 Mac 上的看板操作"
+	gitPublicMessage     = "這個請求是從整個網路（公開的網址）轉進來的，不能改 git 備份；請從家裡的網路或那台 Mac 上的看板操作"
 )
 
 // onThisMac：這個請求是不是這台 Mac 自己的瀏覽器直接打本機看板送來的。四個條件都要：
@@ -148,6 +153,11 @@ func gateThisMac(w http.ResponseWriter, r *http.Request, service, method string,
 			return forbid(uploadThisMacMessage)
 		}
 		return body, true // 這兩個方法沒有 `local` 欄位
+	case notPublic:
+		if viaPublic(r) {
+			return forbid(gitPublicMessage)
+		}
+		return body, true
 	}
 	dropFold(obj, "local")
 	obj["local"] = json.RawMessage("false")

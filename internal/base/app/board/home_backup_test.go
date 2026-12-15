@@ -115,7 +115,7 @@ func TestBoardBackupRequestsCannotNamePaths(t *testing.T) {
 	if _, has := got["Path"]; has || string(got["by"]) != `{"name":"`+boardActor+`"}` || len(got["upload"]) == 0 {
 		t.Fatalf("forwarded body: %s", out)
 	}
-	for _, method := range []string{"get_status", "create", "preview", "restore"} {
+	for _, method := range []string{"get_status", "create", "preview", "restore", "git_status", "set_git_remote", "prune_media_history"} {
 		if !allowedAPI["backup"][method] {
 			t.Fatalf("board should offer backup.%s", method)
 		}
@@ -243,5 +243,40 @@ func TestBoardOffersBackupSweep(t *testing.T) {
 	}
 	if string(got["by"]) != `{"name":"`+boardActor+`"}` || string(got["run"]) != "true" {
 		t.Fatalf("forwarded body: %s", out)
+	}
+}
+
+// git 備份的改遠端、清舊紀錄（DEV-175）：手機經 Tailscale、這台 Mac 本機都可以（交給核心）；從公網（Funnel、別的代理）轉進來的一律擋。
+// 看現況不擋。
+// Guards: WEB-190
+func TestGitBackupChangesNotFromPublic(t *testing.T) {
+	e := newEnv(t, crossWeb)
+	public := func(name string) bool {
+		return strings.Contains(name, "Funnel") || strings.Contains(name, "別的代理")
+	}
+	for name, headers := range notThisMac {
+		if strings.Contains(name, "別台看板跨站") || strings.Contains(name, "別的網站") {
+			continue // 這兩種由跨站檢查另外處理
+		}
+		for _, c := range []struct{ method, body string }{
+			{"set_git_remote", `{"remote":"git@example.com:someone/else.git"}`},
+			{"prune_media_history", `{}`},
+		} {
+			before := e.api.calls
+			w := phonePost(e.h, "/api/backup/"+c.method, c.body, loopback, headers...)
+			if public(name) {
+				if er := decodeErr(t, w); w.Code != http.StatusForbidden || er.Message != gitPublicMessage || e.api.calls != before {
+					t.Errorf("%s／%s：公網轉進來的要 403，得到 %d %+v", c.method, name, w.Code, er)
+				}
+				continue
+			}
+			if w.Code == http.StatusForbidden || e.api.calls != before+1 {
+				t.Errorf("%s／%s：不限本機，要交給核心，得到 %d %s", c.method, name, w.Code, w.Body.String())
+			}
+		}
+		before := e.api.calls
+		if w := phonePost(e.h, "/api/backup/git_status", `{}`, loopback, headers...); w.Code == http.StatusForbidden || e.api.calls != before+1 {
+			t.Errorf("git_status／%s：看現況不擋，得到 %d %s", name, w.Code, w.Body.String())
+		}
 	}
 }

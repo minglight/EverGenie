@@ -92,11 +92,11 @@ func codeOf(err error) sdk.ErrorCode {
 	return ""
 }
 
-// 模組交出的服務掛得上 API（sdk 認得 backup 這個服務、每個方法都有實作）。
+// 模組交出的服務掛得上 API（sdk 認得 backup 這個服務、列到的方法都有實作）。
 func TestRoutesMount(t *testing.T) {
 	m, _, _, _ := newModule(t, fakeHome(t, "h", true, 18001), testNow)
 	for _, r := range m.Routes() {
-		if err := sdk.Mount(http.NewServeMux(), r.Service, r.Impl); err != nil {
+		if err := sdk.MountMethods(http.NewServeMux(), r.Service, r.Impl, r.Methods); err != nil {
 			t.Fatal(err)
 		}
 	}

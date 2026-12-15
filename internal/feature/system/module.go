@@ -13,6 +13,7 @@ import (
 	"github.com/minglight/evergenie/internal/feature/system/backupsweep"
 	"github.com/minglight/evergenie/internal/feature/system/charter"
 	"github.com/minglight/evergenie/internal/feature/system/doctor"
+	"github.com/minglight/evergenie/internal/feature/system/gitbackup"
 	"github.com/minglight/evergenie/internal/feature/system/homebackup"
 	"github.com/minglight/evergenie/internal/feature/system/report"
 	"github.com/minglight/evergenie/internal/feature/system/settings"
@@ -45,7 +46,7 @@ type Deps struct {
 	Events backupsweep.Events
 }
 
-// Module 是 system 塊：Start 依 accounts → settings → charter → doctor → update → homebackup → report → backupsweep，Stop 反序；登記合併各子模組的。
+// Module 是 system 塊：Start 依 accounts → settings → charter → doctor → update → homebackup → report → backupsweep → gitbackup，Stop 反序；登記合併各子模組的。
 // 塊裡有一個消費者：doctor 收各業務模組的健檢（ConsumeChecks），經 app.Group 轉。
 type Module struct {
 	*app.Group
@@ -67,7 +68,8 @@ func New(d Deps) *Module {
 	hb := homebackup.New(homebackup.Deps{Notify: d.Notify, Sessions: d.Closer, Clock: d.Clock, KnownMigrations: func(string) []string { return KnownMigrations() }})
 	rep := report.New(report.Deps{Doctor: doc, Offline: doctor.OfflineChecks, Clock: d.Clock}) // 回報問題（DEV-153）：只有路由，沒有背景工作
 	sweep := backupsweep.New(backupsweep.Deps{Bus: d.Events, Clock: d.Clock})                  // 每週的備份掃描（DEV-163）
-	return &Module{Group: app.NewGroup("system", a, s, c, doc, u, hb, rep, sweep), accounts: a, settings: s, charter: c, doctor: doc, update: u}
+	gb := gitbackup.New(gitbackup.Deps{Notify: d.Notify, Clock: d.Clock})                      // 家的 git 備份（DEV-175）
+	return &Module{Group: app.NewGroup("system", a, s, c, doc, u, hb, rep, sweep, gb), accounts: a, settings: s, charter: c, doctor: doc, update: u}
 }
 
 // Doctor 是健康檢查子模組。
@@ -80,7 +82,7 @@ func PrintDoctor(e *cmdline.Env, checks []sdk.DoctorCheck) error { return doctor
 // extra 是 doctor 的額外離線檢查（cmd/evergenie 的 launchd、tailscale，agents 塊角色庫的 OfflineChecks）。
 func Commands(preflight cmdline.HostFunc, extra ...doctor.OfflineCheck) (map[string]app.Command, error) {
 	collect := func(e *cmdline.Env, home string) []sdk.DoctorCheck { return doctor.Collect(e, home, extra) }
-	return cmdline.Merge(accounts.Commands(), settings.Commands(preflight), charter.Commands(), doctor.Commands(extra...), update.Commands(), homebackup.Commands(), report.Commands(collect), backupsweep.Commands())
+	return cmdline.Merge(accounts.Commands(), settings.Commands(preflight), charter.Commands(), doctor.Commands(extra...), update.Commands(), homebackup.Commands(), report.Commands(collect), backupsweep.Commands(), gitbackup.Commands())
 }
 
 // KnownMigrations 回核心認得的家的資料整理 id：homebackup 拿來擋「備份比程式新」，cmd/evergenie 的「從備份建家」也用同一個規則。

@@ -13,6 +13,7 @@ import (
 	"github.com/minglight/evergenie/internal/feature/system/backupsweep"
 	"github.com/minglight/evergenie/internal/feature/system/charter"
 	"github.com/minglight/evergenie/internal/feature/system/doctor"
+	"github.com/minglight/evergenie/internal/feature/system/gitbackup"
 	"github.com/minglight/evergenie/internal/feature/system/homebackup"
 	"github.com/minglight/evergenie/internal/feature/system/report"
 	"github.com/minglight/evergenie/internal/feature/system/settings"
@@ -59,7 +60,7 @@ func TestBlockAssemblesStartsAndStops(t *testing.T) {
 	for _, m := range blk.Modules() {
 		order = append(order, m.Name())
 	}
-	if got := strings.Join(order, ","); got != "accounts,settings,charter,doctor,update,homebackup,report,backupsweep" {
+	if got := strings.Join(order, ","); got != "accounts,settings,charter,doctor,update,homebackup,report,backupsweep,gitbackup" {
 		t.Fatalf("子模組順序 %s", got)
 	}
 	all := app.New(blk)
@@ -112,7 +113,7 @@ func TestBlockCommandsMergeSubpackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := 0
-	for _, set := range []map[string]app.Command{accounts.Commands(), settings.Commands(preflight), charter.Commands(), doctor.Commands(), update.Commands(), homebackup.Commands(), report.Commands(nil), backupsweep.Commands()} {
+	for _, set := range []map[string]app.Command{accounts.Commands(), settings.Commands(preflight), charter.Commands(), doctor.Commands(), update.Commands(), homebackup.Commands(), report.Commands(nil), backupsweep.Commands(), gitbackup.Commands()} {
 		want += len(set)
 		for name := range set {
 			if _, ok := cmds[name]; !ok {

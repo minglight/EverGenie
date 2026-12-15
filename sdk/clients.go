@@ -715,3 +715,12 @@ func (c *backupClient) Preview(ctx context.Context, req *BackupPreviewRequest) (
 func (c *backupClient) Restore(ctx context.Context, req *BackupRestoreRequest) (*BackupRestoreResponse, error) {
 	return Invoke[BackupRestoreRequest, BackupRestoreResponse](ctx, c.c, "/api/backup/restore", req)
 }
+func (c *backupClient) GitStatus(ctx context.Context, req *BackupGitStatusRequest) (*BackupGitStatusResponse, error) {
+	return Invoke[BackupGitStatusRequest, BackupGitStatusResponse](ctx, c.c, "/api/backup/git_status", req)
+}
+func (c *backupClient) SetGitRemote(ctx context.Context, req *BackupSetGitRemoteRequest) (*BackupSetGitRemoteResponse, error) {
+	return Invoke[BackupSetGitRemoteRequest, BackupSetGitRemoteResponse](ctx, c.c, "/api/backup/set_git_remote", req)
+}
+func (c *backupClient) PruneMediaHistory(ctx context.Context, req *BackupPruneMediaHistoryRequest) (*BackupPruneMediaHistoryResponse, error) {
+	return Invoke[BackupPruneMediaHistoryRequest, BackupPruneMediaHistoryResponse](ctx, c.c, "/api/backup/prune_media_history", req)
+}

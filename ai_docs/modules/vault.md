@@ -11,7 +11,7 @@ Status: DRAFT — 設計 2026-10-23（P0-S7），pending author review.
 - **VLT-4** — 每次寫入依 `schemas/<種類>.md` 驗證（必填、型別、enum、連結存在），不合格拒絕並回帶欄位名的白話錯誤。
 - **VLT-5** — 清道夫每晚跑，**先產生報告再動手**；正本類只搬進 `archive/<YYYY-MM>/`，不刪除；`runtime/` 才會刪。
 - **VLT-6** — 封存時間由各 schema 的 `ArchiveAt` 定（任務單：結束的不自己封存、主人 Close 才收，見 task schema；舊資料擱置的 30 天後）；封存後以 `id` 仍查得到。
-- **VLT-7** — runtime 與 vault 含個人資料，不進 git。備份由主人自行處理；EverGenie 不做跨台備份。
+- **VLT-7** — runtime 與 vault 含個人資料，不進程式或家自己的 git repo。備份照法律第 7 條（2026-12-15 版）：vault 進 system 的 git 備份（GBK，放狀態資料夾、只在這台；主人自己設了私人遠端，文字那個才推出去），runtime 不進任何備份 repo；除此之外不做跨台備份。
 - **VLT-8** — 每次寫入追加一行變更紀錄（誰、哪一筆、什麼時候）：`runtime/logs/changes-YYYY-MM-DD.jsonl`，一行 `{at, by, kind, id, op}`；`op` 是 `create`（新增，P6-6 起 `Put` 一筆新的寫 `create`，之前寫 `put`）、`put`（整筆更新）、`patch`、`append`、`archive`、`move`。`Changes(q)`（API `vault.changes`，P6-6）讀它給設定→紀錄：新到舊、壞行略過、可依 `by`（`owner` 表示任何 `owner(…)`，其他要完全相同）、種類、日期（`since`／`until`，含，依家的時區）篩選，`limit` 預設 100、最多 500，`before`（上一頁回的 `next_before`，格式 `<日期>:<行號>`）接著讀更早的；只讀、不改寫入格式；保留 30 天由清道夫刪。
 - **VLT-9** — 不依 home.toml 的舊 backup 設定自動執行快照或 Git 同步。離線工具與本機設定備份仍保留。
 - **VLT-10** — 保留本機快照工具函式，核心不排程執行；備份由主人自行處理。

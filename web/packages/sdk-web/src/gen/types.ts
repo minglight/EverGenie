@@ -290,6 +290,34 @@ export interface BackupGetStatusResponse {
   local: boolean;
 }
 
+export interface BackupGitRepo {
+  kind?: string;
+  last_at: string;
+  checked_at: string;
+  bytes: number;
+  files: number;
+  error?: string;
+  failing_since: string;
+  running?: boolean;
+}
+
+export interface BackupGitStatusRequest {
+}
+
+export interface BackupGitStatusResponse {
+  problem?: string;
+  text: BackupGitRepo;
+  media: BackupGitRepo;
+  remote?: string;
+  push_at: string;
+  push_ok: boolean;
+  push_error?: string;
+  reclaimable: number;
+  pruning?: boolean;
+  prune_at: string;
+  prune_result?: string;
+}
+
 export interface BackupPreviewRequest {
   upload?: string;
   kind?: string;
@@ -315,6 +343,14 @@ export interface BackupPreviewResponse {
   lost_links?: string[];
 }
 
+export interface BackupPruneMediaHistoryRequest {
+  by?: Actor;
+}
+
+export interface BackupPruneMediaHistoryResponse {
+  started: boolean;
+}
+
 export interface BackupRestoreRequest {
   upload?: string;
   kind?: string;
@@ -326,6 +362,16 @@ export interface BackupRestoreRequest {
 export interface BackupRestoreResponse {
   restarting: boolean;
   safety?: string;
+}
+
+export interface BackupSetGitRemoteRequest {
+  remote?: string;
+  by?: Actor;
+}
+
+export interface BackupSetGitRemoteResponse {
+  remote?: string;
+  backup?: string;
 }
 
 export interface BackupSweepItem {

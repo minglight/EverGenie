@@ -10,13 +10,21 @@ import (
 type BackupAPI interface {
 	// GetStatus 回備份的現況：上次備份的時間、自動備份有沒有失敗、現有的備份、上一次還原的結果。只讀。
 	GetStatus(ctx context.Context, req *BackupGetStatusRequest) (*BackupGetStatusResponse, error)
-	// Create 立刻做一份備份（一個 .egbackup 檔，只放在這台電腦：法律第 7 條，EverGenie 不做跨台備份）；誰都可以叫。
+	// Create 立刻做一份備份（一個 .egbackup 檔，只放在這台電腦：法律第 7 條，EverGenie 不把它複製到別處）；誰都可以叫。
 	Create(ctx context.Context, req *BackupCreateRequest) (*BackupCreateResponse, error)
 	// Preview 打開一份備份檔看裡面有什麼（整份讀過、驗過檢查碼）；不改任何東西。
 	Preview(ctx context.Context, req *BackupPreviewRequest) (*BackupPreviewResponse, error)
 	// Restore 用一份備份把整個家換掉：先留一份現況、把備份解開放在旁邊、驗過，然後重開服務，在重開的當下換上去
 	// （換不成就維持原樣）。這裡回的時候還沒換完，結果看 GetStatus 的 last_restore。只有主人能叫。
 	Restore(ctx context.Context, req *BackupRestoreRequest) (*BackupRestoreResponse, error)
+	// GitStatus 回 git 備份（DEV-175，system 塊的 gitbackup）的現況：文字與照片影片兩個 repo 各自最後一次備份的時間與大小、
+	// 遠端與最後一次推的結果、照片的舊紀錄清掉大約可以省多少。誰都可以看。
+	GitStatus(ctx context.Context, req *BackupGitStatusRequest) (*BackupGitStatusResponse, error)
+	// SetGitRemote 設定文字那個 repo 要推到的遠端（主人自己的私人 repo；空＝不推）。只有主人能改；照片影片永遠不推。
+	SetGitRemote(ctx context.Context, req *BackupSetGitRemoteRequest) (*BackupSetGitRemoteResponse, error)
+	// PruneMediaHistory 把照片影片那個 repo 的紀錄改成只剩現在這版（刪掉的舊照片就找不回來了）。只有主人能叫；
+	// 在背景做，結果看 GitStatus。
+	PruneMediaHistory(ctx context.Context, req *BackupPruneMediaHistoryRequest) (*BackupPruneMediaHistoryResponse, error)
 }
 
 // HomeBackupUploadMaxBytes 是看板上傳一個備份檔的上限（2 GB，跟角色匯出檔同一個數字）；更大的用指令給檔案路徑還原。
@@ -126,4 +134,60 @@ type BackupRestoreRequest struct {
 type BackupRestoreResponse struct {
 	Restarting bool   `json:"restarting"`       // 服務正要重開，重開時換上去
 	Safety     string `json:"safety,omitempty"` // 還原前留的那份現況（檔名）
+}
+
+// git 備份的兩個 repo（BackupGitRepo.Kind）。
+const (
+	BackupGitText  = "text"  // 筆記、設定、角色卡、自己的套件：可以推到主人自己的私人遠端
+	BackupGitMedia = "media" // 照片、影片、聲音：只存在這台電腦，永遠不推
+)
+
+// BackupGitRepo 是 git 備份的一個 repo 的現況。
+type BackupGitRepo struct {
+	Kind         string    `json:"kind,omitempty"`    // text、media
+	LastAt       time.Time `json:"last_at"`           // 最後一次有變動、記下來的時間（零值＝還沒有）
+	CheckedAt    time.Time `json:"checked_at"`        // 最後一次檢查的時間（沒變動就不記）
+	Bytes        int64     `json:"bytes"`             // 這個 repo 在這台電腦上佔的空間
+	Files        int32     `json:"files"`             // 現在這版有幾個檔
+	Error        string    `json:"error,omitempty"`   // 最後一次沒做成的白話原因（做成了就是空的）
+	FailingSince time.Time `json:"failing_since"`     // 從什麼時候開始一直沒做成（零值＝沒有）
+	Running      bool      `json:"running,omitempty"` // 正在備份
+}
+
+type BackupGitStatusRequest struct{}
+
+type BackupGitStatusResponse struct {
+	// Problem：這台電腦現在不能做 git 備份的白話原因（例：沒有 git）；空＝可以。
+	Problem string        `json:"problem,omitempty"`
+	Text    BackupGitRepo `json:"text"`
+	Media   BackupGitRepo `json:"media"`
+	// Remote 是文字那個 repo 的遠端網址（空＝不推）。
+	Remote    string    `json:"remote,omitempty"`
+	PushAt    time.Time `json:"push_at"`              // 最後一次推的時間（零值＝還沒推過）
+	PushOK    bool      `json:"push_ok"`              // 最後一次推成功了
+	PushError string    `json:"push_error,omitempty"` // 最後一次推不上去的白話原因
+	// Reclaimable：照片影片那個 repo 清掉舊紀錄（只留現在這版）大約可以省多少位元組（保守估計）。
+	Reclaimable int64     `json:"reclaimable"`
+	Pruning     bool      `json:"pruning,omitempty"`      // 正在清舊紀錄
+	PruneAt     time.Time `json:"prune_at"`               // 上一次清舊紀錄做完的時間
+	PruneResult string    `json:"prune_result,omitempty"` // 上一次清舊紀錄的白話結果
+}
+
+type BackupSetGitRemoteRequest struct {
+	// Remote 是網址：ssh（git@主機:路徑、ssh://…）或 https；不收帶帳號密碼的網址。空＝不推。
+	Remote string `json:"remote,omitempty"`
+	By     *Actor `json:"by,omitempty"`
+}
+
+type BackupSetGitRemoteResponse struct {
+	Remote string `json:"remote,omitempty"`
+	Backup string `json:"backup,omitempty"` // 改之前的 home.toml 備份在哪
+}
+
+type BackupPruneMediaHistoryRequest struct {
+	By *Actor `json:"by,omitempty"`
+}
+
+type BackupPruneMediaHistoryResponse struct {
+	Started bool `json:"started"` // 開始在背景清了
 }

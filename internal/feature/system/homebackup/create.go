@@ -84,6 +84,21 @@ func sources(home string, l platform.Layout) (out []source, skipped []string) {
 	return out, skipped
 }
 
+// ScopePaths 是整個家的備份收的範圍（HBK-1：每一類在這台電腦上的位置，照佈局算；家資料夾最上層其他的東西一個一個列，
+// 那裡的符號連結不列）。同塊的 git 備份（gitbackup，GBK-2）用同一個範圍，不另外寫一份。
+func ScopePaths(home string) []string {
+	layout := platform.LayoutFor(home)
+	if h, err := platform.LoadHome(home); err == nil {
+		layout = h.Paths()
+	}
+	list, _ := sources(home, layout)
+	out := make([]string, 0, len(list))
+	for _, s := range list {
+		out = append(out, s.path)
+	}
+	return out
+}
+
 // knownTop 是家資料夾最上層「不算其他東西」的名字：各有自己的類別，或是不收的（暫存、秘密、還原的工作資料夾、git 的紀錄、
 // AI 程式的工作資料夾〔registry.WorkDirNames，DEV-175：真機一份舊工作複本 268M〕）。不算其他東西的，還原時也不換、不碰。
 var knownTop = func() map[string]bool {

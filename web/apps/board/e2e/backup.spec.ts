@@ -1,4 +1,11 @@
-import { existsSync, lstatSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { expect, shot, freshHomeTest as test } from "./fixtures";
 
@@ -130,4 +137,33 @@ test("TestUploadRestoreOnlyOnThisMac", async ({ browser, hgServer: server, reque
   await local.getByTestId("backup-restore-open").click();
   await expect(local.getByTestId("backup-restore-choose")).toBeVisible();
   await here.close();
+});
+
+// git 備份那一組（DEV-175，GBK-6）：看得到兩個 repo 與遠端；帶帳號密碼的網址伺服器擋下、白話說原因；
+// 存了之後顯示遠端、寫進 home.toml；「不推了」清掉。
+// Guards: WEB-190
+test("TestGitBackupGroupSetsRemote", async ({ page, hgServer }) => {
+  await page.goto("/settings/machine");
+  const group = page.getByTestId("git-backup");
+  await expect(group).toBeVisible();
+  await expect(page.getByTestId("git-repo-text")).toBeVisible();
+  await expect(page.getByTestId("git-repo-media")).toBeVisible();
+  await expect(page.getByTestId("git-push")).toContainText("只放在這台電腦");
+
+  await page.getByTestId("git-remote-edit").click();
+  await page.getByTestId("git-remote-input").fill("https://me:token@github.com/me/backup.git");
+  await page.getByTestId("git-remote-save").click();
+  await expect(page.getByRole("alert")).toContainText("帳號或密碼");
+
+  await page.getByTestId("git-remote-input").fill("git@github.com:me/backup.git");
+  await page.getByTestId("git-remote-save").click();
+  await expect(page.getByTestId("git-remote")).toHaveText("git@github.com:me/backup.git");
+  await expect(page.getByTestId("git-push")).toContainText("還沒推過");
+  expect(readFileSync(path.join(hgServer.home, "home.toml"), "utf8")).toContain(
+    'git_remote = "git@github.com:me/backup.git"',
+  );
+
+  await group.getByRole("button", { name: "不推了" }).click();
+  await expect(page.getByTestId("git-remote")).toHaveCount(0);
+  await expect(page.getByTestId("git-push")).toContainText("只放在這台電腦");
 });

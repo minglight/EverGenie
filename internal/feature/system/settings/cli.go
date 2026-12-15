@@ -21,7 +21,7 @@ func Commands(preflight cmdline.HostFunc) map[string]app.Command {
 		"config show":  {Usage: "config show|get <名稱>|set <名稱> <值>   讀、改 home.toml（改之前備份、改完跑 doctor）", Group: cmdline.GroupSystem, Run: configShow},
 		"config get":   {Run: configGet},
 		"config set":   {Run: configSet},
-		"backup list":  {Usage: "backup create|status|show <檔>|restore <檔> --yes   整個家的備份與還原（一個 .egbackup 檔；主人手動做，只放在這台電腦；每次更新前另外自動留最新一份）\nbackup list|prune [--keep N] [--days N] [--apply]   改設定前留的小備份整理（prune 預設只預演，每組最新 N 個一定留，其餘只留 N 天內）\nbackup sweep [--run] [--json]   每週的備份掃描報告（工作資料夾、這個家、AI 帳號資料夾裡名字像備份的東西；--run 現在掃一次，只出報告不刪）", Group: cmdline.GroupSystem, Run: backupList},
+		"backup list":  {Usage: "backup create|status|show <檔>|restore <檔> --yes   整個家的備份與還原（一個 .egbackup 檔；主人手動做，只放在這台電腦；每次更新前另外自動留最新一份）\nbackup list|prune [--keep N] [--days N] [--apply]   改設定前留的小備份整理（prune 預設只預演，每組最新 N 個一定留，其餘只留 N 天內）\nbackup sweep [--run] [--json]   每週的備份掃描報告（工作資料夾、這個家、AI 帳號資料夾裡名字像備份的東西；--run 現在掃一次，只出報告不刪）\nbackup git status|remote <網址>|--clear|prune --yes   git 備份：文字與照片影片各一個、每小時有變才記；文字的可以推到主人自己的私人遠端（remote 只有主人能設），照片影片不推；prune 清掉照片的舊紀錄（找不回來）", Group: cmdline.GroupSystem, Run: backupList},
 		"backup prune": {Run: backupPrune},
 		"preflight": cmdline.HostCommand("preflight", preflight, func(e *cmdline.Env, r *cmdline.HostRequest) {
 			if e.NoSocket {

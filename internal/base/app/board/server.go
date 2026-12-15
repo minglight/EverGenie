@@ -48,7 +48,7 @@ var allowedAPI = map[string]map[string]bool{
 	"personas": set("list", "get", "create", "copy", "update", "set_status", "check", "get_style", "set_style", "test", "test_results", "pack_status", "pack_sync", "export", "import"),
 	"system":   set("trust", "set_permission_levels", "preflight", "usage", "backups", "accounts", "save_account", "get_mode", "set_mode", "set_chat_display", "get_work_max", "set_work_max", "update_status", "update_check", "update_apply", "update_decide", "update_rollback", "backup_sweep"), // backup_sweep：「設定 → 電腦 → 備份」的備份掃描（DEV-163，BSW-6）；by 一律換成看板身分
 	// 整個家的備份與還原（DEV-153，設定 → 這台電腦 → 備份）：by 一律換成看板身分（主人）；檔案經 home_backup.go 上傳、下載。
-	"backup": set("get_status", "create", "preview", "restore"),
+	"backup": set("get_status", "create", "preview", "restore", "git_status", "set_git_remote", "prune_media_history"),
 	// 排程頁（任務單 → 排程，REQ-18、REQ-159）：列表、新增、改、移除、立刻跑；by 一律換成看板身分（主人）。
 	"scheduler": set("list_jobs", "save_job", "set_job", "remove_job", "run_job"),
 	// 看板外殼自己要的資料（選單、頁面、名冊、總覽、健康、權限、設定頁的秘書）：sdk 的 web 服務整個開放；各方法由 menu、overview、agents、doctor、trust 業務模組登記。

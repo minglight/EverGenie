@@ -48,7 +48,7 @@ sdk/              對外契約（路由、型別、client），套件與看板�
 | `trust` | `trust/rules`（原 `trust`）、`trust/requests`（原 `policy`） | 信任等級與規則（實作 engine／session 定義的信任介面）；權限變更申請：秘書送、主人審、核心套用（D-26） |
 | `inbox` | `inbox/notify`、`inbox/push`（原底層 `push`，只給 notify 用的函式庫）、`inbox/overview`、`inbox/menu` | 給主人的通知（分類、偏好、摘要、推播、按鈕、催促，D-14）；看板首頁「今天」的彙整；看板的選單與頁面清單（D-11，外殼在底層 `app/board`） |
 | `packages` | `packages/pkg`（原根目錄的套件模組，S8-5）、`packages/data`（原 `data`） | 套件：探索、安裝、重編、行程監督、能力宣告、擴充點、fork 與更新整理（D-2、D-3）；套件與看板用的通用資料讀寫（sdk 的 `vault` 服務） |
-| `system` | `system/settings`、`system/update`、`system/doctor`、`system/accounts`、`system/charter`（原 `rules`）、`system/homebackup`、`system/report`、`system/backupsweep`、`system/host`（原底層 `host`，函式庫） | 家的設定與模式、備份（含每週的備份掃描）、安裝前檢查；EverGenie 自己的升級與家的遷移；健康檢查（收各模組的 `Checks()`）；AI 帳號與用量；規矩頁（D-44）；這台電腦的事（launchd、Tailscale；`host` 只給命令列與 `system/update` 用，不在 `serve` 裡執行；`packages` 的裝 Go 不走 host，是 pkg 自己下載到程式的工具資料夾，PKG-65） |
+| `system` | `system/settings`、`system/update`、`system/doctor`、`system/accounts`、`system/charter`（原 `rules`）、`system/homebackup`、`system/gitbackup`、`system/report`、`system/backupsweep`、`system/host`（原底層 `host`，函式庫） | 家的設定與模式、備份（含每小時的 git 備份、每週的備份掃描）、安裝前檢查；EverGenie 自己的升級與家的遷移；健康檢查（收各模組的 `Checks()`）；AI 帳號與用量；規矩頁（D-44）；這台電腦的事（launchd、Tailscale；`host` 只給命令列與 `system/update` 用，不在 `serve` 裡執行；`packages` 的裝 Go 不走 host，是 pkg 自己下載到程式的工具資料夾，PKG-65） |
 
 塊下那一層的 Go 套件名照資料夾名（`task`、`reminder`、`goal`、`job`、`roster`、`persona`、`rules`、`requests`、`charter`、`pkg`），模組名（`Name()`）也一樣；塊根目錄的 `Module` 名稱是塊名（S8-4、S8-5）。
 

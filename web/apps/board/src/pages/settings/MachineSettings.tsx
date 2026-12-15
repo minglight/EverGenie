@@ -7,6 +7,7 @@ import { bytesText, parseIso, timeLabel } from "../../lib/format";
 import { useNow } from "../../lib/now";
 import { AccountsSettings } from "./AccountsSettings";
 import { BackupSweep } from "./BackupSweep";
+import { GitBackup } from "./GitBackup";
 import { HomeBackup } from "./HomeBackup";
 import { NightQueue } from "./NightQueue";
 import { backupsQuery, preflightQuery, usageQuery } from "./queries";
@@ -158,6 +159,7 @@ function Backups() {
   return (
     <SettingGroup title={t("settings.machine.backups")}>
       <HomeBackup />
+      <GitBackup />
       <p className="px-4 pt-3.5 pb-1 text-[13px] font-semibold text-muted">
         {t("settings.backup.small.title")}
       </p>

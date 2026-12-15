@@ -54,6 +54,16 @@ func HomeBackupDir(home, kind string) string {
 	return l.Runtime("home-backups", kind)
 }
 
+// GitBackupDir 是 git 備份（system GBK，DEV-175）放兩個 repo（text.git、media.git）與紀錄的資料夾：第 2 版放狀態資料夾的
+// backups/git/（跟整個家的備份並排），第 1 版放 <家>/runtime/git-backup/。不在家的備份範圍裡（不會把自己備份進去）。
+func GitBackupDir(home string) string {
+	l := LayoutFor(home)
+	if l.V2 {
+		return filepath.Join(l.State, "backups", "git")
+	}
+	return l.Runtime("git-backup")
+}
+
 // HomeBackupUploadDir：看板上傳的備份檔放這裡（暫存，不公開伺服；一天後清）。
 func HomeBackupUploadDir(home string) string { return RuntimeDir(home, "home-backup", "uploads") }
 
