@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minglight/evergenie/internal/base/engine/registry"
 	"github.com/minglight/evergenie/sdk"
 )
 
@@ -100,6 +101,45 @@ func TestBackupCarriesOtherThingsInTheHomeFolder(t *testing.T) {
 	// 還原是整個換掉：b 原本自己的其他東西不在備份裡，換掉後不在（還原前那份現況裡有）。
 	if _, err := os.Stat(filepath.Join(b, "notes-of-b.txt")); err == nil {
 		t.Fatal("b 原本的其他東西應該被換掉")
+	}
+}
+
+// TestBackupSkipsAIWorkFolders（DEV-175，HBK-1）：家資料夾最上層 AI 程式的工作資料夾（設定、工作複本）不收；
+// 還原時也不換掉要還原進去的那個家自己的。
+func TestBackupSkipsAIWorkFolders(t *testing.T) {
+	a := fakeHome(t, "a", true, 18001)
+	write(t, filepath.Join(a, "docs", "rules.md"), "規矩\n")
+	for _, d := range registry.WorkDirNames() {
+		write(t, filepath.Join(a, d, "worktrees", "copy", "big.txt"), "a 的工作複本\n")
+	}
+	c, err := Create(CreateOptions{Home: a, Kind: sdk.HomeBackupKindManual, Now: testNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range c.Manifest.Files {
+		for _, d := range registry.WorkDirNames() {
+			if strings.HasPrefix(f.Path, "home/other/"+d) {
+				t.Fatalf("不該收 %s", f.Path)
+			}
+		}
+	}
+	b := fakeHome(t, "b", true, 18002)
+	for _, d := range registry.WorkDirNames() {
+		write(t, filepath.Join(b, d, "settings.json"), "b 自己的\n")
+	}
+	if _, err := Stage(StageOptions{Home: b, Archive: c.Path, Now: testNow}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := ApplyPending(ApplyOptions{Home: b, Now: testNow}); err != nil || !res.OK {
+		t.Fatalf("apply: %+v %v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(b, "docs", "rules.md")); err != nil {
+		t.Fatalf("其他東西照樣跟著過來：%v", err)
+	}
+	for _, d := range registry.WorkDirNames() {
+		if data, err := os.ReadFile(filepath.Join(b, d, "settings.json")); err != nil || string(data) != "b 自己的\n" {
+			t.Fatalf("b 自己的 %s 不該被換掉：%q %v", d, data, err)
+		}
 	}
 }
 

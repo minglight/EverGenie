@@ -19,6 +19,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/minglight/evergenie/internal/base/engine/registry"
 	"github.com/minglight/evergenie/internal/base/platform"
 )
 
@@ -83,11 +84,18 @@ func sources(home string, l platform.Layout) (out []source, skipped []string) {
 	return out, skipped
 }
 
-// knownTop 是家資料夾最上層「不算其他東西」的名字：各有自己的類別，或是不收的（暫存、秘密、還原的工作資料夾、git 的紀錄）。
-var knownTop = map[string]bool{
-	"home.toml": true, "settings": true, "vault": true, "personas": true, "packages": true, "media": true,
-	"runtime": true, "secrets": true, restoreDirName: true, ".git": true,
-}
+// knownTop 是家資料夾最上層「不算其他東西」的名字：各有自己的類別，或是不收的（暫存、秘密、還原的工作資料夾、git 的紀錄、
+// AI 程式的工作資料夾〔registry.WorkDirNames，DEV-175：真機一份舊工作複本 268M〕）。不算其他東西的，還原時也不換、不碰。
+var knownTop = func() map[string]bool {
+	m := map[string]bool{
+		"home.toml": true, "settings": true, "vault": true, "personas": true, "packages": true, "media": true,
+		"runtime": true, "secrets": true, restoreDirName: true, ".git": true,
+	}
+	for _, name := range registry.WorkDirNames() {
+		m[name] = true
+	}
+	return m
+}()
 
 // otherNames 列家資料夾最上層「其他的東西」（照名字排）；links 是其中的符號連結（不收、還原時也不碰）。
 // 不列：knownTop、系統長出來的檔、照備份規則改名留著的舊東西（名字裡有 .bak-）。
