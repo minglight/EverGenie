@@ -68,12 +68,12 @@ export const needsConfirm = (to: Status) => OWNER_CLOSE.includes(to);
 
 const LAYOUT_KEY = "eg.tasksLayout";
 
-/** 上次選的清單／看板（localStorage 只是方便，FEN-5；讀寫失敗就當清單）。 */
+/** 上次選的清單／看板；沒選過是看板（作者 2026-12-15「預設看板模式」）。localStorage 只是方便（FEN-5），讀不到也當看板。 */
 export function readTaskLayout(): TaskLayout {
   try {
-    return window.localStorage.getItem(LAYOUT_KEY) === "board" ? "board" : "list";
+    return window.localStorage.getItem(LAYOUT_KEY) === "list" ? "list" : "board";
   } catch {
-    return "list";
+    return "board";
   }
 }
 

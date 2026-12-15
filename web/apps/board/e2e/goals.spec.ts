@@ -375,7 +375,7 @@ test("TestTaskGoalChangeInPlace @smoke", async ({ page, seed }) => {
   await expect(fact).toContainText(goal.title);
 
   // 清單那一列標出 Goal 的標題。
-  await page.goto("/tasks?view=all");
+  await page.goto("/tasks?view=all&layout=list");
   const line = page.getByRole("link", { name: new RegExp(title) });
   await expect(line.getByTestId("task-goal")).toContainText(goal.title);
 
@@ -385,7 +385,7 @@ test("TestTaskGoalChangeInPlace @smoke", async ({ page, seed }) => {
   await fact.getByLabel("掛在哪個 Goal").selectOption("");
   await expect.poll(goalOfTask).toBe("");
   await expect(fact).toContainText("沒有掛 Goal");
-  await page.goto("/tasks?view=all");
+  await page.goto("/tasks?view=all&layout=list");
   await expect(line.getByTestId("task-goal")).toHaveCount(0);
 });
 

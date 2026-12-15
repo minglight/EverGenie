@@ -327,7 +327,7 @@ test("TestJobsAgentFilter", async ({ page, seed }) => {
 
 // 從任務單頁頂端的「排程」分頁進來，再點回「任務單」；兩邊各自一個網址，上一頁回得去。
 // Guards: REQ-18
-test("TestJobsTabFromTasks", async ({ page, seed }) => {
+test("TestJobsTabFromTasks", async ({ page, seed, isMobile }) => {
   const name = `分頁切換 ${rand()}`;
   await addJob(seed, name);
   await page.goto("/tasks");
@@ -348,7 +348,10 @@ test("TestJobsTabFromTasks", async ({ page, seed }) => {
   await expect(page).toHaveURL(/\/tasks$/);
   await expect(tabs.locator('[aria-current="page"]')).toHaveText("任務單");
   await expect(page.getByRole("textbox", { name: "交代秘書做什麼" })).toBeVisible();
-  await expect(page.getByRole("group", { name: "任務單篩選" })).toBeVisible();
+  // 桌機預設是看板（WEB-195），沒有「未結／已結束」，但有「清單｜看板」切換。
+  await expect(
+    page.getByRole("group", { name: isMobile ? "任務單篩選" : "顯示方式" }),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "新增排程" })).toHaveCount(0);
   // 上一頁回到排程。
   await page.goBack();

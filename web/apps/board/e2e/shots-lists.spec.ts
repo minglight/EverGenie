@@ -23,7 +23,8 @@ for (const scheme of ["light", "dark"] as const) {
     await seed.reminder(`下週的事 ${rand()}`, nextWeek);
     await seed.reminder(`還沒定時間的事 ${rand()}`);
 
-    await page.goto("/tasks");
+    // 桌機預設是看板（WEB-195）；這組截的是清單與狀態標籤。
+    await page.goto("/tasks?layout=list");
     await expect(page.getByTestId("tasks-status-filter")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole("link", { name: /還沒開始的點子/ }).first()).toBeVisible();
     await page.waitForTimeout(400);

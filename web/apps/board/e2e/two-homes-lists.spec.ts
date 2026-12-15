@@ -59,7 +59,8 @@ test("TestTwoHomesTaskOnBShownTaggedAndChangedOnB", async ({ page, homes, seed }
   const mine = id;
   const theirs = id;
 
-  await page.goto("/tasks?view=active");
+  // 桌機預設是看板（WEB-195）；這裡測的是清單。
+  await page.goto("/tasks?view=active&layout=list");
   // 兩台的單在同一張清單，各自標台名（單號一樣也是兩列）。
   const bRow = rowOf(page, "任務單清單", theirsTitle);
   await expect(bRow).toBeVisible();
@@ -104,7 +105,8 @@ test("TestTwoHomesTaskStatusChangedOnBUpdatesListOnAWithin3s", async ({ page, ho
   const b = homes.b.seed;
   const title = `B 改狀態的單 ${rand()}`;
   const id = await b.doingTask(title);
-  await page.goto("/tasks?view=all");
+  // 桌機預設是看板（WEB-195）；這裡測的是清單。
+  await page.goto("/tasks?view=all&layout=list");
   const row = rowOf(page, "任務單清單", title);
   await expect(row.getByTestId("site-tag")).toHaveAttribute("data-site", homes.b.label);
   await expect(row).toContainText("進行中");
@@ -135,7 +137,8 @@ test("TestTwoHomesTaskStatusChangedOnBUpdatesListOnAWithin3s", async ({ page, ho
 
 test("TestTwoHomesNewTaskForBSecretaryCreatedOnB", async ({ page, homes, seed }) => {
   const title = `指給 B 的單 ${rand()}`;
-  await page.goto("/tasks");
+  // 桌機預設是看板（WEB-195）；這裡測的是清單。
+  await page.goto("/tasks?layout=list");
   // 等 B 連上（負責秘書的選單才會有 B 那一組）。
   await page.getByRole("textbox", { name: "交代秘書做什麼" }).fill(title);
   await page.getByRole("button", { name: /^(選一位秘書|換負責秘書)/ }).click();

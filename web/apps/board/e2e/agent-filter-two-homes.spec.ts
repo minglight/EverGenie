@@ -52,7 +52,8 @@ test("TestAgentFilterPickShowsHerOnBothHomes", async ({ page, homes, seed }) => 
   await homes.b.seed.doingTask(theirs, "code");
   await homes.b.seed.doingTask(theirLife, "life");
 
-  await page.goto("/tasks?view=active");
+  // 桌機預設是看板（WEB-195）；這裡測的是清單。
+  await page.goto("/tasks?view=active&layout=list");
   await expect(rowOf(page, mine)).toBeVisible();
   await expect(rowOf(page, theirs)).toBeVisible();
   const code = chipOf(page, "code");

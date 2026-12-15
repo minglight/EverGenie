@@ -271,10 +271,17 @@ for (const scheme of ["light", "dark"] as const) {
     const d = isMobile ? "mobile" : "desktop";
     await seedS5(seed);
     await page.emulateMedia({ colorScheme: scheme });
-    await page.goto("/tasks");
+    await page.goto("/tasks?layout=list");
     await expect(page.getByRole("link", { name: new RegExp(reviewTitle) })).toBeVisible();
     await settled(page);
     await shot(page, `tasks-list-${d}-${scheme}`);
+    // 桌機預設的看板（WEB-195）。
+    if (!isMobile) {
+      await page.goto("/tasks?layout=board");
+      await expect(page.getByTestId("task-board-col-waiting_user")).toBeVisible();
+      await settled(page);
+      await shot(page, `tasks-board-${d}-${scheme}`);
+    }
 
     const id = await idOfTitle(seed, "tasks", reviewTitle);
     await page.goto(`/tasks/${id}`);

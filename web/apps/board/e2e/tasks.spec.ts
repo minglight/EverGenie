@@ -224,7 +224,8 @@ test("TestTasksListViews", async ({ page, seed, isMobile }) => {
   const doingId = await seed.doingTask(doingTitle);
   await seed.statusTask(ideaTitle, "idea");
   await seed.statusTask(extTitle, "waiting_external");
-  await page.goto("/tasks");
+  // 桌機預設是看板（WEB-195）；這裡測的是清單。
+  await page.goto("/tasks?layout=list");
   if (!isMobile) await expect(page.getByRole("heading", { name: "任務單" })).toBeVisible();
   const tabs = page.getByRole("group", { name: "任務單篩選" });
   const chips = page.getByRole("group", { name: "依狀態篩選" });
@@ -316,7 +317,8 @@ test("TestTasksSearch", async ({ page, seed }) => {
   const bTitle = `搜尋乙 ${tag}`;
   await seed.doingTask(aTitle);
   const bId = await seed.statusTask(bTitle, "idea");
-  await page.goto("/tasks");
+  // 桌機預設是看板（WEB-195）；這裡測的是清單。
+  await page.goto("/tasks?layout=list");
   const search = page.getByRole("searchbox", { name: "搜尋任務單" });
   await search.fill(`甲 ${tag}`);
   await expect(page.getByRole("link", { name: new RegExp(aTitle) })).toBeVisible();
@@ -509,7 +511,8 @@ async function sendNew(page: Page, isMobile: boolean) {
 // Guards: REQ-186
 test("TestBoardCreatesTask @smoke", async ({ page, seed, isMobile }) => {
   const title = `看板開的單 ${rand()}`;
-  await page.goto("/tasks?new=true");
+  // 桌機預設是看板（WEB-195）；這裡測的是清單。
+  await page.goto("/tasks?new=true&layout=list");
   // 搜尋框有別的字也一樣：開完清掉搜尋字，剛開的那張看得到；網址的 new 拿掉。
   await page.getByRole("searchbox", { name: "搜尋任務單" }).fill(`不相干 ${rand()}`);
   await newInput(page).fill(title);
@@ -717,7 +720,7 @@ test("TestTaskDetailEditForm", async ({ page, seed }) => {
 
 // DEV-174（作者 2026-12-15「任務清單在電腦上可以類似 active sprint 的介面，可以拖拉，看跟改變卡片狀態」）：
 // 桌機切成看板，一種狀態一欄；把卡片拖到別欄就改狀態（5 秒內可復原才送），拖到「完成」要再確認一次；
-// 選過看板下次還是看板；網址帶清單篩選時開清單，清掉篩選也還是清單（WEB-195）。
+// 桌機一開就是看板（作者 2026-12-15「預設看板模式」），選過清單下次是清單；網址帶清單篩選時開清單，清掉篩選也還是清單（WEB-195）。
 test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
   test.skip(isMobile, "看板只在桌機");
   // 改成進行中會開工作對話（TSK-22）：前後收掉，不吃同一個 worker 的名額（TST-13）。
@@ -736,9 +739,13 @@ test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
   // 「復原」的 5 秒用假時鐘快轉（TST-13）：clock 要在開頁之前裝。
   await page.clock.install();
   await page.setViewportSize({ width: 1280, height: 800 });
+  // 沒選過：一開就是看板。
   await page.goto("/tasks");
-  await page.getByRole("group", { name: "顯示方式" }).getByRole("button", { name: "看板" }).click();
-  await expect.poll(() => new URL(page.url()).searchParams.get("layout")).toBe("board");
+  const layout = page.getByRole("group", { name: "顯示方式" });
+  await expect(layout.getByRole("button", { name: "看板" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   const col = (s: string) => page.getByTestId(`task-board-col-${s}`);
   const card = (id: string) => page.locator(`[data-testid="task-board-card"][data-id="${id}"]`);
   const undoToast = page.getByRole("button", { name: "復原", exact: true });
@@ -805,7 +812,12 @@ test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
   await page.clock.runFor(6_000);
   await expect.poll(async () => (await taskOf(seed, undoId)).status).toBe("waiting_external");
 
-  // 記住上次選的：不帶 ?layout= 開還是看板。
+  // 記住上次選的：選了清單，不帶 ?layout= 再開是清單；選回看板再開是看板。
+  await layout.getByRole("button", { name: "清單" }).click();
+  await page.goto("/tasks");
+  await expect(page.getByRole("list", { name: "任務單清單", exact: true })).toBeVisible();
+  await expect(col("idea")).toHaveCount(0);
+  await layout.getByRole("button", { name: "看板" }).click();
   await page.goto("/tasks");
   await expect(col("waiting_external").locator(card(undoId))).toBeVisible();
   // 網址帶狀態篩選（舊網址、書籤）開清單；清掉篩選也還是清單，不跳回看板。

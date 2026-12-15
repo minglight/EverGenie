@@ -54,7 +54,9 @@ describe("任務看板的欄與拖拉", () => {
 
 describe("清單／看板記住上次選的", () => {
   afterEach(() => window.localStorage.clear());
-  test("沒選過是清單，選了看板下次還是看板；網址只認 list、board", () => {
+  test("沒選過是看板（作者 2026-12-15），選了清單下次還是清單；網址只認 list、board", () => {
+    expect(readTaskLayout()).toBe("board");
+    writeTaskLayout("list");
     expect(readTaskLayout()).toBe("list");
     writeTaskLayout("board");
     expect(readTaskLayout()).toBe("board");

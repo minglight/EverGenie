@@ -222,7 +222,8 @@ test("TestSimpleModeKeepsGoalUI @smoke", async ({ page, seed }) => {
     await expect(page.getByTestId("goal-fact")).toContainText(goal.goal.id);
     expect(await goalOf()).toBe(goal.goal.id);
     // 任務清單的 Goal 標籤也在。
-    await page.goto("/tasks?view=all");
+    // 桌機預設是看板（WEB-195）；這裡看清單列上的 Goal。
+    await page.goto("/tasks?view=all&layout=list");
     await expect(page.getByText(title).first()).toBeVisible();
     await expect(page.getByTestId("task-goal").first()).toBeVisible();
 
