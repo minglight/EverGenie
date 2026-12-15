@@ -1,6 +1,6 @@
 import type { Task } from "@evergenie/sdk-web";
 import { Card, cn, EmptyState, Segmented } from "@evergenie/ui";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { Target } from "lucide-react";
 import { useMemo, useState } from "react";
 import { FilterEmpty } from "../../components/FilterEmpty";
@@ -32,7 +32,9 @@ import { useIsDesktop } from "../../lib/media";
 import { useNow } from "../../lib/now";
 import { statusText, statusTone } from "../../lib/taskText";
 import { TaskBoard } from "./TaskBoard";
+import { type TaskChatSlot, TaskPeek } from "./TaskPeek";
 import { awaitingClose, readTaskLayout, type TaskLayout, writeTaskLayout } from "./taskBoardRules";
+import { type PeekSearch, type PeekTab, peekSearch, withoutPeek } from "./taskPeekSearch";
 import {
   compareClosed,
   compareOpen,
@@ -70,16 +72,18 @@ const pillButton =
 // 任務單（頁內分頁「任務單｜Goal｜排程」的第一個）：?view= 分頁 未結（預設）／已結束；未結上面一排狀態標籤可複選（?status=）；
 // 再上面一個搜尋框（DEV-107；作者 2026-11-03 18:22 把六個分頁收成兩個＋標籤）。
 // 桌機預設是看板（DEV-174，WEB-195：一種狀態一欄、拖卡片改狀態），搜尋框右邊「清單｜看板」切換；上面這些是清單的樣子。
-export function TasksPage() {
+// 看板點卡片從右邊滑出詳情面板（?peek=，TaskPeek）；面板「討論」分頁的聊天畫面由 router 交進來（chat，FEN-27）。
+export function TasksPage({ chat }: { chat?: TaskChatSlot } = {}) {
   const desktop = useIsDesktop();
   const now = useNow();
   const navigate = useNavigate();
+  const router = useRouter();
   const search = useSearch({ strict: false }) as {
     view?: "closed";
     status?: string;
     new?: boolean;
     layout?: TaskLayout;
-  };
+  } & PeekSearch;
   // 桌機可以切成看板（DEV-174、WEB-195）：網址 ?layout= 優先；網址帶了清單的篩選（?view=closed、?status=，
   // 例：舊網址 ?view=waiting、書籤）就開清單，篩選才看得到；都沒帶看上次選的。手機一律清單。
   const listLink = search.view === "closed" || !!search.status;
@@ -193,6 +197,40 @@ export function TasksPage() {
     writeTaskLayout(next);
     go({ layout: next });
   };
+  // 詳情面板：點卡片推一筆網址（上一頁就關掉）。推出來的那筆在歷史紀錄的 state 記 peekPushed，關的時候退回那一筆；
+  // 不是推出來的（書籤、新分頁直接開到 ?peek=）就把參數拿掉（replace）、不多留一筆。記在歷史紀錄裡而不是元件裡：
+  // 從面板換頁（開整頁、去聊）再按上一頁回來、重新整理，都還認得，關掉後不會多出一次按了沒反應的上一頁。
+  const openPeek = (r: OnSite<TaskRow>) => {
+    // 卡片還在等 5 秒才送的移動先送出去：面板讀的是伺服器的狀態，也可能在面板裡再改狀態（FEN-20）。
+    flushDeferred();
+    void navigate({
+      from: "/tasks",
+      to: "/tasks",
+      search: (prev) => ({ ...prev, ...peekSearch(r.site.key, r.item.task.id ?? "") }),
+      state: (prev) => ({ ...prev, ...PEEK_PUSHED }),
+    });
+  };
+  const closePeek = () => {
+    if ((router.state.location.state as { peekPushed?: boolean }).peekPushed) {
+      router.history.back();
+      return;
+    }
+    void navigate({
+      from: "/tasks",
+      to: "/tasks",
+      search: (prev) => withoutPeek(prev),
+      replace: true,
+    });
+  };
+  // 換分頁用 replace，state 照留（關的時候還認得是推出來的）。
+  const peekTab = (tab: PeekTab) =>
+    void navigate({
+      from: "/tasks",
+      to: "/tasks",
+      search: (prev) => ({ ...prev, peekTab: tab === "chat" ? ("chat" as const) : undefined }),
+      state: (prev) => prev,
+      replace: true,
+    });
   const goView = (next: TaskPageView) =>
     go(next === "closed" ? { view: "closed" } : { status: statuses });
   const clearFilters = () => {
@@ -335,6 +373,7 @@ export function TasksPage() {
             failed: closedParts[0]?.data === undefined && !!closedParts[0]?.isError,
             retry: () => closedParts[0]?.refetch(),
           }}
+          onPeek={openPeek}
         />
       ) : filtering && rows.length === 0 ? (
         <div className="flex flex-col items-center gap-3">
@@ -376,11 +415,23 @@ export function TasksPage() {
           </ul>
         </Card>
       )}
+      {/* 詳情面板只在看板（桌機）；清單照舊換頁到詳情頁。 */}
+      {board ? (
+        <TaskPeek
+          peek={{ peek: search.peek, peekHome: search.peekHome, peekTab: search.peekTab }}
+          chat={chat}
+          onClose={closePeek}
+          onTab={peekTab}
+        />
+      ) : null}
     </TasksSection>
   );
 }
 
 const fresh = (s: { new?: boolean }) => s.new === true;
+
+// 點卡片推出來的那筆網址（見 openPeek）。
+const PEEK_PUSHED = { peekPushed: true };
 
 function TaskListRow({
   site,

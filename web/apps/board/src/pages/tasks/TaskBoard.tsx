@@ -25,6 +25,7 @@ import {
   needsConfirm,
   nextStatus,
 } from "./taskBoardRules";
+import { isPlainClick } from "./taskPeekSearch";
 
 type Row = OnSite<TaskRow>;
 
@@ -49,6 +50,7 @@ const zonesOf: Partial<Record<BoardColumn, readonly Status[]>> = {
  * 「等外部」放在「進行中」欄、卡片掛標籤（作者 2026-12-15）；在兩個標籤間換用「⋯」。
  * 結束的單不會自己收走：最後一欄每張有「Close」，主人按了才封存（TSK-18；作者 2026-12-15「關單我會希望由我來關」）。
  * 拖不動的人（鍵盤、觸控板不順）每張卡右上「⋯」也能移。放手後卡片先移過去，失敗就退回原欄並說原因。
+ * 點卡片不換頁，從右邊滑出詳情面板（TaskPeek，作者 2026-12-15「跟 Jira 一樣，點一下可以看細節」）；⌘／Ctrl＋點、中鍵照樣開新分頁去詳情頁。
  */
 export function TaskBoard({
   open,
@@ -57,6 +59,7 @@ export function TaskBoard({
   agentName,
   goalName,
   closedLoad,
+  onPeek,
 }: {
   /** 未結的單（已照秘書篩選與搜尋過濾、照 compareOpen 排好）。 */
   open: readonly Row[];
@@ -67,6 +70,8 @@ export function TaskBoard({
   goalName: (site: Site, goal: string) => string | undefined;
   /** 主伺服器已結束那份的讀取狀態：讀取中欄頭寫「…」，讀不到就說並給重試，不畫成 0（UXC-7）。 */
   closedLoad: { loading: boolean; failed: boolean; retry: () => void };
+  /** 點了卡片：開右邊的詳情面板。 */
+  onPeek: (row: Row) => void;
 }) {
   const client = useQueryClient();
   // 放手後、伺服器回來前先畫在新的欄（樂觀更新）；重抓完就拿掉，以伺服器為準。
@@ -333,6 +338,7 @@ export function TaskBoard({
                     }}
                     onMove={(to) => request(r, to)}
                     onClose={() => closeOut([r])}
+                    onPeek={() => onPeek(r)}
                   />
                 ))}
               </ul>
@@ -356,6 +362,7 @@ function BoardCard({
   onDragEnd,
   onMove,
   onClose,
+  onPeek,
 }: {
   row: Row;
   status: Status | undefined;
@@ -370,6 +377,8 @@ function BoardCard({
   onMove: (to: Status) => void;
   /** 按 Close：收走這張結束的單。 */
   onClose: () => void;
+  /** 一般左鍵點標題那塊：開詳情面板。 */
+  onPeek: () => void;
 }) {
   const task: Task = { ...item.task, status };
   const movable = canDrag(task) && !busy;
@@ -388,6 +397,7 @@ function BoardCard({
     <li
       data-testid="task-board-card"
       data-id={task.id}
+      data-site={site.key}
       draggable={movable}
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = "move";
@@ -408,6 +418,12 @@ function BoardCard({
         params={{ id: task.id ?? "" }}
         search={homeSearch(site)}
         draggable={false}
+        // 連結照舊指向詳情頁（⌘／Ctrl＋點、中鍵開新分頁）；一般左鍵攔下來開面板。
+        onClick={(e) => {
+          if (!isPlainClick(e)) return;
+          e.preventDefault();
+          onPeek();
+        }}
         className="flex flex-col gap-1.5 rounded-[12px] px-3 py-2.5 pr-11 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
       >
         <span className="text-[14px] leading-[1.45] font-semibold break-words">

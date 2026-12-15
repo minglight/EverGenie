@@ -293,8 +293,9 @@ function ReviewActions({
   );
 }
 
-/** 待做的單開工（DEV-124）：改成進行中，伺服器開工作 session 並把單送給秘書（SES-27）；待做的單不留工作 session（SES-28）。 */
-function StartTaskButton({
+/** 待做的單開工（DEV-124）：改成進行中，伺服器開工作 session 並把單送給秘書（SES-27）；待做的單不留工作 session（SES-28）。
+ * 也給任務看板詳情面板的「討論」分頁用（待做的單在那裡不給「開專屬對話」，WEB-30）。 */
+export function StartTaskButton({
   task,
   size,
   site = PRIMARY,

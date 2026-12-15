@@ -36,12 +36,14 @@ import { JobsPage } from "./pages/tasks/JobsPage";
 import { TaskDetailPage } from "./pages/tasks/TaskDetailPage";
 import { TasksPage } from "./pages/tasks/TasksPage";
 import { parseLayout, type TaskLayout } from "./pages/tasks/taskBoardRules";
+import { type PeekSearch, parsePeekSearch } from "./pages/tasks/taskPeekSearch";
 import { taskSearchOf } from "./pages/tasks/taskViews";
 import { PackagePage } from "./pkg/PackagePage";
 import { PACKAGE_ROUTE } from "./pkg/routes";
 import { goalChat } from "./shell/GoalChat";
 import { NotFoundPage } from "./shell/NotFound";
 import { Shell } from "./shell/Shell";
+import { taskChat } from "./shell/TaskChat";
 import { parseWelcomeSearch, WELCOME_PATH } from "./shell/welcomeFlow";
 
 declare module "@tanstack/react-router" {
@@ -159,13 +161,16 @@ const tasks = createRoute({
   // view=closed／status=waiting_user,idea（DEV-107）；舊的 ?view=waiting 轉成「未結」＋「等你」篩選，舊連結不壞。
   validateSearch: (
     s: Record<string, unknown>,
-  ): { view?: "closed"; status?: string; new?: boolean; layout?: TaskLayout } => ({
+  ): { view?: "closed"; status?: string; new?: boolean; layout?: TaskLayout } & PeekSearch => ({
     ...taskSearchOf(s.view, s.status),
     new: s.new === true || s.new === "true" ? true : undefined,
     // layout=board|list：桌機任務看板（DEV-174、WEB-195）；沒帶就看上次選的。
     layout: parseLayout(s.layout),
+    // peek=<單號>（別台再帶 peekHome=<台>、討論分頁 peekTab=chat）：看板右邊開著的詳情面板（taskPeekSearch.ts）。
+    ...parsePeekSearch(s),
   }),
-  component: TasksPage,
+  // 面板「討論」分頁的聊天由外殼交進來（任務頁不能 import 聊天頁，FEN-27）。
+  component: () => <TasksPage chat={taskChat} />,
 });
 
 // 任務單 → 排程（REQ-18）：?job=<排程 id> 是一個排程的詳情，重新整理與上一頁回到同一個畫面（UXC-3）；

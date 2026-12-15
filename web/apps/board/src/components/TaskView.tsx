@@ -39,6 +39,8 @@ export interface TaskViewProps {
   /** 就地回答了秘書的問句（DEV-156 U-05；右欄用來跳到下一件）。 */
   onAnswered?: (text: string) => void;
   paneExtra?: ReactNode;
+  /** 動作按鈕旁的鍵帽（A／R）：預設跟著 embedded（今天頁右欄有鍵盤捷徑）；任務看板的詳情面板沒有捷徑，關掉。 */
+  keycaps?: boolean;
   /**
    * 這張單在哪台（預設主伺服器；S3-7a 今天頁右欄、S3-7b 任務詳情）：資料向那台拿，驗收、退回、去聊、
    * 改狀態、刪除、掛 Goal、加連結都送那台，連結帶 ?home=。那台現在不是 ok 就整塊換成那台的 SiteNotice
@@ -139,6 +141,7 @@ export function TaskView({
   onDone,
   onAnswered,
   paneExtra,
+  keycaps = embedded,
   site = PRIMARY,
 }: TaskViewProps) {
   const client = useQueryClient();
@@ -434,7 +437,7 @@ export function TaskView({
         task={task}
         site={site}
         size={embedded ? "pane" : "page"}
-        keycaps={embedded}
+        keycaps={keycaps}
         bind={bind}
         onDone={onDone}
         answering={asks.length > 0}

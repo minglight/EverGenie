@@ -862,13 +862,14 @@ test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
   await expect.poll(() => new URL(page.url()).searchParams.get("status")).toBeNull();
   await expect(chips).toBeVisible();
   await expect(col("idea")).toHaveCount(0);
-  // 點卡片進詳情頁；結束了的單詳情頁的按鈕是「Close」（手機也按得到），按了就收走、回任務單。
+  // 點卡片開詳情面板、面板的「開整頁」進詳情頁；結束了的單詳情頁的按鈕是「Close」（手機也按得到），按了就收走、回任務單。
   await page.goto("/tasks");
   await card(undoId).getByTestId("task-board-move").click();
   await page.getByRole("button", { name: "改成「完成」" }).click();
   await confirm.getByRole("button", { name: /^確定完成/ }).click();
   await expect.poll(async () => (await taskOf(seed, undoId)).status).toBe("done");
   await card(undoId).getByRole("link").click();
+  await page.getByTestId("task-peek-open-page").click();
   await expect.poll(() => new URL(page.url()).pathname).toBe(`/tasks/${undoId}`);
   // 收走了拿不回來：第一下只變「確定 Close？」，還沒送；再按才收。
   await page.getByTestId("task-close").click();
@@ -877,5 +878,119 @@ test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
   await page.getByTestId("task-close").click();
   await expect.poll(async () => (await taskOf(seed, undoId)).archived).toBe(true);
   await expect.poll(() => new URL(page.url()).pathname).toBe("/tasks");
+  await seed.closeAllWork();
+});
+
+// Guards: WEB-195
+// 看板點卡片不換頁，從右邊滑出詳情面板（DEV-174，作者 2026-12-15「跟 Jira 一樣，點一下可以看細節…也可以調整狀態」）。
+test("TestTaskBoardPeekPanel", async ({ page, seed, isMobile }) => {
+  test.skip(isMobile, "看板只在桌機");
+  // 面板裡改成進行中會開工作對話（TSK-22）：前後收掉，不吃同一個 worker 的名額（TST-13）。
+  await seed.closeAllWork();
+  const title = `面板待做 ${rand()}`;
+  const id = await seed.statusTask(title, "idea");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/tasks?layout=board");
+  const col = (s: string) => page.getByTestId(`task-board-col-${s}`);
+  const card = col("idea").locator(`[data-testid="task-board-card"][data-id="${id}"]`);
+  const link = card.getByRole("link");
+  await expect(link).toBeVisible();
+  // 連結照舊指向詳情頁（⌘／Ctrl＋點、中鍵開新分頁）。
+  await expect(link).toHaveAttribute("href", `/tasks/${id}`);
+
+  // 點卡片：網址記 peek、面板出現看得到標題、焦點在面板裡，看板還在。
+  await link.click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("peek")).toBe(id);
+  const panel = page.getByRole("dialog", { name: new RegExp(title) });
+  await expect(panel).toBeVisible();
+  await expect(panel).toHaveAttribute("aria-modal", "true");
+  await expect.poll(() => panel.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  expect(new URL(page.url()).pathname).toBe("/tasks");
+  await expect(col("idea")).toBeVisible();
+  // 面板滑完停在右邊（貼齊視窗右緣）、寬不超過 640。
+  await expect
+    .poll(async () => {
+      const b = await panel.boundingBox();
+      return b ? Math.round(b.x + b.width) : 0;
+    })
+    .toBe(1280);
+  expect((await panel.boundingBox())?.width).toBeLessThanOrEqual(640);
+
+  // 討論分頁：待做的單不給「開專屬對話」（待做的單不留工作對話，SES-28），說明＋「開始做」；網址記分頁。
+  await panel.getByRole("button", { name: /討論$/ }).click();
+  await expect(panel.getByTestId("task-peek-chat-idea")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "開始做" }).last()).toBeVisible();
+  await expect(panel.getByTestId("task-peek-chat-start")).toHaveCount(0);
+  await expect.poll(() => new URL(page.url()).searchParams.get("peekTab")).toBe("chat");
+  // 重新整理：面板照網址再打開、停在討論分頁。
+  await page.reload();
+  await expect(panel).toBeVisible();
+  await expect(panel.getByTestId("task-peek-chat-idea")).toBeVisible();
+  await panel.getByRole("button", { name: "細節" }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("peekTab")).toBeNull();
+
+  // 就地編輯時按 Esc 只取消那一格，面板不關。
+  await panel.getByRole("button", { name: "改需求" }).click();
+  await panel.getByLabel("需求").press("Escape");
+  await expect(panel.getByLabel("需求")).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("peek")).toBe(id);
+
+  // 在面板改狀態：待做改進行中，看板那張卡跟著換到進行中欄。
+  await panel.getByRole("button", { name: "改成「進行中」" }).click();
+  await expect.poll(async () => (await taskOf(seed, id)).status).toBe("doing");
+  const moved = col("doing").locator(`[data-testid="task-board-card"][data-id="${id}"]`);
+  await expect(moved).toBeAttached();
+  await expect(card).toHaveCount(0);
+
+  // Esc 關掉：網址沒有 peek、焦點回到那張卡。
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect.poll(() => new URL(page.url()).searchParams.get("peek")).toBeNull();
+  await expect(moved.getByRole("link")).toBeFocused();
+
+  // 點開再按上一頁：面板關掉、還在任務單頁；X 與點遮罩也關。
+  await moved.getByRole("link").click();
+  await expect(panel).toBeVisible();
+  await page.goBack();
+  await expect(panel).toHaveCount(0);
+  expect(new URL(page.url()).pathname).toBe("/tasks");
+  await moved.getByRole("link").click();
+  await panel.getByRole("button", { name: "關閉" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect.poll(() => new URL(page.url()).searchParams.get("peek")).toBeNull();
+  await moved.getByRole("link").click();
+  await expect(panel).toBeVisible();
+  await page.mouse.click(100, 400);
+  await expect(panel).toHaveCount(0);
+
+  // 從面板「開整頁」再按上一頁回來：面板還在；這時關掉也是退回那一筆（不留按了沒反應的上一頁）——
+  // 再按下一頁回到的是開著面板的那筆，不是詳情頁。
+  await moved.getByRole("link").click();
+  await panel.getByTestId("task-peek-open-page").click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe(`/tasks/${id}`);
+  await page.goBack();
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: "關閉" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect.poll(() => new URL(page.url()).searchParams.get("peek")).toBeNull();
+  await page.goForward();
+  await expect.poll(() => new URL(page.url()).searchParams.get("peek")).toBe(id);
+  await expect(panel).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await seed.closeAllWork();
+
+  // 進行中、還沒有專屬對話的單：說明＋「開專屬對話」（不按：按了會把單交給秘書開工）。
+  const doingTitle = `面板進行中 ${rand()}`;
+  const doingId = await seed.doingTask(doingTitle);
+  await page.goto(`/tasks?layout=board&peek=${doingId}&peekTab=chat`);
+  const doingPanel = page.getByRole("dialog", { name: new RegExp(doingTitle) });
+  await expect(doingPanel.getByTestId("task-peek-chat-start")).toHaveText(/開專屬對話/);
+  // 直接開到 ?peek= 的（書籤、新分頁）：關掉是拿掉參數，不退出任務單頁。
+  await doingPanel.getByRole("button", { name: "關閉" }).click();
+  await expect(doingPanel).toHaveCount(0);
+  await expect.poll(() => new URL(page.url()).searchParams.get("peek")).toBeNull();
+  expect(new URL(page.url()).pathname).toBe("/tasks");
   await seed.closeAllWork();
 });

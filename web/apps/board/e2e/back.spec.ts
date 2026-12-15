@@ -10,9 +10,13 @@ const pathOf = (page: Page) => {
   const u = new URL(page.url());
   return `${u.pathname}${u.search}`;
 };
+// 這裡測「清單 → 詳情頁」的歷史：桌機預設是看板、點卡片開的是詳情面板（WEB-195），所以先選清單（跟主人選過清單一樣）。
+const preferList = (page: Page) =>
+  page.addInitScript(() => window.localStorage.setItem("eg.tasksLayout", "list"));
 
 test("TestBackPopsHistoryAndNeverLoops @smoke", async ({ page, seed }) => {
   const id = await seed.reviewTask(`退回去 ${rand()}`);
+  await preferList(page);
   await page.goto("/tasks");
   const before = await historyLength(page);
 
@@ -49,6 +53,7 @@ test("TestBackWithoutHistoryClimbsToToday", async ({ page, seed }) => {
 
 test("TestBackAfterDeleteHasNoDeadPress", async ({ page, seed }) => {
   const id = await seed.reviewTask(`刪掉它 ${rand()}`);
+  await preferList(page);
   // 設定 → 清單 → 詳情：都走站內連結（內容區的 <a href> 走前端路由），歷史才接得起來。
   await page.goto("/settings/notify");
   await expect(back(page)).toBeVisible(); // 外殼畫好了，連結才走前端路由
