@@ -77,10 +77,7 @@ func taskSpec() vault.Spec {
 		if text(r, "status") == "shelved" { // 舊資料（家的遷移之前）
 			return r.UpdatedAt.AddDate(0, 0, 30), true
 		}
-		if ended(text(r, "status")) {
-			at := stamp(r, "closed_at").In(loc)
-			return time.Date(at.Year(), at.Month(), at.Day()+1, 0, 0, 0, 0, loc), true
-		}
+		// 結束的單（完成、不做了）不自己收走：主人按「Close」才封存（TSK-18；作者 2026-12-15 DEV-174「關單我會希望由我來關」，推翻 REQ-6 的隔天封存）。
 		return time.Time{}, false
 	}
 	return sc

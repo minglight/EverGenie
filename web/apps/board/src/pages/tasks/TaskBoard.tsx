@@ -11,7 +11,7 @@ import { itemKey, type OnSite } from "../../data/acrossSites";
 import { deferAction, hasDeferred } from "../../data/deferred";
 import { refreshAll } from "../../data/live";
 import type { TaskRow } from "../../data/queries";
-import { homeSearch, type Site } from "../../data/sites";
+import { apiFor, homeSearch, type Site } from "../../data/sites";
 import { changeTaskStatus, OWNER_CLOSE, OWNER_OPEN } from "../../data/taskStatusChange";
 import { type TextKey, t } from "../../i18n/zh-TW";
 import { relativeAgo, waitedFor } from "../../lib/format";
@@ -23,6 +23,7 @@ import {
   columnOf,
   dropStatus,
   needsConfirm,
+  nextStatus,
 } from "./taskBoardRules";
 
 type Row = OnSite<TaskRow>;
@@ -31,7 +32,6 @@ const columnLabel = {
   idea: "tasks.view.idea",
   doing: "tasks.view.active",
   waiting_user: "tasks.view.waiting",
-  waiting_external: "tasks.view.external",
   closed: "tasks.board.closed",
 } as const satisfies Record<BoardColumn, TextKey>;
 
@@ -40,6 +40,8 @@ const keyOf = (r: Row) => itemKey(r.site, r.item.task.id ?? "");
 /**
  * 桌機任務看板（DEV-174、WEB-195）：一種狀態一欄，卡片拖到別欄就改狀態（跟詳情頁「改狀態」同一條路，TSK-19）。
  * 「等你」不能拖進去（要秘書問你或送驗收）；拖到最後一欄的「完成」「不做了」要再按一次確定，結了就不能改回來。
+ * 「等外部」放在「進行中」欄、卡片掛標籤（作者 2026-12-15）；在兩個標籤間換用「⋯」。
+ * 結束的單不會自己收走：最後一欄每張有「Close」，主人按了才封存（TSK-18；作者 2026-12-15「關單我會希望由我來關」）。
  * 拖不動的人（鍵盤、觸控板不順）每張卡右上「⋯」也能移。放手後卡片先移過去，失敗就退回原欄並說原因。
  */
 export function TaskBoard({
@@ -52,7 +54,7 @@ export function TaskBoard({
 }: {
   /** 未結的單（已照秘書篩選與搜尋過濾、照 compareOpen 排好）。 */
   open: readonly Row[];
-  /** 最近結束的單（同樣過濾、照 compareClosed 排好）。 */
+  /** 結束了、還沒按 Close 收走的單（同樣過濾、照 compareClosed 排好）。 */
   closed: readonly Row[];
   now: Date;
   agentName: (site: Site, agent: string) => string | undefined;
@@ -66,6 +68,8 @@ export function TaskBoard({
   const [dragging, setDragging] = useState<Row | null>(null);
   const [over, setOver] = useState<Status | null>(null);
   const [confirm, setConfirm] = useState<{ row: Row; to: Status } | null>(null);
+  // 按了 Close、5 秒內還能復原的卡：先藏起來，復原就回來，送完重抓以伺服器為準。
+  const [closing, setClosing] = useState<ReadonlySet<string>>(new Set());
   // 確認列一出來就把焦點放到「確定」上：拖完頁面捲在下面、或用鍵盤從「⋯」選的，都看得到、按得到。
   const confirmButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -75,7 +79,54 @@ export function TaskBoard({
   const statusOf = (r: Row): Status | undefined =>
     moved.get(keyOf(r)) ?? (r.item.task.status as Status | undefined);
   const rowsIn = (col: BoardColumn) =>
-    [...open, ...closed].filter((r) => columnOf({ status: statusOf(r) }) === col);
+    [...open, ...closed].filter(
+      (r) => columnOf({ status: statusOf(r) }) === col && !closing.has(keyOf(r)),
+    );
+
+  const markClosing = (keys: readonly string[], on: boolean) =>
+    setClosing((c) => {
+      const next = new Set(c);
+      for (const k of keys) {
+        if (on) next.add(k);
+        else next.delete(k);
+      }
+      return next;
+    });
+
+  // Close：收走（封存）結束的單。toast 帶「復原」，5 秒內沒按才送（FEN-21）；幾張一起收只跳一則。
+  const closeOut = (rows: readonly Row[]) => {
+    // 送出中的卡（剛拖到完成、結單還沒回來）不收：結單失敗的話，伺服器會把沒結的單記成不做了再收走（TSK-18）。
+    const keys = rows.map(keyOf).filter((k) => !closing.has(k) && !moved.has(k));
+    if (keys.length === 0) return;
+    const picked = rows.filter((r) => keys.includes(keyOf(r)));
+    const bySite = new Map<string, { site: Site; ids: string[] }>();
+    for (const r of picked) {
+      const g = bySite.get(r.site.key) ?? { site: r.site, ids: [] };
+      g.ids.push(r.item.task.id ?? "");
+      bySite.set(r.site.key, g);
+    }
+    markClosing(keys, true);
+    deferAction({
+      key: `task-board-close:${keys.join(",")}`,
+      message:
+        picked.length === 1 && picked[0]
+          ? t("tasks.board.closedOne", { title: label(picked[0].item.task) })
+          : t("tasks.board.closedMany", { count: picked.length }),
+      // 兩台一起收：一台失敗不影響另一台；都重抓完再說失敗，成功那台的卡不會跑回來。
+      run: async () => {
+        const groups = [...bySite.values()];
+        const results = await Promise.allSettled(
+          groups.map((g) => apiFor(g.site).tasks.archive({ ids: g.ids })),
+        );
+        await Promise.all(groups.map((g) => refreshAll(client, g.site)));
+        const failed = results.find((r) => r.status === "rejected");
+        if (failed) throw failed.reason;
+      },
+      settled: async () => {},
+      onUndo: () => markClosing(keys, false),
+      done: () => markClosing(keys, false),
+    });
+  };
 
   const setMove = (key: string, to: Status | undefined) =>
     setMoved((m) => {
@@ -127,7 +178,8 @@ export function TaskBoard({
     const key = keyOf(row);
     if (moved.has(key) || hasDeferred(`task-board:${key}`)) return;
     if (confirm && keyOf(confirm.row) === key) return;
-    const next = dropStatus(row.item.task, to);
+    // 拖拉那邊已用 dropStatus 擋掉同一欄；「⋯」可以在進行中、等外部之間換標籤。
+    const next = nextStatus(row.item.task, to);
     if (!next) return;
     if (needsConfirm(next)) setConfirm({ row, to: next });
     else move(row, next);
@@ -215,6 +267,16 @@ export function TaskBoard({
                 <span className="tabular-nums">
                   {col === "closed" && closedLoad.loading ? "…" : rows.length}
                 </span>
+                {col === "closed" && rows.length > 1 ? (
+                  <button
+                    type="button"
+                    data-testid="task-board-close-all"
+                    onClick={() => closeOut(rows)}
+                    className="ml-auto inline-flex min-h-11 items-center rounded-full px-3 text-[13px] font-semibold text-accent hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+                  >
+                    {t("tasks.board.closeAll")}
+                  </button>
+                ) : null}
               </h2>
               {col === "closed" && closedLoad.failed ? (
                 <LoadFailed
@@ -260,6 +322,7 @@ export function TaskBoard({
                       setOver(null);
                     }}
                     onMove={(to) => request(r, to)}
+                    onClose={() => closeOut([r])}
                   />
                 ))}
               </ul>
@@ -282,6 +345,7 @@ function BoardCard({
   onDragStart,
   onDragEnd,
   onMove,
+  onClose,
 }: {
   row: Row;
   status: Status | undefined;
@@ -294,6 +358,8 @@ function BoardCard({
   onDragStart: () => void;
   onDragEnd: () => void;
   onMove: (to: Status) => void;
+  /** 按 Close：收走這張結束的單。 */
+  onClose: () => void;
 }) {
   const task: Task = { ...item.task, status };
   const movable = canDrag(task) && !busy;
@@ -306,7 +372,8 @@ function BoardCard({
             : task.updated_at,
           now,
         );
-  const targets = [...OWNER_OPEN, ...OWNER_CLOSE].filter((to) => dropStatus(task, to) !== null);
+  const ended = status === "done" || status === "cancelled";
+  const targets = [...OWNER_OPEN, ...OWNER_CLOSE].filter((to) => nextStatus(task, to) !== null);
   return (
     <li
       data-testid="task-board-card"
@@ -338,7 +405,7 @@ function BoardCard({
           {task.title}
         </span>
         <span className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
-          {status === "waiting_user" || status === "done" || status === "cancelled" ? (
+          {status === "waiting_user" || status === "waiting_external" || ended ? (
             <Pill tone={statusTone[status]}>{statusText(task)}</Pill>
           ) : null}
           <ItemSiteTag site={site} />
@@ -367,6 +434,19 @@ function BoardCard({
             onSelect: () => onMove(to),
           }))}
         />
+      ) : null}
+      {ended && !busy ? (
+        <div className="flex justify-end px-2 pb-2">
+          <button
+            type="button"
+            data-testid="task-board-close"
+            aria-label={t("tasks.board.closeLabel", { id: task.id ?? "" })}
+            onClick={onClose}
+            className={buttonVariants({ variant: "secondary", className: "text-sm" })}
+          >
+            {t("tasks.board.close")}
+          </button>
+        </div>
       ) : null}
     </li>
   );

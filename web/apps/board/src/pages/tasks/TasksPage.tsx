@@ -32,7 +32,7 @@ import { useIsDesktop } from "../../lib/media";
 import { useNow } from "../../lib/now";
 import { statusText, statusTone } from "../../lib/taskText";
 import { TaskBoard } from "./TaskBoard";
-import { isRecentClosed, readTaskLayout, type TaskLayout, writeTaskLayout } from "./taskBoardRules";
+import { awaitingClose, readTaskLayout, type TaskLayout, writeTaskLayout } from "./taskBoardRules";
 import {
   compareClosed,
   compareOpen,
@@ -102,7 +102,7 @@ export function TasksPage() {
   // 「未結」一次抓四種狀態（等了幾天前端用 waiting_since 算，不再另外叫 tasks.waiting）；已結束另一份。
   const parts = useAcrossSites((site) => tasksQuery(view === "closed" ? "closed" : "all", site));
   const openParts = useAcrossSites((site) => tasksQuery("all", site));
-  // 看板最後一欄放最近結束的：只有看板才讀已結束那份。
+  // 看板最後一欄放結束了、還沒按 Close 收走的：只有看板才讀已結束那份。
   const closedParts = useAcrossSites((site) => ({
     ...tasksQuery("closed", site),
     enabled: board,
@@ -145,19 +145,19 @@ export function TasksPage() {
       ),
     [all, picked, query],
   );
-  const recentClosed = useMemo(
+  const awaitingClosed = useMemo(
     () =>
       board
         ? flattenParts(closedParts)
             .filter(
               ({ site, item }) =>
-                isRecentClosed(item.task, now) &&
+                awaitingClose(item.task) &&
                 matchAgent(picked, item.task.agent, site.key) &&
                 matchesQuery(item.task, query),
             )
             .sort((a, b) => compareClosed(a.item.task, b.item.task))
         : [],
-    [board, closedParts, now, picked, query],
+    [board, closedParts, picked, query],
   );
   // 徽章＝目前看的（分頁＋狀態標籤＋搜尋字）裡這位的筆數，跟清單一致（WEB-96）；「全部」下面是總筆數（不受秘書篩選影響）。
   const counts = useMemo(() => {
@@ -307,7 +307,7 @@ export function TasksPage() {
       ) : board &&
         query.trim() !== "" &&
         rows.length === 0 &&
-        recentClosed.length === 0 &&
+        awaitingClosed.length === 0 &&
         closedParts[0]?.data !== undefined ? (
         <div className="flex flex-col items-center gap-3">
           <EmptyState
@@ -326,7 +326,7 @@ export function TasksPage() {
       ) : board ? (
         <TaskBoard
           open={rows}
-          closed={recentClosed}
+          closed={awaitingClosed}
           now={now}
           agentName={(site, agent) => (agentsOf.get(site.key) ?? agentsOf.get(""))?.(agent).name}
           goalName={(site, goal) => goalTitle.get(itemKey(site, goal))}

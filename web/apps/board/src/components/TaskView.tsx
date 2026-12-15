@@ -420,6 +420,7 @@ export function TaskView({
       <DeleteTask
         id={id}
         site={site}
+        close={!open && !task.archived}
         onDeleted={() =>
           embedded ? onDone?.("delete") : void navigate({ to: "/tasks", replace: true })
         }

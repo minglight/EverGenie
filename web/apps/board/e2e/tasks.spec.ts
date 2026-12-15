@@ -31,6 +31,7 @@ interface TaskRecord {
   body?: string;
   criteria?: string;
   agent?: string;
+  archived?: boolean;
 }
 
 async function taskOf(seed: import("./fixtures").Seed, id: string): Promise<TaskRecord> {
@@ -721,6 +722,7 @@ test("TestTaskDetailEditForm", async ({ page, seed }) => {
 // DEV-174（作者 2026-12-15「任務清單在電腦上可以類似 active sprint 的介面，可以拖拉，看跟改變卡片狀態」）：
 // 桌機切成看板，一種狀態一欄；把卡片拖到別欄就改狀態（5 秒內可復原才送），拖到「完成」要再確認一次；
 // 桌機一開就是看板（作者 2026-12-15「預設看板模式」），選過清單下次是清單；網址帶清單篩選時開清單，清掉篩選也還是清單（WEB-195）。
+// 「等外部」放在進行中欄、掛標籤；結束的單不會自己收走，按「Close」才收（作者 2026-12-15）。
 test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
   test.skip(isMobile, "看板只在桌機");
   // 改成進行中會開工作對話（TSK-22）：前後收掉，不吃同一個 worker 的名額（TST-13）。
@@ -733,8 +735,11 @@ test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
   const undoId = await seed.statusTask(undoTitle, "idea");
   // 每一次真的送出改狀態都記下來：「不改」要驗沒送，不能只讀一次狀態。
   const writes: string[] = [];
+  const archives: string[] = [];
   page.on("request", (r) => {
-    if (/\/api\/tasks\/(update|close)$/.test(new URL(r.url()).pathname)) writes.push(r.url());
+    const path = new URL(r.url()).pathname;
+    if (/\/api\/tasks\/(update|close)$/.test(path)) writes.push(r.url());
+    if (path.endsWith("/api/tasks/archive")) archives.push(r.url());
   });
   // 「復原」的 5 秒用假時鐘快轉（TST-13）：clock 要在開頁之前裝。
   await page.clock.install();
@@ -761,13 +766,14 @@ test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
   };
   await expect(col("idea").locator(card(ideaId))).toBeVisible();
   await expect(col("waiting_user").locator(card(waitId))).toContainText("要你驗收");
-  // 1280 寬（扣掉側欄）五欄都放得下，最後一欄不用橫捲。
+  // 四欄（沒有「等外部」欄）；1280 寬（扣掉側欄）都放得下，最後一欄不用橫捲。
+  await expect(col("waiting_external")).toHaveCount(0);
   const box = await col("closed").boundingBox();
   expect(box && box.x + box.width).toBeLessThanOrEqual(1280);
 
-  // 拖到「等外部」再按「復原」：卡片回原欄，快轉過 5 秒也沒送出。
-  await drag(undoId, () => col("waiting_external"));
-  await expect(col("waiting_external").locator(card(undoId))).toBeVisible();
+  // 拖到「進行中」再按「復原」：卡片回原欄，快轉過 5 秒也沒送出。
+  await drag(undoId, () => col("doing"));
+  await expect(col("doing").locator(card(undoId))).toBeVisible();
   await undoToast.click();
   await expect(col("idea").locator(card(undoId))).toBeVisible();
   await page.clock.runFor(6_000);
@@ -805,12 +811,32 @@ test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
   await expect.poll(async () => (await taskOf(seed, ideaId)).status).toBe("done");
   await expect(col("closed").locator(card(ideaId))).toBeVisible();
 
-  // 拖不動的人用卡片右上的「⋯」也能移。
+  // 結束的單不會自己收走：按「Close」先藏起來，復原就回來、快轉也沒送；再按一次過 5 秒才真的收走。
+  const closeBtn = card(ideaId).getByTestId("task-board-close");
+  await closeBtn.click();
+  await expect(card(ideaId)).toHaveCount(0);
+  await undoToast.click();
+  await expect(col("closed").locator(card(ideaId))).toBeVisible();
+  await page.clock.runFor(6_000);
+  expect(archives).toHaveLength(0);
+  await closeBtn.click();
+  await page.clock.runFor(6_000);
+  await expect.poll(async () => (await taskOf(seed, ideaId)).archived).toBe(true);
+  expect((await taskOf(seed, ideaId)).status).toBe("done");
+  await expect(card(ideaId)).toHaveCount(0);
+
+  // 拖不動的人用卡片右上的「⋯」也能移；「等外部」在進行中欄，卡片掛標籤。
   await card(undoId).getByTestId("task-board-move").click();
   await page.getByRole("button", { name: "改成「等外部」" }).click();
-  await expect(col("waiting_external").locator(card(undoId))).toBeVisible();
+  await expect(col("doing").locator(card(undoId))).toContainText("等外部");
   await page.clock.runFor(6_000);
   await expect.poll(async () => (await taskOf(seed, undoId)).status).toBe("waiting_external");
+  // 在同一欄裡放手不改（不會被改成進行中）。
+  const sentNow = writes.length;
+  await drag(undoId, () => col("doing"));
+  await expect(undoToast).toHaveCount(0);
+  await page.clock.runFor(6_000);
+  expect(writes).toHaveLength(sentNow);
 
   // 記住上次選的：選了清單，不帶 ?layout= 再開是清單；選回看板再開是看板。
   await layout.getByRole("button", { name: "清單" }).click();
@@ -819,7 +845,7 @@ test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
   await expect(col("idea")).toHaveCount(0);
   await layout.getByRole("button", { name: "看板" }).click();
   await page.goto("/tasks");
-  await expect(col("waiting_external").locator(card(undoId))).toBeVisible();
+  await expect(col("doing").locator(card(undoId))).toBeVisible();
   // 網址帶狀態篩選（舊網址、書籤）開清單；清掉篩選也還是清單，不跳回看板。
   await page.goto("/tasks?status=waiting_user");
   const chips = page.getByRole("group", { name: "依狀態篩選" });
@@ -829,9 +855,20 @@ test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
   await expect.poll(() => new URL(page.url()).searchParams.get("status")).toBeNull();
   await expect(chips).toBeVisible();
   await expect(col("idea")).toHaveCount(0);
-  // 點卡片進詳情頁。
+  // 點卡片進詳情頁；結束了的單詳情頁的按鈕是「Close」（手機也按得到），按了就收走、回任務單。
   await page.goto("/tasks");
+  await card(undoId).getByTestId("task-board-move").click();
+  await page.getByRole("button", { name: "改成「完成」" }).click();
+  await confirm.getByRole("button", { name: /^確定完成/ }).click();
+  await expect.poll(async () => (await taskOf(seed, undoId)).status).toBe("done");
   await card(undoId).getByRole("link").click();
   await expect.poll(() => new URL(page.url()).pathname).toBe(`/tasks/${undoId}`);
+  // 收走了拿不回來：第一下只變「確定 Close？」，還沒送；再按才收。
+  await page.getByTestId("task-close").click();
+  await expect(page.getByTestId("task-close")).toHaveText("確定 Close？");
+  expect(archives).toHaveLength(1);
+  await page.getByTestId("task-close").click();
+  await expect.poll(async () => (await taskOf(seed, undoId)).archived).toBe(true);
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/tasks");
   await seed.closeAllWork();
 });

@@ -69,7 +69,7 @@ Status: DRAFT — 設計 2026-10-23（P0-S5），pending author review. 共通�
 | 衍生 | （不存） | 工作 session `<agent>-sec-<n>` | 名稱由規則推得（REQ-56）；生命週期跟著 `status`（D-33，REQ-218） |
 
 ## 保存規則
-- `done`、`cancelled`：`closed_at` 的隔天凌晨封存（REQ-6）。（遷移之前的舊值：`failed` 同上，`shelved` 最後更新 30 天後。）
+- `done`、`cancelled`：不自己封存，主人按「Close」（看板或詳情頁，TSK-18 的 `Archive`）才封存（作者 2026-12-15 DEV-174「關單我會希望由我來關」，推翻 REQ-6 的隔天凌晨封存）。（遷移之前的舊值：`failed` 同上，`shelved` 最後更新 30 天後。）
 - `idea`、`doing`、`waiting_*`：不封存。不會自動改成不做了（D-22）；停住的單由使用者在摘要上處理。
 - 只封存，不刪除。
 

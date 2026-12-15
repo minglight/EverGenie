@@ -30,7 +30,7 @@ Status: DRAFT — 2026-11-02 S8-3 合併 tasks.md、reminders.md、goals.md、jo
 - **TSK-15** — 廢除：DEV 單併進工坊家的一般任務單（單號字首 `DEV-`），同一套狀態機。
 - **TSK-16** — 工作 session 的記錄（D-33）：選填 `engine_session`，`Update` 可帶、空字串拿掉；負責的秘書與使用者都能寫，不改狀態、不動跟進計數；何時寫是 session 的事。`site` 已拿掉（法律第 7 條：每台一個家、家與家不連線）。
 - **TSK-17** — `AddNudge(id)`（D-34）：「還在等你」提醒真的顯示或推出時，notify 經 `TaskNudges` 把 `nudges` 加 1：不看每日上限、不動 `last_nudged_at`、單不在等待也照記；沒這張單 `NOT_FOUND`。
-- **TSK-18** — 主人刪單：`Archive(ids, by)` 只有 `owner(…)`，秘書 `FORBIDDEN`；沒結束的先記成 `cancelled`，再 `vault.ArchiveNow` 搬進 `archive`（不刪檔）；找不到或已封存的略過。看板代理 `tasks.archive`（`by` 換成 `owner(web)`）。
+- **TSK-18** — 主人刪單、Close（結束的單不自己封存，主人按 Close 才收走，作者 2026-12-15 DEV-174；看板 WEB-195）：`Archive(ids, by)` 只有 `owner(…)`，秘書 `FORBIDDEN`；沒結束的先記成 `cancelled`，再 `vault.ArchiveNow` 搬進 `archive`（不刪檔）；找不到或已封存的略過。看板代理 `tasks.archive`（`by` 換成 `owner(web)`）。
 - **TSK-19** — 看板手動改狀態：沒結束的單可改成待做／進行中／等外部（`tasks.update`），或結成完成／不做了（`tasks.close`，按兩下確認）；等你不給選。完成時沒寫結果就記「主人在看板手動結單」、`unverifiable`。桌機任務看板拖卡片走同一條路（board WEB-195）。
 - **TSK-20** — 廢除：同 TSK-15（工坊家 `[ids] tasks = "DEV-"`，驗收照一般任務單）。
 - **TSK-21** — 自己登記對外面（`conventions/module-pattern.md`；四個子套件都一樣：`http.go` 驗操作者後直接呼叫模組、錯誤經 `platform.SDKError`，`cli.go` 只用 `sdk` client 與 `cmdline`）：`Routes()` 登記 sdk `tasks` 服務；`Commands()` 登記 `tasks add|set|submit|done|get|list|stale|waiting`；`Board()` 登記首頁 `waiting_tasks`（跟 `tasks.waiting` 同一份）；沒有健檢，每天的跟進是自己的計時。測試 `TestRoutesRegisterTasksService`、`TestHTTPWritesRequireActor`、`TestHTTPRoundTripAndErrors`、`TestCommandsListsAllTaskCommands`、`TestTaskCommandsOnFakes`、`TestUsageErrorsExitTwo`、`TestBoardWaitingTasks`。
@@ -102,7 +102,7 @@ Status: DRAFT — 2026-11-02 S8-3 合併 tasks.md、reminders.md、goals.md、jo
 ## NEVER
 - **TSK-N1** — 不為排程工作（早安、夜間整理、反思）開任務單。
 - **TSK-N2** — 不自己決定通知的送法（只發事件、只傳 `approve`）。
-- **TSK-N3** — 不刪檔；結束的由清道夫封存（vault）。主人的「刪除」是封存（TSK-18）。
+- **TSK-N3** — 不刪檔；結束的單等主人 Close 才封存（TSK-18），舊資料擱置的由清道夫封存（vault）。主人的「刪除」是封存（TSK-18）。
 - **TSK-N4** — 不自動改成不做了、不自動結單；時間到只會列出來。
 - **TSK-N5** — 廢除：同 TSK-15。
 - **TSK-N6** — 不 import 別的業務塊（depcheck 照路徑擋）；要別塊的能力就在 `Deps` 定義小 interface，由 registry 注入。整塊適用（RMD-N4、GOL-N4 同義）。

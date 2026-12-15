@@ -452,6 +452,7 @@ func TestByRecorded(t *testing.T) {
 }
 
 // Guards: REQ-6
+// 結束的單不自己封存，主人按「Close」才收走（DEV-174，2026-12-15）；舊資料 shelved 照舊 30 天。
 func TestTaskArchiveTimingRealSpec(t *testing.T) {
 	m, h, _ := fixture(t)
 	h.Clock.Set(time.Date(2027, 1, 31, 23, 59, 0, 0, h.Clock.Now().Location()))
@@ -459,20 +460,24 @@ func TestTaskArchiveTimingRealSpec(t *testing.T) {
 	ctx := context.Background()
 	_, err := m.Close(ctx, r.ID, &sdk.TasksCloseRequest{Status: sdk.TaskStatusDone, Result: "x"}, "code")
 	must(t, err)
-	report, err := h.Vault.Sweep(ctx, h.Clock.Now(), false)
-	must(t, err)
-	for _, item := range report.Items {
-		if item.Action == "archive" {
-			t.Fatal(report)
+	for _, later := range []time.Duration{time.Minute, 24 * time.Hour, 90 * 24 * time.Hour} {
+		report, err := h.Vault.Sweep(ctx, h.Clock.Now().Add(later), false)
+		must(t, err)
+		for _, item := range report.Items {
+			if item.Action == "archive" {
+				t.Fatal("結束的單被自己收走了", later, report)
+			}
 		}
 	}
 	h.Clock.Advance(time.Minute)
-	_, err = h.Vault.Sweep(ctx, h.Clock.Now(), true)
+	got, err := m.Archive(ctx, []string{r.ID}, "owner(web)")
+	if err != nil || len(got) != 1 {
+		t.Fatal(got, err)
+	}
+	task, err := m.Get(ctx, r.ID)
 	must(t, err)
-	got, err := m.Get(ctx, r.ID)
-	must(t, err)
-	if !got.Archived {
-		t.Fatal(got)
+	if !task.Archived || task.Status != sdk.TaskStatusDone {
+		t.Fatal(task)
 	}
 	if _, err := os.Stat(filepath.Join(h.Dir, "vault/tasks/archive/2027-02", r.ID+".md")); err != nil {
 		t.Fatal(err)
@@ -482,6 +487,9 @@ func TestTaskArchiveTimingRealSpec(t *testing.T) {
 	at, ok := sc.ArchiveAt(vault.Record{Fields: map[string]any{"status": "shelved"}, UpdatedAt: now}, now.Location())
 	if !ok || !at.Equal(now.AddDate(0, 0, 30)) {
 		t.Fatal(at, ok)
+	}
+	if _, ok := sc.ArchiveAt(vault.Record{Fields: map[string]any{"status": "cancelled", "closed_at": now}}, now.Location()); ok {
+		t.Fatal("不做了的單也不自己收走")
 	}
 }
 

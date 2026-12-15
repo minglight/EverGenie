@@ -9,18 +9,12 @@ import { OWNER_CLOSE, OWNER_OPEN } from "../../data/taskStatusChange";
 /** 清單或看板；看板只有桌機有。 */
 export type TaskLayout = "list" | "board";
 
-/** 看板的欄：未結四種照工作流程排（待做 → 進行中 → 等你 → 等外部），最後一欄是最近結束的（完成與不做了）。 */
-export type BoardColumn = "idea" | "doing" | "waiting_user" | "waiting_external" | "closed";
-export const boardColumns: readonly BoardColumn[] = [
-  "idea",
-  "doing",
-  "waiting_user",
-  "waiting_external",
-  "closed",
-];
-
-/** 最後一欄只放最近幾天結束的單，舊的到「已結束」清單找。 */
-export const RECENT_CLOSED_DAYS = 14;
+/**
+ * 看板的欄：待做 → 進行中 → 等你，最後一欄是結束了、等主人按「Close」收走的（完成與不做了）。
+ * 「等外部」也是在做，只是在等別人：放「進行中」那欄、卡片上掛「等外部」標籤（作者 2026-12-15「都是在進行中，只是有不同的 label」）。
+ */
+export type BoardColumn = "idea" | "doing" | "waiting_user" | "closed";
+export const boardColumns: readonly BoardColumn[] = ["idea", "doing", "waiting_user", "closed"];
 
 /** 一張單在哪一欄；不認得的狀態（別台新版）不放。 */
 export function columnOf(task: Pick<Task, "status">): BoardColumn | null {
@@ -28,8 +22,9 @@ export function columnOf(task: Pick<Task, "status">): BoardColumn | null {
     case "idea":
     case "doing":
     case "waiting_user":
-    case "waiting_external":
       return task.status;
+    case "waiting_external":
+      return "doing";
     case "done":
     case "cancelled":
       return "closed";
@@ -38,13 +33,10 @@ export function columnOf(task: Pick<Task, "status">): BoardColumn | null {
   }
 }
 
-/** 結束的單在最後一欄要不要出現：結束（沒有 closed_at 用 updated_at）在最近 RECENT_CLOSED_DAYS 天內。 */
-export function isRecentClosed(task: Pick<Task, "closed_at" | "updated_at">, now: Date): boolean {
-  const at = Date.parse(
-    task.closed_at && !task.closed_at.startsWith("0001") ? task.closed_at : (task.updated_at ?? ""),
-  );
-  if (Number.isNaN(at)) return false;
-  return now.getTime() - at <= RECENT_CLOSED_DAYS * 24 * 60 * 60 * 1000;
+/** 結束的單在最後一欄：還沒按「Close」收走（封存）的都在；結束的單不會自己收走（TSK-18）。 */
+export function awaitingClose(task: Pick<Task, "status" | "archived">): boolean {
+  const s = task.status as Status | undefined;
+  return !!s && OWNER_CLOSE.includes(s) && !task.archived;
 }
 
 /** 卡片拖不拖得動：結束的單不能再改（TSK-19），其他都可以拖。 */
@@ -54,13 +46,19 @@ export function canDrag(task: Pick<Task, "status">): boolean {
 }
 
 /**
- * 拖到某個狀態要不要改：主人只能改成待做、進行中、等外部，或結成完成、不做了（TSK-19）；
- * 「等你」要秘書問你或送驗收才會到，不能拖進去；跟現在一樣也不送。不行回 null。
+ * 改成某個狀態行不行（「⋯」選單用）：主人只能改成待做、進行中、等外部，或結成完成、不做了（TSK-19）；
+ * 「等你」要秘書問你或送驗收才會到，不能改進去；跟現在一樣也不送。不行回 null。
  */
-export function dropStatus(task: Pick<Task, "status">, to: Status): Status | null {
+export function nextStatus(task: Pick<Task, "status">, to: Status): Status | null {
   if (!canDrag(task) || task.status === to) return null;
   if (OWNER_OPEN.includes(to) || OWNER_CLOSE.includes(to)) return to;
   return null;
+}
+
+/** 拖到某個狀態要不要改：同 nextStatus，但拖回自己那欄不算移（等外部的卡在「進行中」欄放手不會變進行中，換標籤用「⋯」）。 */
+export function dropStatus(task: Pick<Task, "status">, to: Status): Status | null {
+  if (columnOf(task) === columnOf({ status: to })) return null;
+  return nextStatus(task, to);
 }
 
 /** 結單（完成、不做了）一結就不能改回來，放手之後要再確認一次。 */
