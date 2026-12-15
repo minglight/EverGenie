@@ -37,6 +37,12 @@ const columnLabel = {
 
 const keyOf = (r: Row) => itemKey(r.site, r.item.task.id ?? "");
 
+// 拖的時候分成格子的欄（作者 2026-12-15「移到 in progress 時有其他狀態的話要跟 Jira 一樣，有不同的框框可以放進去」）。
+const zonesOf: Partial<Record<BoardColumn, readonly Status[]>> = {
+  doing: ["doing", "waiting_external"],
+  closed: OWNER_CLOSE,
+};
+
 /**
  * 桌機任務看板（DEV-174、WEB-195）：一種狀態一欄，卡片拖到別欄就改狀態（跟詳情頁「改狀態」同一條路，TSK-19）。
  * 「等你」不能拖進去（要秘書問你或送驗收）；拖到最後一欄的「完成」「不做了」要再按一次確定，結了就不能改回來。
@@ -186,8 +192,10 @@ export function TaskBoard({
   };
 
   // 拖拉：放得下的地方才 preventDefault（瀏覽器才會顯示可以放）。
-  const dropProps = (to: Status) => {
-    const ok = !!dragging && dropStatus({ status: statusOf(dragging) }, to) !== null;
+  // 整欄（待做）照 dropStatus（同一欄不算）；欄裡分好的格子（進行中／等外部、完成／不做了）指名狀態，照 nextStatus。
+  const dropProps = (to: Status, zone = false) => {
+    const from = dragging ? { status: statusOf(dragging) } : null;
+    const ok = !!from && (zone ? nextStatus(from, to) : dropStatus(from, to)) !== null;
     return {
       onDragOver: (e: DragEvent) => {
         if (!ok) return;
@@ -247,7 +255,9 @@ export function TaskBoard({
       >
         {boardColumns.map((col) => {
           const rows = rowsIn(col);
-          const lane = col === "closed" ? undefined : (col as Status);
+          // 進行中、已結束兩欄拖的時候分成格子（像 Jira）：放進哪一格就是哪個狀態；其他欄整欄就是那個狀態。
+          const zones = zonesOf[col];
+          const lane = zones ? undefined : (col as Status);
           const blocked = !!dragging && col === "waiting_user";
           return (
             <section
@@ -288,15 +298,15 @@ export function TaskBoard({
               {blocked ? (
                 <p className="m-0 px-1.5 text-xs text-muted">{t("tasks.board.waitingHint")}</p>
               ) : null}
-              {col === "closed" && dragging && canDrag({ status: statusOf(dragging) }) ? (
+              {zones && dragging && canDrag({ status: statusOf(dragging) }) ? (
                 <div className="flex flex-col gap-2">
-                  {OWNER_CLOSE.map((to) => (
+                  {zones.map((to) => (
                     <div
                       key={to}
                       data-testid={`task-board-drop-${to}`}
-                      {...dropProps(to)}
+                      {...dropProps(to, true)}
                       className={cn(
-                        "flex min-h-16 items-center justify-center rounded-[12px] border-2 border-dashed border-border text-sm font-medium text-muted",
+                        "flex min-h-24 items-center justify-center rounded-[12px] border-2 border-dashed border-border text-sm font-medium text-muted",
                         over === to && "border-accent bg-accent-soft text-accent",
                       )}
                     >

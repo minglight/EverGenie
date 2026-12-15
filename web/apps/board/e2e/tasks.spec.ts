@@ -771,8 +771,10 @@ test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
   const box = await col("closed").boundingBox();
   expect(box && box.x + box.width).toBeLessThanOrEqual(1280);
 
-  // 拖到「進行中」再按「復原」：卡片回原欄，快轉過 5 秒也沒送出。
-  await drag(undoId, () => col("doing"));
+  // 拖到「進行中」那格再按「復原」：卡片回原欄，快轉過 5 秒也沒送出。
+  // 進行中欄拖的時候分成「進行中」「等外部」兩格（像 Jira，作者 2026-12-15）。
+  const zone = (s: string) => () => page.getByTestId(`task-board-drop-${s}`);
+  await drag(undoId, zone("doing"));
   await expect(col("doing").locator(card(undoId))).toBeVisible();
   await undoToast.click();
   await expect(col("idea").locator(card(undoId))).toBeVisible();
@@ -781,13 +783,18 @@ test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
   expect((await taskOf(seed, undoId)).status).toBe("idea");
 
   // 拖到「進行中」：卡片先換欄、5 秒內還沒送；快轉過去才真的改。
-  await drag(ideaId, () => col("doing"));
+  await drag(ideaId, zone("doing"));
   await expect(col("doing").locator(card(ideaId))).toBeVisible();
   await page.clock.runFor(1_000);
   expect(writes).toHaveLength(0);
   await page.clock.runFor(5_000);
   await expect.poll(async () => (await taskOf(seed, ideaId)).status).toBe("doing");
   await expect(card(ideaId)).toHaveAttribute("draggable", "true");
+  // 同一欄裡拖進「等外部」那格：還在進行中欄、掛上標籤。
+  await drag(ideaId, zone("waiting_external"));
+  await expect(col("doing").locator(card(ideaId))).toContainText("等外部");
+  await page.clock.runFor(6_000);
+  await expect.poll(async () => (await taskOf(seed, ideaId)).status).toBe("waiting_external");
   const sent = writes.length;
 
   // 「等你」不能拖進去：卡片不動、沒有「復原」，快轉過 5 秒也沒送。
@@ -831,9 +838,9 @@ test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
   await expect(col("doing").locator(card(undoId))).toContainText("等外部");
   await page.clock.runFor(6_000);
   await expect.poll(async () => (await taskOf(seed, undoId)).status).toBe("waiting_external");
-  // 在同一欄裡放手不改（不會被改成進行中）。
+  // 放進現在就是的那格不改。
   const sentNow = writes.length;
-  await drag(undoId, () => col("doing"));
+  await drag(undoId, zone("waiting_external"));
   await expect(undoToast).toHaveCount(0);
   await page.clock.runFor(6_000);
   expect(writes).toHaveLength(sentNow);
