@@ -12,10 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/minglight/evergenie/internal/base/engine/registry"
 	"github.com/minglight/evergenie/internal/base/platform"
 	"github.com/minglight/evergenie/internal/base/vault"
 	"github.com/minglight/evergenie/internal/feature/system/host"
@@ -931,10 +933,10 @@ func (u *Upgrader) maxBackupBytes() int64 {
 	return mb << 20
 }
 
-// backupHome 把家打包成 tgz：不收 runtime/、personas/avatars/（圖很大、可以重新同步），也不收大於上限的檔。
-// 第 2 版（DEV-145）只收家裡：狀態資料夾（暫存、密鑰、官方角色快取、別人的套件）不在包裡，退回時也不還原它
-// （那些可以重建或本來就不隨版本變）；狀態資料夾若設在家裡面也整個略過。家裡的 media/（附件、圖庫）也不收：
-// 升級不會動它，而且很大（第 1 版它在 runtime/ 底下，本來就不收）。
+// backupHome 把家打包成 tgz，只收退回用得到的（DEV-175，UPD-1）：home.toml、settings/、vault/。退回（inRestoreScope）
+// 只寫回 home.toml、遷移紀錄與 vault/ 核心資料夾，其他（角色、套件、附件與圖庫、AI 工具的工作資料夾）升級不動、退回也不還原，
+// 收進來只會讓每份備份大好幾百 MB。這三塊裡也不收：名字有 .bak- 的舊東西、.git、AI 程式的工作資料夾（backupSkipName）、
+// 大於上限的檔、不是一般檔的；狀態資料夾若設在這三塊裡面也整個略過。
 func (u *Upgrader) backupHome(dest string) error {
 	layout := platform.LayoutFor(u.Home)
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
@@ -956,13 +958,7 @@ func (u *Upgrader) backupHome(dest string) error {
 			return nil
 		}
 		slash := filepath.ToSlash(rel)
-		if layout.V2 && path == layout.State {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if slash == "runtime" || strings.HasPrefix(slash, "runtime/") || (layout.V2 && (slash == "media" || strings.HasPrefix(slash, "media/"))) || slash == "personas/avatars" || strings.HasPrefix(slash, "personas/avatars/") {
+		if (layout.V2 && path == layout.State) || !inBackupScope(slash) || backupSkipName(d.Name()) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -1020,6 +1016,17 @@ func (u *Upgrader) backupHome(dest string) error {
 		return walkErr
 	}
 	return os.Rename(tmp, dest)
+}
+
+// inBackupScope：更新前的備份收的範圍（相對於家，斜線分隔）：home.toml、settings/、vault/（含資料夾本身）。
+func inBackupScope(slash string) bool {
+	top, _, _ := strings.Cut(slash, "/")
+	return slash == "home.toml" || top == "settings" || top == "vault"
+}
+
+// backupSkipName：範圍裡也不收的名字：舊的複本（名字有 .bak-）、版本控制資料夾、AI 程式的工作資料夾（registry.WorkDirNames）。
+func backupSkipName(name string) bool {
+	return strings.Contains(name, ".bak-") || name == ".git" || slices.Contains(registry.WorkDirNames(), name)
 }
 
 // copyExact 從 r 複製剛好 n 個位元組給 w（tar 要求內容長度跟表頭一樣）。備份途中還在寫入的檔（serve 的日誌、佇列）會變長或變短：
