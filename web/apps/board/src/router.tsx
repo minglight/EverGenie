@@ -35,6 +35,7 @@ import { tabLabel } from "./pages/settings/SettingsLayout";
 import { JobsPage } from "./pages/tasks/JobsPage";
 import { TaskDetailPage } from "./pages/tasks/TaskDetailPage";
 import { TasksPage } from "./pages/tasks/TasksPage";
+import { parseLayout, type TaskLayout } from "./pages/tasks/taskBoardRules";
 import { taskSearchOf } from "./pages/tasks/taskViews";
 import { PackagePage } from "./pkg/PackagePage";
 import { PACKAGE_ROUTE } from "./pkg/routes";
@@ -158,9 +159,11 @@ const tasks = createRoute({
   // view=closed／status=waiting_user,idea（DEV-107）；舊的 ?view=waiting 轉成「未結」＋「等你」篩選，舊連結不壞。
   validateSearch: (
     s: Record<string, unknown>,
-  ): { view?: "closed"; status?: string; new?: boolean } => ({
+  ): { view?: "closed"; status?: string; new?: boolean; layout?: TaskLayout } => ({
     ...taskSearchOf(s.view, s.status),
     new: s.new === true || s.new === "true" ? true : undefined,
+    // layout=board|list：桌機任務看板（DEV-174、WEB-195）；沒帶就看上次選的。
+    layout: parseLayout(s.layout),
   }),
   component: TasksPage,
 });

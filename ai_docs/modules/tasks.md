@@ -31,7 +31,7 @@ Status: DRAFT — 2026-11-02 S8-3 合併 tasks.md、reminders.md、goals.md、jo
 - **TSK-16** — 工作 session 的記錄（D-33）：選填 `engine_session`，`Update` 可帶、空字串拿掉；負責的秘書與使用者都能寫，不改狀態、不動跟進計數；何時寫是 session 的事。`site` 已拿掉（法律第 7 條：每台一個家、家與家不連線）。
 - **TSK-17** — `AddNudge(id)`（D-34）：「還在等你」提醒真的顯示或推出時，notify 經 `TaskNudges` 把 `nudges` 加 1：不看每日上限、不動 `last_nudged_at`、單不在等待也照記；沒這張單 `NOT_FOUND`。
 - **TSK-18** — 主人刪單：`Archive(ids, by)` 只有 `owner(…)`，秘書 `FORBIDDEN`；沒結束的先記成 `cancelled`，再 `vault.ArchiveNow` 搬進 `archive`（不刪檔）；找不到或已封存的略過。看板代理 `tasks.archive`（`by` 換成 `owner(web)`）。
-- **TSK-19** — 看板手動改狀態：沒結束的單可改成待做／進行中／等外部（`tasks.update`），或結成完成／不做了（`tasks.close`，按兩下確認）；等你不給選。完成時沒寫結果就記「主人在看板手動結單」、`unverifiable`。
+- **TSK-19** — 看板手動改狀態：沒結束的單可改成待做／進行中／等外部（`tasks.update`），或結成完成／不做了（`tasks.close`，按兩下確認）；等你不給選。完成時沒寫結果就記「主人在看板手動結單」、`unverifiable`。桌機任務看板拖卡片走同一條路（board WEB-195）。
 - **TSK-20** — 廢除：同 TSK-15（工坊家 `[ids] tasks = "DEV-"`，驗收照一般任務單）。
 - **TSK-21** — 自己登記對外面（`conventions/module-pattern.md`；四個子套件都一樣：`http.go` 驗操作者後直接呼叫模組、錯誤經 `platform.SDKError`，`cli.go` 只用 `sdk` client 與 `cmdline`）：`Routes()` 登記 sdk `tasks` 服務；`Commands()` 登記 `tasks add|set|submit|done|get|list|stale|waiting`；`Board()` 登記首頁 `waiting_tasks`（跟 `tasks.waiting` 同一份）；沒有健檢，每天的跟進是自己的計時。測試 `TestRoutesRegisterTasksService`、`TestHTTPWritesRequireActor`、`TestHTTPRoundTripAndErrors`、`TestCommandsListsAllTaskCommands`、`TestTaskCommandsOnFakes`、`TestUsageErrorsExitTwo`、`TestBoardWaitingTasks`。
 - **TSK-22** — 單從別的狀態改成 `doing`（新開的不算）時，經 `Deps.Work.AutoOpenWork(id, agent, by)` 請 session 開工作 session；每次 `task.changed` 都經 `Deps.Work.RefreshWork()` 請 session 對帳（SES-27、SES-28）；在事件迴圈裡做，不在寫入當下叫。測試 `TestDoingOpensWorkSession`。

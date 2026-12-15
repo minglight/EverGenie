@@ -12,6 +12,7 @@ interface Entry {
   timer: ReturnType<typeof setTimeout>;
   toastId: string | number;
   settled: () => Promise<void> | void;
+  done?: () => void;
 }
 
 const queue = new Map<string, Entry>();
@@ -47,6 +48,7 @@ async function fire(key: string) {
     );
   } finally {
     setHidden(key, false);
+    entry.done?.();
   }
 }
 
@@ -59,9 +61,13 @@ export interface DeferOptions {
   run: () => Promise<void>;
   /** 做完之後（成功才會到這裡）：重抓資料。 */
   settled: () => Promise<void> | void;
+  /** 按了「復原」（沒送出）。畫面自己記的暫時狀態在這裡還原。 */
+  onUndo?: () => void;
+  /** 送完（成功或失敗都會到，在 settled 之後）。 */
+  done?: () => void;
 }
 
-export function deferAction({ key, message, run, settled }: DeferOptions) {
+export function deferAction({ key, message, run, settled, onUndo, done }: DeferOptions) {
   if (queue.has(key)) return;
   setHidden(key, true);
   const toastId = showToast(message, {
@@ -74,6 +80,7 @@ export function deferAction({ key, message, run, settled }: DeferOptions) {
         clearTimeout(entry.timer);
         queue.delete(key);
         setHidden(key, false);
+        onUndo?.();
       },
     },
   });
@@ -81,6 +88,7 @@ export function deferAction({ key, message, run, settled }: DeferOptions) {
     key,
     run,
     settled,
+    done,
     toastId,
     timer: setTimeout(() => void fire(key), DEFER_MS),
   });

@@ -714,3 +714,112 @@ test("TestTaskDetailEditForm", async ({ page, seed }) => {
   await expect(page.getByRole("heading", { level: 1, name: next })).toBeVisible();
   expect((await taskOf(seed, id)).title).toBe(next);
 });
+
+// DEV-174（作者 2026-12-15「任務清單在電腦上可以類似 active sprint 的介面，可以拖拉，看跟改變卡片狀態」）：
+// 桌機切成看板，一種狀態一欄；把卡片拖到別欄就改狀態（5 秒內可復原才送），拖到「完成」要再確認一次；
+// 選過看板下次還是看板；網址帶清單篩選時開清單，清掉篩選也還是清單（WEB-195）。
+test("TestTaskBoardDragChangesStatus", async ({ page, seed, isMobile }) => {
+  test.skip(isMobile, "看板只在桌機");
+  // 改成進行中會開工作對話（TSK-22）：前後收掉，不吃同一個 worker 的名額（TST-13）。
+  await seed.closeAllWork();
+  const ideaTitle = `看板待做 ${rand()}`;
+  const waitTitle = `看板等你 ${rand()}`;
+  const undoTitle = `看板復原 ${rand()}`;
+  const ideaId = await seed.statusTask(ideaTitle, "idea");
+  const waitId = await seed.reviewTask(waitTitle);
+  const undoId = await seed.statusTask(undoTitle, "idea");
+  // 每一次真的送出改狀態都記下來：「不改」要驗沒送，不能只讀一次狀態。
+  const writes: string[] = [];
+  page.on("request", (r) => {
+    if (/\/api\/tasks\/(update|close)$/.test(new URL(r.url()).pathname)) writes.push(r.url());
+  });
+  // 「復原」的 5 秒用假時鐘快轉（TST-13）：clock 要在開頁之前裝。
+  await page.clock.install();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/tasks");
+  await page.getByRole("group", { name: "顯示方式" }).getByRole("button", { name: "看板" }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("layout")).toBe("board");
+  const col = (s: string) => page.getByTestId(`task-board-col-${s}`);
+  const card = (id: string) => page.locator(`[data-testid="task-board-card"][data-id="${id}"]`);
+  const undoToast = page.getByRole("button", { name: "復原", exact: true });
+  // 一步步拖：拿起來之後快轉一下（看板下一格才記「在拖哪張」），再移到目標放下。
+  const drag = async (id: string, target: () => ReturnType<typeof col>) => {
+    await card(id).hover();
+    await page.mouse.down();
+    await page.mouse.move(10, 10, { steps: 5 });
+    await page.clock.runFor(50);
+    await target().hover();
+    await target().hover({ position: { x: 20, y: 20 } });
+    await page.mouse.up();
+  };
+  await expect(col("idea").locator(card(ideaId))).toBeVisible();
+  await expect(col("waiting_user").locator(card(waitId))).toContainText("要你驗收");
+  // 1280 寬（扣掉側欄）五欄都放得下，最後一欄不用橫捲。
+  const box = await col("closed").boundingBox();
+  expect(box && box.x + box.width).toBeLessThanOrEqual(1280);
+
+  // 拖到「等外部」再按「復原」：卡片回原欄，快轉過 5 秒也沒送出。
+  await drag(undoId, () => col("waiting_external"));
+  await expect(col("waiting_external").locator(card(undoId))).toBeVisible();
+  await undoToast.click();
+  await expect(col("idea").locator(card(undoId))).toBeVisible();
+  await page.clock.runFor(6_000);
+  expect(writes).toHaveLength(0);
+  expect((await taskOf(seed, undoId)).status).toBe("idea");
+
+  // 拖到「進行中」：卡片先換欄、5 秒內還沒送；快轉過去才真的改。
+  await drag(ideaId, () => col("doing"));
+  await expect(col("doing").locator(card(ideaId))).toBeVisible();
+  await page.clock.runFor(1_000);
+  expect(writes).toHaveLength(0);
+  await page.clock.runFor(5_000);
+  await expect.poll(async () => (await taskOf(seed, ideaId)).status).toBe("doing");
+  await expect(card(ideaId)).toHaveAttribute("draggable", "true");
+  const sent = writes.length;
+
+  // 「等你」不能拖進去：卡片不動、沒有「復原」，快轉過 5 秒也沒送。
+  await drag(ideaId, () => col("waiting_user"));
+  await expect(col("doing").locator(card(ideaId))).toBeVisible();
+  await expect(undoToast).toHaveCount(0);
+  await page.clock.runFor(6_000);
+  expect(writes).toHaveLength(sent);
+
+  // 拖到「完成」：先問一次（焦點在確定上），按「算了」不動、快轉也沒送；再拖一次按確定才結。
+  const confirm = page.getByTestId("task-board-confirm");
+  await drag(ideaId, () => page.getByTestId("task-board-drop-done"));
+  await expect(confirm).toContainText(ideaTitle);
+  await expect(confirm.getByRole("button", { name: /^確定完成/ })).toBeFocused();
+  await confirm.getByRole("button", { name: "算了" }).click();
+  await expect(undoToast).toHaveCount(0);
+  await page.clock.runFor(6_000);
+  expect(writes).toHaveLength(sent);
+  await drag(ideaId, () => page.getByTestId("task-board-drop-done"));
+  await confirm.getByRole("button", { name: /^確定完成/ }).click();
+  await expect.poll(async () => (await taskOf(seed, ideaId)).status).toBe("done");
+  await expect(col("closed").locator(card(ideaId))).toBeVisible();
+
+  // 拖不動的人用卡片右上的「⋯」也能移。
+  await card(undoId).getByTestId("task-board-move").click();
+  await page.getByRole("button", { name: "改成「等外部」" }).click();
+  await expect(col("waiting_external").locator(card(undoId))).toBeVisible();
+  await page.clock.runFor(6_000);
+  await expect.poll(async () => (await taskOf(seed, undoId)).status).toBe("waiting_external");
+
+  // 記住上次選的：不帶 ?layout= 開還是看板。
+  await page.goto("/tasks");
+  await expect(col("waiting_external").locator(card(undoId))).toBeVisible();
+  // 網址帶狀態篩選（舊網址、書籤）開清單；清掉篩選也還是清單，不跳回看板。
+  await page.goto("/tasks?status=waiting_user");
+  const chips = page.getByRole("group", { name: "依狀態篩選" });
+  await expect(chips).toBeVisible();
+  await expect(col("idea")).toHaveCount(0);
+  await chips.getByRole("button", { name: /^等你處理/ }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("status")).toBeNull();
+  await expect(chips).toBeVisible();
+  await expect(col("idea")).toHaveCount(0);
+  // 點卡片進詳情頁。
+  await page.goto("/tasks");
+  await card(undoId).getByRole("link").click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe(`/tasks/${undoId}`);
+  await seed.closeAllWork();
+});

@@ -3,14 +3,14 @@ import { cn, showToast } from "@evergenie/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { refreshAll } from "../data/live";
-import { apiFor, PRIMARY, type SiteRef } from "../data/sites";
+import { PRIMARY, type SiteRef } from "../data/sites";
+import {
+  OWNER_CLOSE as CLOSE,
+  changeTaskStatus,
+  OWNER_OPEN as OPEN,
+} from "../data/taskStatusChange";
 import { t } from "../i18n/zh-TW";
 import { statusKey } from "../lib/taskText";
-
-/** 主人能直接改到的狀態：等你要有問題或要秘書送驗收，不給手動選。 */
-const OPEN: Status[] = ["idea", "doing", "waiting_external"];
-/** 結單：一按就結束、不能再改，所以要按兩下確認。 */
-const CLOSE: Status[] = ["done", "cancelled"];
 
 /**
  * 主人手動改任務狀態（TSK-19）：沒結束的單可以改成待做／進行中／等外部，或直接結單（完成、不做了）。
@@ -18,9 +18,6 @@ const CLOSE: Status[] = ["done", "cancelled"];
  */
 export function TaskStatus({ task, site = PRIMARY }: { task: Task; site?: SiteRef }) {
   const client = useQueryClient();
-  // 送到那張單所在的台（S3-7b）；主伺服器就是原本的 api。
-  const api = apiFor(site);
-  const id = task.id ?? "";
   const [busy, setBusy] = useState(false);
   const [armed, setArmed] = useState<Status | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -29,20 +26,8 @@ export function TaskStatus({ task, site = PRIMARY }: { task: Task; site?: SiteRe
   const run = async (to: Status) => {
     setBusy(true);
     try {
-      if (CLOSE.includes(to)) {
-        await api.tasks.close({
-          id,
-          status: to,
-          result: task.result || (to === "done" ? t("task.manual.result") : ""),
-          verify: to === "done" && task.type !== "ask" ? task.verify || "unverifiable" : undefined,
-          verify_how:
-            to === "done" && task.type !== "ask"
-              ? task.verify_how || t("task.manual.verifyHow")
-              : undefined,
-        });
-      } else {
-        await api.tasks.update({ id, status: to });
-      }
+      // 送到那張單所在的台（S3-7b）；結單按兩下確認（下面的 press）。
+      await changeTaskStatus(site, task, to);
       showToast(t("task.status.changed", { status: t(statusKey[to]) }));
       await refreshAll(client, site);
     } catch (err) {

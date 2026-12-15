@@ -1,3 +1,4 @@
+import { cn } from "@evergenie/ui";
 import type { ReactNode } from "react";
 import { t } from "../i18n/zh-TW";
 import { useIsDesktop } from "../lib/media";
@@ -24,10 +25,24 @@ function TasksTabs({ tab }: { tab: TasksTab }) {
 }
 
 // 任務單、Goal、排程共用的外框：同一個寬度與留白、桌機的標題、頂端的頁內分頁，換分頁時位置不跳。
-export function TasksSection({ tab, children }: { tab: TasksTab; children: ReactNode }) {
+// wide：任務看板（WEB-195）一排五欄，放寬到整個內容區。
+export function TasksSection({
+  tab,
+  wide = false,
+  children,
+}: {
+  tab: TasksTab;
+  wide?: boolean;
+  children: ReactNode;
+}) {
   const desktop = useIsDesktop();
   return (
-    <div className="mx-auto flex max-w-[720px] flex-col gap-3.5 px-4 pt-3 pb-7">
+    <div
+      className={cn(
+        "mx-auto flex flex-col gap-3.5 px-4 pt-3 pb-7",
+        wide ? "max-w-[1600px]" : "max-w-[720px]",
+      )}
+    >
       {desktop ? (
         <h1 className="pt-6 text-2xl font-bold tracking-[-0.01em]">{t("page.tasks")}</h1>
       ) : null}

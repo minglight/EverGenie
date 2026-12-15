@@ -21,6 +21,7 @@ import {
 } from "../../data/acrossSites";
 import { countByAgent, matchAgent, useAgentFilter } from "../../data/agentFilter";
 import { useSiteAgents } from "../../data/agents";
+import { flushDeferred } from "../../data/deferred";
 import { usePublishPageCounts } from "../../data/pageCounts";
 import { goalsListQuery, openStatuses, type TaskRow, tasksQuery } from "../../data/queries";
 import { homeSearch, type Site } from "../../data/sites";
@@ -30,6 +31,8 @@ import { HIT_44 } from "../../lib/hit";
 import { useIsDesktop } from "../../lib/media";
 import { useNow } from "../../lib/now";
 import { statusText, statusTone } from "../../lib/taskText";
+import { TaskBoard } from "./TaskBoard";
+import { isRecentClosed, readTaskLayout, type TaskLayout, writeTaskLayout } from "./taskBoardRules";
 import {
   compareClosed,
   compareOpen,
@@ -74,11 +77,19 @@ export function TasksPage() {
     view?: "closed";
     status?: string;
     new?: boolean;
+    layout?: TaskLayout;
   };
-  const view: TaskPageView = search.view === "closed" ? "closed" : "open";
+  // 桌機可以切成看板（DEV-174、WEB-195）：網址 ?layout= 優先；網址帶了清單的篩選（?view=closed、?status=，
+  // 例：舊網址 ?view=waiting、書籤）就開清單，篩選才看得到；都沒帶看上次選的。手機一律清單。
+  const listLink = search.view === "closed" || !!search.status;
+  const board =
+    desktop &&
+    (search.layout ? search.layout === "board" : !listLink && readTaskLayout() === "board");
+  const view: TaskPageView = !board && search.view === "closed" ? "closed" : "open";
+  // 看板的欄就是狀態，不套狀態標籤（畫面上也沒有標籤可以清）。
   const statuses = useMemo(
-    () => (view === "open" ? parseStatuses(search.status) : []),
-    [view, search.status],
+    () => (view === "open" && !board ? parseStatuses(search.status) : []),
+    [view, board, search.status],
   );
   const [query, setQuery] = useState("");
   // 每台各抓一份、合成一張清單，每列標台名（S3-7b）；只有一台時就是主伺服器那一份。
@@ -90,6 +101,11 @@ export function TasksPage() {
   // 「未結」一次抓四種狀態（等了幾天前端用 waiting_since 算，不再另外叫 tasks.waiting）；已結束另一份。
   const parts = useAcrossSites((site) => tasksQuery(view === "closed" ? "closed" : "all", site));
   const openParts = useAcrossSites((site) => tasksQuery("all", site));
+  // 看板最後一欄放最近結束的：只有看板才讀已結束那份。
+  const closedParts = useAcrossSites((site) => ({
+    ...tasksQuery("closed", site),
+    enabled: board,
+  }));
   const primary = parts[0];
   const { picked } = useAgentFilter();
   // 分頁與狀態標籤上的數字：加總每台，跟清單同一個秘書篩選與搜尋（WEB-96）；0 張也寫。
@@ -128,6 +144,20 @@ export function TasksPage() {
       ),
     [all, picked, query],
   );
+  const recentClosed = useMemo(
+    () =>
+      board
+        ? flattenParts(closedParts)
+            .filter(
+              ({ site, item }) =>
+                isRecentClosed(item.task, now) &&
+                matchAgent(picked, item.task.agent, site.key) &&
+                matchesQuery(item.task, query),
+            )
+            .sort((a, b) => compareClosed(a.item.task, b.item.task))
+        : [],
+    [board, closedParts, now, picked, query],
+  );
   // 徽章＝目前看的（分頁＋狀態標籤＋搜尋字）裡這位的筆數，跟清單一致（WEB-96）；「全部」下面是總筆數（不受秘書篩選影響）。
   const counts = useMemo(() => {
     const out: Record<string, number> = {};
@@ -145,15 +175,23 @@ export function TasksPage() {
   const loaded = primary?.data !== undefined;
   usePublishPageCounts(loaded ? { counts, total: all.length } : null);
 
-  const go = (next: { view?: "closed"; status?: OpenStatus[] }) =>
+  const go = (next: { view?: "closed"; status?: OpenStatus[]; layout?: TaskLayout }) =>
     void navigate({
       to: "/tasks",
       search: {
         view: next.view,
         status: next.status && next.status.length > 0 ? next.status.join(",") : undefined,
+        // 桌機把現在的版面寫進網址：因為帶篩選才開成清單的，清掉篩選也還是清單，不會跳回看板。
+        layout: next.layout ?? search.layout ?? (desktop ? (board ? "board" : "list") : undefined),
       },
       replace: true,
     });
+  const goLayout = (next: TaskLayout) => {
+    // 換版面只改網址參數、不算換頁：看板上還在等 5 秒的移動先送出去，不然重建後畫面跟伺服器對不上。
+    flushDeferred();
+    writeTaskLayout(next);
+    go({ layout: next });
+  };
   const goView = (next: TaskPageView) =>
     go(next === "closed" ? { view: "closed" } : { status: statuses });
   const clearFilters = () => {
@@ -177,7 +215,7 @@ export function TasksPage() {
   const filtering = query.trim() !== "" || statuses.length > 0;
 
   return (
-    <TasksSection tab="tasks">
+    <TasksSection tab="tasks" wide={board}>
       <NewTask
         autoFocus={fresh(search)}
         onCreated={() => {
@@ -188,24 +226,42 @@ export function TasksPage() {
           else if (fresh(search)) go({ status: statuses });
         }}
       />
-      <SearchBox
-        value={query}
-        onChange={setQuery}
-        placeholder={t("tasks.search.placeholder")}
-        label={t("tasks.search")}
-      />
-      <Segmented
-        options={taskPageViews.map((v) => ({
-          value: v,
-          label: t(viewKeys[v]),
-          count: v === "open" ? openCount : undefined,
-        }))}
-        value={view}
-        onChange={goView}
-        ariaLabel={t("tasks.views")}
-        compact={desktop}
-      />
-      {view === "open" ? (
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <SearchBox
+            value={query}
+            onChange={setQuery}
+            placeholder={t("tasks.search.placeholder")}
+            label={t("tasks.search")}
+          />
+        </div>
+        {desktop ? (
+          <Segmented
+            options={(["list", "board"] as const).map((v) => ({
+              value: v,
+              label: t(v === "board" ? "tasks.layout.board" : "tasks.layout.list"),
+            }))}
+            value={board ? "board" : "list"}
+            onChange={goLayout}
+            ariaLabel={t("tasks.layout")}
+            compact
+          />
+        ) : null}
+      </div>
+      {board ? null : (
+        <Segmented
+          options={taskPageViews.map((v) => ({
+            value: v,
+            label: t(viewKeys[v]),
+            count: v === "open" ? openCount : undefined,
+          }))}
+          value={view}
+          onChange={goView}
+          ariaLabel={t("tasks.views")}
+          compact={desktop}
+        />
+      )}
+      {!board && view === "open" ? (
         <fieldset
           aria-label={t("tasks.filter.status")}
           data-testid="tasks-status-filter"
@@ -237,13 +293,48 @@ export function TasksPage() {
           })}
         </fieldset>
       ) : null}
-      <SiteProblems what={t("page.tasks")} failed={failedSites(parts)} />
+      <SiteProblems
+        what={t("page.tasks")}
+        failed={failedSites(board ? [...parts, ...closedParts] : parts)}
+      />
       {!loaded ? (
         primary?.isError ? (
           <LoadFailed what={t("page.tasks")} onRetry={() => primary.refetch()} />
         ) : (
           <LoadingBlock />
         )
+      ) : board &&
+        query.trim() !== "" &&
+        rows.length === 0 &&
+        recentClosed.length === 0 &&
+        closedParts[0]?.data !== undefined ? (
+        <div className="flex flex-col items-center gap-3">
+          <EmptyState
+            className="self-stretch"
+            title={t("tasks.search.empty", { q: query.trim() })}
+          />
+          <button
+            type="button"
+            data-testid="tasks-clear-filters"
+            onClick={clearFilters}
+            className={pillButton}
+          >
+            {t("tasks.filter.clear")}
+          </button>
+        </div>
+      ) : board ? (
+        <TaskBoard
+          open={rows}
+          closed={recentClosed}
+          now={now}
+          agentName={(site, agent) => (agentsOf.get(site.key) ?? agentsOf.get(""))?.(agent).name}
+          goalName={(site, goal) => goalTitle.get(itemKey(site, goal))}
+          closedLoad={{
+            loading: closedParts[0]?.data === undefined && !closedParts[0]?.isError,
+            failed: closedParts[0]?.data === undefined && !!closedParts[0]?.isError,
+            retry: () => closedParts[0]?.refetch(),
+          }}
+        />
       ) : filtering && rows.length === 0 ? (
         <div className="flex flex-col items-center gap-3">
           <EmptyState
