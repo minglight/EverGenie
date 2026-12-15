@@ -75,15 +75,21 @@ func readRemote(home string) string {
 // errMediaNeverPushed：照片影片那個 repo 永遠不推（法律第 7 條）；程式裡擋，就算 repo 被設了遠端也一樣。
 var errMediaNeverPushed = errors.New("照片影片的備份只放在這台電腦，不推出去")
 
-// push 把文字那個 repo 推到遠端（不強推：遠端有不一樣的紀錄就算失敗，不蓋掉別的東西）。
-func (r repo) push(ctx context.Context, remote string) error {
+// push 把文字那個 repo 推到遠端。平常不強推：遠端有不一樣的紀錄就算失敗，不蓋掉別的東西。
+// lease 不是空的（清掉舊紀錄之後的第一次推，GBK-5）：遠端的分支還是 lease 那一版才蓋掉，被別人改過一樣失敗。
+func (r repo) push(ctx context.Context, remote, lease string) error {
 	if r.kind != sdk.BackupGitText {
 		return errMediaNeverPushed
 	}
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
-	res := run(ctx, r.bin, r.dir, pushEnv(), nil, "--git-dir="+r.dir, "-c", "protocol.allow=never",
-		"-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "push", "--quiet", "--no-verify", "--", remote, branch+":"+branch)
+	args := []string{"--git-dir=" + r.dir, "-c", "protocol.allow=never",
+		"-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "push", "--quiet", "--no-verify"}
+	if lease != "" {
+		args = append(args, "--force-with-lease="+branch+":"+lease)
+	}
+	args = append(args, "--", remote, branch+":"+branch)
+	res := run(ctx, r.bin, r.dir, pushEnv(), nil, args...)
 	if res.err != nil {
 		return &gitError{op: "push", msg: res.msg, err: res.err}
 	}
@@ -108,10 +114,12 @@ func plainPushError(err error) string {
 		return "找不到那個 repo：網址打錯，或這台電腦沒有權限看到它"
 	case strings.Contains(low, "permission denied") || strings.Contains(low, "authentication failed") || strings.Contains(low, "could not read username") || strings.Contains(low, "host key verification failed") || strings.Contains(low, "403"):
 		return "這台電腦沒有權限推到那個 repo：請確認這台電腦登入過 git、那個 repo 是你自己的"
+	case strings.Contains(low, "stale info"):
+		return "遠端在上次推之後被別的地方改過，為了不蓋掉那些改動，這次沒有推；請確認那個 repo 只給這個備份用"
 	case strings.Contains(low, "rejected") || strings.Contains(low, "fetch first") || strings.Contains(low, "non-fast-forward"):
 		return "遠端已經有不一樣的紀錄，推不上去；請用一個新的、空的私人 repo"
 	case strings.Contains(low, "large") || strings.Contains(low, "exceeds"):
-		return "有檔案太大，遠端不收；把太大的檔移出家裡的資料夾，或改放照片影片那邊"
+		return "有檔案太大，遠端不收（以前放進去的大檔還在紀錄裡）；到 git 備份那一組按文字的「清掉舊紀錄」，之後太大的檔不會再放進去"
 	}
 	return "推不上去（遠端回報錯誤），下一小時會再試"
 }

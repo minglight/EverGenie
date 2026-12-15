@@ -263,7 +263,7 @@ func (m *Module) gateCrossSite(w http.ResponseWriter, r *http.Request) bool {
 		writeStatusError(w, http.StatusForbidden, &sdk.Error{Code: sdk.ErrorCodeForbidden, Message: "這台只接受主人的裝置"})
 		return false
 	}
-	if service, method, ok := splitAPIPath(r.URL.Path); ok && service == "web" && localOnlyWebMethods[method] {
+	if service, method, ok := splitAPIPath(r.URL.Path); ok && localOnlyMethods[service+"."+method] {
 		writeStatusError(w, http.StatusForbidden, &sdk.Error{Code: sdk.ErrorCodeForbidden, Message: "這個設定只能在那台自己的看板改"})
 		return false
 	}
@@ -317,11 +317,15 @@ func fromThisMachine(r *http.Request) bool {
 	return false
 }
 
-// localOnlyWebMethods：改「誰能連進來」的設定（允許清單、主人的 tailnet 登入）與回答「信任這個資料夾」，別台看板跨站來一律不准（WEB-79，S3-9）。
+// localOnlyMethods（「服務.方法」）：改「誰能連進來」的設定（允許清單、主人的 tailnet 登入）與回答「信任這個資料夾」，別台看板跨站來一律不准（WEB-79，S3-9）。
 // 不然放進 allow_boards 的一台就能把自己的信任範圍再往外擴（加更多看板、換主人）。
+// git 備份的遠端與清舊紀錄（DEV-175，GBK-11）同樣：換遠端等於把家裡的筆記送去別的地方、清舊紀錄找不回來，只能在那台自己的看板或指令做。
 // 這台「還看哪些台」（set_sites）只影響這台自己的看板畫面，跨站可以改。
 // 用跟 serveAPI 同一個 splitAPIPath 判斷，路徑寫法不同（多斜線、大小寫）在 serveAPI 那邊本來就找不到方法。
-var localOnlyWebMethods = map[string]bool{"set_allow_boards": true, "set_owner_login": true, "answer_boot_prompt": true}
+var localOnlyMethods = map[string]bool{
+	"web.set_allow_boards": true, "web.set_owner_login": true, "web.answer_boot_prompt": true,
+	"backup.set_git_remote": true, "backup.prune_git_history": true,
+}
 
 // board 是 app 的子套件、沒有門面業務模組，自己登記健檢（module-pattern 的例外）。
 var _ app.CheckProvider = (*Module)(nil)

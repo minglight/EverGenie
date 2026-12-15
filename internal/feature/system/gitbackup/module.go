@@ -192,7 +192,7 @@ func (m *Module) backup(ctx context.Context, kind string) bool {
 	defer cancel()
 	r := repo{bin: bin, dir: repoDir(home, kind), home: home, kind: kind}
 	now := m.now()
-	res, err := m.commitScope(cctx, r, now)
+	res, sk, collected, err := m.commitScope(cctx, r, now)
 	if err != nil && ctx.Err() != nil {
 		return false // 服務在收工：不記成失敗
 	}
@@ -200,6 +200,9 @@ func (m *Module) backup(ctx context.Context, kind string) bool {
 	m.update(home, func(s *state) {
 		rs := s.repo(kind)
 		rs.CheckedAt, rs.Bytes = now, bytes
+		if collected {
+			rs.setSkipped(sk)
+		}
 		if err != nil {
 			rs.Error = plainError(err)
 			// 時限到了但這次有進展（第一次備份很多照片，要好幾個小時）不算「一直沒做成」
@@ -232,15 +235,32 @@ func (m *Module) backup(ctx context.Context, kind string) bool {
 	return res.committed
 }
 
-func (m *Module) commitScope(ctx context.Context, r repo, now time.Time) (commitResult, error) {
-	sc, err := collect(r.home)
+// commitScope 收這一次的範圍、記下沒收的（日誌一種原因一行），然後記一筆。collected：範圍有收成（沒收的清單可以信）。
+func (m *Module) commitScope(ctx context.Context, r repo, now time.Time) (commitResult, skipped, bool, error) {
+	text := r.kind == sdk.BackupGitText
+	sc, err := collect(r.home, text)
 	if err != nil {
-		return commitResult{}, err
+		return commitResult{}, skipped{}, false, err
 	}
-	if len(sc.unreadable) > 0 {
-		m.logger().Warn("git backup skipped unreadable files", "count", len(sc.unreadable), "first", sc.unreadable[0])
+	sk := skipped{unreadable: sc.unreadable(r.kind)}
+	if text {
+		sk.secretLike, sk.tooBig = sc.secretLike, sc.tooBig
 	}
-	return r.commit(ctx, sc.of(r.kind), now)
+	log := m.logger()
+	if len(sk.unreadable) > 0 {
+		log.Warn("git backup skipped unreadable paths", "repo", r.kind, "count", len(sk.unreadable), "first", sk.unreadable[0])
+	}
+	if len(sk.secretLike) > 0 {
+		log.Warn("git backup skipped secret-looking files", "count", len(sk.secretLike), "first", sk.secretLike[0])
+	}
+	if len(sk.tooBig) > 0 {
+		log.Warn("git backup skipped files over the text limit", "count", len(sk.tooBig), "first", sk.tooBig[0], "limit", textMaxFile)
+	}
+	if sc.shareErr != nil {
+		log.Warn("git backup skipped attachments: vault not fully readable", "error", sc.shareErr)
+	}
+	res, err := r.commit(ctx, sc.of(r.kind), now)
+	return res, sk, true, err
 }
 
 // pushIfNeeded：文字那個 repo 有設遠端、而且遠端還沒有現在這版（或上一次沒推成）就推（GBK-4）。
@@ -250,9 +270,17 @@ func (m *Module) pushIfNeeded(ctx context.Context, r repo, now time.Time) {
 	if raw == "" || s.Text.Head == "" || (s.PushOK && s.PushedHead == s.Text.Head && s.PushedRemote == raw) {
 		return
 	}
+	if remoteUnconfirmed(r.home, raw) { // 設定檔被別的方式改過、主人還沒確認：先不推（GBK-11）
+		m.logger().Warn("git backup push held: remote not confirmed by the owner")
+		return
+	}
+	lease := ""
+	if s.ForcePushLease != "" && s.ForcePushRemote == raw {
+		lease = s.ForcePushLease // 清掉舊紀錄之後的第一次推（GBK-5）
+	}
 	remote, err := ValidRemote(raw) // 家的設定被直接改過也一樣擋：帶帳密、怪樣子的網址不推
 	if err == nil {
-		err = r.push(ctx, remote)
+		err = r.push(ctx, remote, lease)
 	}
 	if err != nil && ctx.Err() != nil {
 		return
@@ -273,6 +301,7 @@ func (m *Module) pushIfNeeded(ctx context.Context, r repo, now time.Time) {
 		if err == nil {
 			st.PushOK, st.PushError, st.PushFailSince, st.PushNotified = true, "", time.Time{}, false
 			st.PushedHead, st.PushedRemote = s.Text.Head, raw
+			st.ForcePushRemote, st.ForcePushLease = "", ""
 			return
 		}
 		st.PushOK, st.PushError = false, reason
@@ -328,8 +357,8 @@ func (m *Module) send(ctx context.Context, n *sdk.Notification) {
 	}
 }
 
-// startPrune 在背景清照片的舊紀錄（等那個 repo 正在做的備份做完才開始）。已經在清就不再開一個。
-func (m *Module) startPrune(home, who string) bool {
+// startPrune 在背景清一個 repo 的舊紀錄（等那個 repo 正在做的備份做完才開始）。已經在清（不管哪一個）就不再開一個。
+func (m *Module) startPrune(home, kind, who string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.stopped || !m.pruning.CompareAndSwap(false, true) {
@@ -343,43 +372,62 @@ func (m *Module) startPrune(home, who string) bool {
 	go func() {
 		defer m.wg.Done()
 		defer m.pruning.Store(false)
-		m.prune(ctx, home, who)
+		m.prune(ctx, home, kind, who)
 	}()
 	return true
 }
 
-func (m *Module) prune(ctx context.Context, home, who string) {
-	m.mediaLock.Lock()
-	defer m.mediaLock.Unlock()
+func (m *Module) prune(ctx context.Context, home, kind, who string) {
+	mu, _ := m.lock(kind)
+	mu.Lock()
+	defer mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, pruneTimeout)
 	defer cancel()
+	label := "照片影片"
+	if kind == sdk.BackupGitText {
+		label = "文字"
+	}
+	m.update(home, func(s *state) { s.PruneKind = kind })
 	bin, err := m.git()
-	var result string
+	var result, head string
 	var after int64
 	if err == nil {
-		r := repo{bin: bin, dir: repoDir(home, sdk.BackupGitMedia), home: home, kind: sdk.BackupGitMedia}
+		r := repo{bin: bin, dir: repoDir(home, kind), home: home, kind: kind}
 		before := dirBytes(r.dir)
-		err = r.squash(ctx, m.now())
+		head, err = r.squash(ctx, m.now())
 		after = dirBytes(r.dir)
 		switch {
 		case err == nil:
-			result = "清好了，只留現在這版；省下約 " + sizeText(max(before-after, 0))
+			result = label + "的備份清好了，只留現在這版；省下約 " + sizeText(max(before-after, 0))
 		case err == errNothingToPrune:
-			result, err = "照片影片還沒有備份，沒有舊紀錄可以清", nil
+			result, err = label+"的備份還沒有舊紀錄可以清", nil
 		}
 	}
 	if err != nil {
-		m.logger().Warn("git backup prune failed", "by", who, "error", err)
-		result = "沒清成，照片的備份維持原樣：" + plainError(err)
+		m.logger().Warn("git backup prune failed", "repo", kind, "by", who, "error", err)
+		result = "沒清成，" + label + "的備份維持原樣：" + plainError(err)
 	} else {
-		m.logger().Info("git backup pruned", "by", who, "result", result)
+		m.logger().Info("git backup pruned", "repo", kind, "by", who, "result", result)
 	}
 	now := m.now()
 	m.update(home, func(s *state) {
-		s.PruneAt, s.PruneResult = now, result
-		if err == nil {
-			s.Reclaimable, s.Media.Bytes = 0, after
+		s.PruneKind, s.PruneAt, s.PruneResult = kind, now, result
+		if err != nil {
+			return
 		}
+		s.repo(kind).Bytes = after
+		if head != "" {
+			s.repo(kind).Head = head
+		}
+		if kind == sdk.BackupGitMedia {
+			s.Reclaimable = 0
+			return
+		}
+		// 文字的：遠端還留著舊紀錄。下一次推到同一個遠端時蓋掉——只在遠端還是我們上次推的那一版時（GBK-5）。
+		if s.PushedHead != "" && s.PushedRemote != "" {
+			s.ForcePushRemote, s.ForcePushLease = s.PushedRemote, s.PushedHead
+		}
+		s.PushOK, s.PushedHead = false, "" // 現在這版（新的 commit）還沒推
 	})
 }
 

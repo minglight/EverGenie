@@ -19,7 +19,7 @@ vi.mock("@evergenie/sdk-web", () => {
       backup: {
         gitStatus: state.status,
         setGitRemote: state.setRemote,
-        pruneMediaHistory: state.prune,
+        pruneGitHistory: state.prune,
       },
     },
   };
@@ -142,7 +142,65 @@ describe("git 備份", () => {
     expect(state.prune).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("git-prune"));
     fireEvent.click(await screen.findByText("確定清掉"));
-    await waitFor(() => expect(state.prune).toHaveBeenCalledWith({}));
+    await waitFor(() => expect(state.prune).toHaveBeenCalledWith({ kind: "media" }));
+  });
+
+  // 文字的也能清舊紀錄：確認框說清楚以前的版本會不見、遠端也會換掉；確認了才送 kind=text。
+  test("TestGitBackupPruneTextNeedsConfirm", async () => {
+    state.status.mockResolvedValue(base);
+    state.prune.mockResolvedValue({ started: true });
+    renderGit();
+    fireEvent.click(await screen.findByTestId("git-prune-text"));
+    expect(
+      await screen.findByText("以前的版本會不見；如果有推到遠端，遠端也會換成只剩現在這版。"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByText("取消"));
+    expect(state.prune).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("git-prune-text"));
+    fireEvent.click(await screen.findByText("確定清掉"));
+    await waitFor(() => expect(state.prune).toHaveBeenCalledWith({ kind: "text" }));
+  });
+
+  // 沒放進去的檔：看起來像密鑰、太大、讀不到，各一行（數量＋前幾個路徑，多的用…）。
+  test("TestGitBackupShowsSkippedFiles", async () => {
+    state.status.mockResolvedValue({
+      ...base,
+      text: {
+        ...base.text,
+        secret_like: 7,
+        secret_like_examples: ["vault/.env", "settings/a.pem"],
+        too_big: 1,
+        too_big_examples: ["vault/big.bin"],
+        unreadable: 1,
+        unreadable_examples: ["vault/locked"],
+      },
+    });
+    renderGit();
+    expect((await screen.findByTestId("git-skip-secret-text")).textContent).toBe(
+      "有 7 個檔看起來像密鑰，沒放進備份：vault/.env、settings/a.pem…",
+    );
+    expect(screen.getByTestId("git-skip-big-text").textContent).toContain(
+      "有 1 個檔太大沒放進文字備份",
+    );
+    expect(screen.getByTestId("git-skip-unreadable-text").textContent).toContain("vault/locked");
+    expect(screen.queryByTestId("git-skip-secret-media")).toBeNull();
+  });
+
+  // 遠端被別的方式改過：說先不推，一鍵「確認用這個網址」＝用同一個網址再設一次。
+  test("TestGitBackupConfirmChangedRemote", async () => {
+    state.status.mockResolvedValue({
+      ...base,
+      remote: "git@github.com:someone/else.git",
+      remote_unconfirmed: true,
+    });
+    state.setRemote.mockResolvedValue({ remote: "git@github.com:someone/else.git" });
+    renderGit();
+    expect((await screen.findByTestId("git-push")).textContent).toContain("還沒經過主人確認");
+    fireEvent.click(screen.getByTestId("git-remote-confirm"));
+    await waitFor(() =>
+      expect(state.setRemote).toHaveBeenCalledWith({ remote: "git@github.com:someone/else.git" }),
+    );
+    expect(screen.getByTestId("git-remote-edit")).toBeTruthy();
   });
 
   // 這台沒有 git：說原因（不是紅的）。

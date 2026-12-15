@@ -6,7 +6,7 @@ import { ActionButton } from "../../components/ActionButton";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { FormDialog } from "../../components/FormDialog";
 import { LoadFailed, LoadingBlock } from "../../components/StateViews";
-import { t } from "../../i18n/zh-TW";
+import { type TextKey, t } from "../../i18n/zh-TW";
 import { bytesText, timeLabel } from "../../lib/format";
 import { useNow } from "../../lib/now";
 import { reasonOf } from "../../lib/reason";
@@ -14,7 +14,8 @@ import { backupGitQuery } from "./backupQueries";
 import { hasTime } from "./backupView";
 
 // 設定 → 這台電腦 → 備份 → git 備份（DEV-175，system GBK-6）：文字與照片影片兩個 repo 各自最後一次記下的時間與大小、
-// 文字那個推到哪裡與上一次推的結果（主人可以改）、照片的舊紀錄清掉能省多少與「清掉舊紀錄」（要確認，刪掉的舊照片找不回來）。
+// 沒放進去的檔（看起來像密鑰、太大、讀不到，GBK-2、8、9）、文字那個推到哪裡與上一次推的結果（主人可以改；設定檔被別的方式改過時
+// 先不推、給「確認用這個網址」，GBK-11）、兩個 repo 的「清掉舊紀錄」（都要確認，GBK-5）。
 // 判斷都是伺服器做的，這裡只畫（FEN-N3）；看板的操作者就是主人。
 
 const inputClass =
@@ -41,12 +42,36 @@ function Repo({ label, repo, now }: { label: string; repo: BackupGitRepo; now: D
           {repo.error}
         </p>
       ) : null}
+      {skips(repo).map(({ key, text }) => (
+        <p
+          key={key}
+          data-testid={`git-skip-${key}-${repo.kind}`}
+          className="text-[13px] leading-snug break-all text-attention-fg"
+        >
+          {text}
+        </p>
+      ))}
     </div>
   );
 }
 
+// skips：上一次沒放進去的檔，一種原因一行（數量＋前幾個路徑）。
+function skips(repo: BackupGitRepo): { key: string; text: string }[] {
+  const out: { key: string; text: string }[] = [];
+  const add = (key: string, n: number | undefined, ex: string[] | undefined, msg: TextKey) => {
+    if (!n) return;
+    const list = (ex ?? []).join("、");
+    out.push({ key, text: t(msg, { n, list: n > (ex?.length ?? 0) ? `${list}…` : list }) });
+  };
+  add("secret", repo.secret_like, repo.secret_like_examples, "settings.git.skip.secret");
+  add("big", repo.too_big, repo.too_big_examples, "settings.git.skip.big");
+  add("unreadable", repo.unreadable, repo.unreadable_examples, "settings.git.skip.unreadable");
+  return out;
+}
+
 function pushLine(s: BackupGitStatusResponse, now: Date): string {
   if (!s.remote) return t("settings.git.remote.none");
+  if (s.remote_unconfirmed) return t("settings.git.remote.unconfirmed");
   if (!hasTime(s.push_at)) return t("settings.git.remote.pending");
   if (s.push_ok) return t("settings.git.remote.ok", { at: timeLabel(s.push_at, now) });
   return t("settings.git.remote.failed", {
@@ -135,16 +160,16 @@ export function GitBackup() {
   const client = useQueryClient();
   const now = useNow();
   const [editing, setEditing] = useState(false);
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<"" | "text" | "media">("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const refresh = () => void client.invalidateQueries({ queryKey: backupGitQuery.queryKey });
-  const clearRemote = async () => {
+  const setRemote = async (remote: string, done: string) => {
     setBusy(true);
     setError("");
     try {
-      await api.backup.setGitRemote({ remote: "" });
-      showToast(t("settings.git.remote.cleared"));
+      await api.backup.setGitRemote({ remote });
+      showToast(done);
       refresh();
     } catch (err) {
       setError(t("settings.git.remote.failedSave", { reason: reasonOf(err) }));
@@ -152,12 +177,12 @@ export function GitBackup() {
       setBusy(false);
     }
   };
-  const prune = async () => {
-    setConfirm(false);
+  const prune = async (kind: "text" | "media") => {
+    setConfirm("");
     setBusy(true);
     setError("");
     try {
-      await api.backup.pruneMediaHistory({});
+      await api.backup.pruneGitHistory({ kind });
       showToast(t("settings.git.pruneStarted"));
       refresh();
     } catch (err) {
@@ -200,11 +225,21 @@ export function GitBackup() {
             ) : null}
             <p
               data-testid="git-push"
-              className={`text-[13px] leading-snug break-words ${s.remote && hasTime(s.push_at) && !s.push_ok ? "text-attention-fg" : "text-muted"}`}
+              className={`text-[13px] leading-snug break-words ${s.remote && (s.remote_unconfirmed || (hasTime(s.push_at) && !s.push_ok)) ? "text-attention-fg" : "text-muted"}`}
             >
               {pushLine(s, now)}
             </p>
             <div className="mt-1 flex flex-wrap gap-2">
+              {s.remote && s.remote_unconfirmed ? (
+                <ActionButton
+                  tone="primary"
+                  busy={busy}
+                  onClick={() => void setRemote(s.remote ?? "", t("settings.git.remote.confirmed"))}
+                  data-testid="git-remote-confirm"
+                >
+                  {t("settings.git.remote.confirm")}
+                </ActionButton>
+              ) : null}
               <ActionButton
                 tone="outline"
                 onClick={() => setEditing(true)}
@@ -213,7 +248,11 @@ export function GitBackup() {
                 {s.remote ? t("settings.git.remote.change") : t("settings.git.remote.edit")}
               </ActionButton>
               {s.remote ? (
-                <ActionButton tone="outline" busy={busy} onClick={() => void clearRemote()}>
+                <ActionButton
+                  tone="outline"
+                  busy={busy}
+                  onClick={() => void setRemote("", t("settings.git.remote.cleared"))}
+                >
                   {t("settings.git.remote.clear")}
                 </ActionButton>
               ) : null}
@@ -240,7 +279,7 @@ export function GitBackup() {
                 <ActionButton
                   tone="danger"
                   busy={busy}
-                  onClick={() => setConfirm(true)}
+                  onClick={() => setConfirm("media")}
                   data-testid="git-prune"
                 >
                   {t("settings.git.prune")}
@@ -248,6 +287,23 @@ export function GitBackup() {
               </div>
             ) : null}
           </div>
+          {hasTime(s.text.last_at) && !s.pruning ? (
+            <div className="flex flex-col gap-1 px-4 py-3">
+              <p className="text-[13px] leading-snug text-muted">
+                {t("settings.git.pruneText.hint")}
+              </p>
+              <div className="mt-1">
+                <ActionButton
+                  tone="danger"
+                  busy={busy}
+                  onClick={() => setConfirm("text")}
+                  data-testid="git-prune-text"
+                >
+                  {t("settings.git.pruneText")}
+                </ActionButton>
+              </div>
+            </div>
+          ) : null}
           {error ? (
             <p role="alert" className="px-4 pb-2 text-[13px] leading-snug break-words text-danger">
               {error}
@@ -266,13 +322,19 @@ export function GitBackup() {
             />
           ) : null}
           <ConfirmDialog
-            open={confirm}
-            title={t("settings.git.pruneTitle")}
-            body={t("settings.git.pruneBody")}
+            open={confirm !== ""}
+            title={
+              confirm === "text" ? t("settings.git.pruneText.title") : t("settings.git.pruneTitle")
+            }
+            body={
+              confirm === "text" ? t("settings.git.pruneText.body") : t("settings.git.pruneBody")
+            }
             confirmLabel={t("settings.git.pruneConfirm")}
             cancelLabel={t("settings.git.cancel")}
-            onConfirm={() => void prune()}
-            onCancel={() => setConfirm(false)}
+            onConfirm={() => {
+              if (confirm !== "") void prune(confirm);
+            }}
+            onCancel={() => setConfirm("")}
           />
         </>
       )}

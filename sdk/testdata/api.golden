@@ -201,11 +201,18 @@ BackupGitRepo.Files int32 files
 BackupGitRepo.Kind string kind,omitempty
 BackupGitRepo.LastAt time.Time last_at
 BackupGitRepo.Running bool running,omitempty
+BackupGitRepo.SecretLike int32 secret_like,omitempty
+BackupGitRepo.SecretLikeExamples []string secret_like_examples,omitempty
+BackupGitRepo.TooBig int32 too_big,omitempty
+BackupGitRepo.TooBigExamples []string too_big_examples,omitempty
+BackupGitRepo.Unreadable int32 unreadable,omitempty
+BackupGitRepo.UnreadableExamples []string unreadable_examples,omitempty
 BackupGitStatusRequest struct
 BackupGitStatusResponse struct
 BackupGitStatusResponse.Media sdk.BackupGitRepo media
 BackupGitStatusResponse.Problem string problem,omitempty
 BackupGitStatusResponse.PruneAt time.Time prune_at
+BackupGitStatusResponse.PruneKind string prune_kind,omitempty
 BackupGitStatusResponse.PruneResult string prune_result,omitempty
 BackupGitStatusResponse.Pruning bool pruning,omitempty
 BackupGitStatusResponse.PushAt time.Time push_at
@@ -213,6 +220,7 @@ BackupGitStatusResponse.PushError string push_error,omitempty
 BackupGitStatusResponse.PushOK bool push_ok
 BackupGitStatusResponse.Reclaimable int64 reclaimable
 BackupGitStatusResponse.Remote string remote,omitempty
+BackupGitStatusResponse.RemoteUnconfirmed bool remote_unconfirmed,omitempty
 BackupGitStatusResponse.Text sdk.BackupGitRepo text
 BackupPreviewRequest struct
 BackupPreviewRequest.Kind string kind,omitempty
@@ -235,10 +243,11 @@ BackupPreviewResponse.Problem string problem,omitempty
 BackupPreviewResponse.Sections []sdk.HomeBackupSection sections,omitempty
 BackupPreviewResponse.Size int64 size
 BackupPreviewResponse.Skipped []string skipped,omitempty
-BackupPruneMediaHistoryRequest struct
-BackupPruneMediaHistoryRequest.By *sdk.Actor by,omitempty
-BackupPruneMediaHistoryResponse struct
-BackupPruneMediaHistoryResponse.Started bool started
+BackupPruneGitHistoryRequest struct
+BackupPruneGitHistoryRequest.By *sdk.Actor by,omitempty
+BackupPruneGitHistoryRequest.Kind string kind,omitempty
+BackupPruneGitHistoryResponse struct
+BackupPruneGitHistoryResponse.Started bool started
 BackupRestoreRequest struct
 BackupRestoreRequest.By *sdk.Actor by,omitempty
 BackupRestoreRequest.Kind string kind,omitempty

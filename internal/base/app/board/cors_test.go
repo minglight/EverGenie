@@ -213,6 +213,39 @@ func TestCrossSiteCannotChangeTrustSettings(t *testing.T) {
 	}
 }
 
+// DEV-175（GBK-11，WEB-79 同一套）：git 備份換遠端、清舊紀錄，別台看板跨站來一律 403（就算是主人的裝置）、不交給 api；
+// 看現況（git_status）跨站可以；同源與不帶 Origin 的照樣可以改。
+func TestCrossSiteCannotChangeGitBackup(t *testing.T) {
+	e := newEnv(t, crossWeb)
+	for _, c := range []struct{ path, body string }{
+		{"/api/backup/set_git_remote", `{"remote":"git@evil.example:x/y.git"}`},
+		{"/api/backup/prune_git_history", `{"kind":"text"}`},
+	} {
+		w := crossPost(e.h, c.path, c.body, "Origin", otherBoard, tailscaleLoginHeader, ownerLogin)
+		er := decodeErr(t, w)
+		if w.Code != http.StatusForbidden || er.Code != sdk.ErrorCodeForbidden || er.Message != "這個設定只能在那台自己的看板改" {
+			t.Fatalf("%s 跨站：%d %+v", c.path, w.Code, er)
+		}
+		if w.Header().Get("Access-Control-Allow-Origin") != otherBoard {
+			t.Fatalf("%s：403 要帶 ACAO：%v", c.path, w.Header())
+		}
+	}
+	if e.api.calls != 0 {
+		t.Fatalf("跨站改 git 備份不能交給 api：%d 次", e.api.calls)
+	}
+	if w := crossPost(e.h, "/api/backup/git_status", `{}`, "Origin", otherBoard, tailscaleLoginHeader, ownerLogin); w.Code == http.StatusForbidden || e.api.calls != 1 {
+		t.Fatalf("跨站看現況可以：%d %s", w.Code, w.Body.String())
+	}
+	for _, c := range [][]string{{"Origin", "https://genie-amy-office.example.ts.net"}, {}} {
+		for _, path := range []string{"/api/backup/set_git_remote", "/api/backup/prune_git_history"} {
+			before := e.api.calls
+			if w := crossPost(e.h, path, `{}`, c...); w.Code == http.StatusForbidden || e.api.calls != before+1 {
+				t.Fatalf("同源 %q 改 %s 要交給核心：%d %s", c, path, w.Code, w.Body.String())
+			}
+		}
+	}
+}
+
 func TestCORSStreamResponseCarriesACAO(t *testing.T) {
 	e := newEnv(t, crossWeb)
 	srv := httptest.NewServer(e.h)

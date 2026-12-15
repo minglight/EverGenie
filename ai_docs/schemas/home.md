@@ -45,7 +45,7 @@ Status: DRAFT — 設計 2026-10-23（P0-S5），pending author review. 共通�
 
 `[incidents] owner = "職位 id"` **已廢**（2026-11-02 S5）：以前是本家事故負責人；S5-2 刪掉 session 自動開的事故單之後沒有人讀它；寫著也不影響啟動，doctor 不再檢查。舊版的 `dispatcher`（收單分診）由家的遷移 `2026-11-01-incidents-owner` 抄成 `owner`（只在沒寫 owner、那位秘書在名冊時；`dispatcher`、`reviewer` 留著不讀）。舊 `[backup]` 的其他鍵、`runtime.backup_dir`、servers 設定不再使用，保留不影響啟動。
 
-`[backup] git_remote = "網址"`（DEV-175，`modules/system.md` GBK-4）：git 備份的文字 repo 要推到的遠端（主人自己的私人 repo；ssh 或 https，不能帶帳號密碼）；空或沒寫＝不推。只有主人能改（看板「設定 → 電腦 → 備份」或 `evergenie backup git remote`）；照片影片的 repo 不管這裡寫什麼都不推。
+`[backup] git_remote = "網址"`（DEV-175，`modules/system.md` GBK-4）：git 備份的文字 repo 要推到的遠端（主人自己的私人 repo；ssh 或 https，不能帶帳號密碼）；空或沒寫＝不推。只有主人能改（看板「設定 → 電腦 → 備份」或 `evergenie backup git remote`）；主人設的網址另外記在狀態資料夾，直接改這裡的不會推，要主人在看板按「確認用這個網址」（GBK-11）；照片影片的 repo 不管這裡寫什麼都不推。
 
 `home.toml`（TOML；`schema = 1`，佈局第 2 版是 `schema = 2`）：
 

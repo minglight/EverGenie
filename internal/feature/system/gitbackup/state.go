@@ -19,6 +19,29 @@ type repoState struct {
 	Head         string    `json:"head"`          // 現在的 commit
 	Error        string    `json:"error"`         // 白話的失敗原因
 	FailingSince time.Time `json:"failing_since"` // 連續失敗從什麼時候開始
+
+	// 上一次沒收的檔（數量與前幾個路徑，GBK-2、8、9）
+	Unreadable   int      `json:"unreadable"`
+	UnreadableEx []string `json:"unreadable_ex,omitempty"`
+	SecretLike   int      `json:"secret_like"`
+	SecretLikeEx []string `json:"secret_like_ex,omitempty"`
+	TooBig       int      `json:"too_big"`
+	TooBigEx     []string `json:"too_big_ex,omitempty"`
+}
+
+// skipped 是一次備份沒收的檔。
+type skipped struct{ unreadable, secretLike, tooBig []string }
+
+func (r *repoState) setSkipped(sk skipped) {
+	ex := func(list []string) []string {
+		if len(list) == 0 {
+			return nil
+		}
+		return append([]string(nil), list[:min(len(list), examplesMax)]...)
+	}
+	r.Unreadable, r.UnreadableEx = len(sk.unreadable), ex(sk.unreadable)
+	r.SecretLike, r.SecretLikeEx = len(sk.secretLike), ex(sk.secretLike)
+	r.TooBig, r.TooBigEx = len(sk.tooBig), ex(sk.tooBig)
 }
 
 // state 是 git 備份的紀錄（<GitBackupDir>/status.json）。
@@ -33,10 +56,15 @@ type state struct {
 	PushNotified  bool      `json:"push_notified"` // 這一輪連續失敗已經通知過
 	PushedHead    string    `json:"pushed_head"`
 	PushedRemote  string    `json:"pushed_remote"`
+	// 文字的清掉舊紀錄之後，下一次推到同一個遠端要蓋掉遠端的舊紀錄（GBK-5）：只在遠端還是我們上次推的那一版時才蓋
+	// （--force-with-lease=<分支>:<ForcePushLease>）；推成功就清掉，之後照常不強推。
+	ForcePushRemote string `json:"force_push_remote,omitempty"`
+	ForcePushLease  string `json:"force_push_lease,omitempty"`
 
 	Reclaimable     int64     `json:"reclaimable"`
 	PruneCheckMonth string    `json:"prune_check_month"` // 每月看一次：上次看的月份（2006-01）
 	PruneAskedMonth string    `json:"prune_asked_month"` // 同一個月只問一次
+	PruneKind       string    `json:"prune_kind"`
 	PruneAt         time.Time `json:"prune_at"`
 	PruneResult     string    `json:"prune_result"`
 }
@@ -49,6 +77,38 @@ func (s *state) repo(kind string) *repoState {
 }
 
 func statePath(home string) string { return filepath.Join(platform.GitBackupDir(home), "status.json") }
+
+// confirmedRemote 是主人經看板或指令設的遠端（GBK-11）：記在狀態資料夾，不在家的設定檔裡；
+// 設定檔的 [backup] git_remote 跟它不一樣就是被別的方式改過，先不推。
+type confirmedRemote struct {
+	Remote string    `json:"remote"`
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+}
+
+func remotePath(home string) string { return filepath.Join(platform.GitBackupDir(home), "remote.json") }
+
+func loadConfirmedRemote(home string) string {
+	var c confirmedRemote
+	if data, err := os.ReadFile(remotePath(home)); err == nil {
+		_ = json.Unmarshal(data, &c)
+	}
+	return c.Remote
+}
+
+func saveConfirmedRemote(home string, c confirmedRemote) error {
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(remotePath(home)), 0o700); err != nil {
+		return err
+	}
+	return platform.AtomicWrite(remotePath(home), data, 0o600)
+}
+
+// remoteUnconfirmed：設定檔裡有遠端，但不是主人確認過的那一個。
+func remoteUnconfirmed(home, raw string) bool { return raw != "" && raw != loadConfirmedRemote(home) }
 
 func loadState(home string) state {
 	var s state

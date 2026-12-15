@@ -12,7 +12,7 @@ import (
 	"github.com/minglight/evergenie/sdk"
 )
 
-// backupMethods 是 sdk backup 服務裡由這裡實作的方法；git 備份的 git_status、set_git_remote、prune_media_history 由同塊的 gitbackup 登記。
+// backupMethods 是 sdk backup 服務裡由這裡實作的方法；git 備份的 git_status、set_git_remote、prune_git_history 由同塊的 gitbackup 登記。
 var backupMethods = []string{"get_status", "create", "preview", "restore"}
 
 // Routes 登記 sdk 的 backup 服務（整個家的備份與還原那幾個方法）。

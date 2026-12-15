@@ -299,6 +299,12 @@ export interface BackupGitRepo {
   error?: string;
   failing_since: string;
   running?: boolean;
+  unreadable?: number;
+  unreadable_examples?: string[];
+  secret_like?: number;
+  secret_like_examples?: string[];
+  too_big?: number;
+  too_big_examples?: string[];
 }
 
 export interface BackupGitStatusRequest {
@@ -309,11 +315,13 @@ export interface BackupGitStatusResponse {
   text: BackupGitRepo;
   media: BackupGitRepo;
   remote?: string;
+  remote_unconfirmed?: boolean;
   push_at: string;
   push_ok: boolean;
   push_error?: string;
   reclaimable: number;
   pruning?: boolean;
+  prune_kind?: string;
   prune_at: string;
   prune_result?: string;
 }
@@ -343,11 +351,12 @@ export interface BackupPreviewResponse {
   lost_links?: string[];
 }
 
-export interface BackupPruneMediaHistoryRequest {
+export interface BackupPruneGitHistoryRequest {
+  kind?: string;
   by?: Actor;
 }
 
-export interface BackupPruneMediaHistoryResponse {
+export interface BackupPruneGitHistoryResponse {
   started: boolean;
 }
 

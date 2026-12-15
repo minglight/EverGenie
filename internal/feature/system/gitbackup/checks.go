@@ -27,7 +27,12 @@ func (m *Module) check(ctx context.Context) []app.CheckResult {
 		return []app.CheckResult{{Status: app.StatusWarn, Message: noGitProblem,
 			Fix: "這台電腦裝好 git 就會開始（Mac 裝好系統的開發工具就有）；裝好之後下一小時自己開始備份，不用另外設定"}}
 	}
-	return failing(m.snapshot(home), m.now())
+	out := failing(m.snapshot(home), m.now())
+	if raw := readRemote(home); remoteUnconfirmed(home, raw) {
+		out = append(out, app.CheckResult{Status: app.StatusWarn, Message: "文字備份的遠端被改過、還沒經過主人確認，先不推",
+			Fix: "請主人到看板「設定 → 電腦 → 備份」的 git 備份那一組，確認用這個網址或改掉；確認之後下一小時會推"})
+	}
+	return out
 }
 
 // failing 列一直失敗超過一天的（沒有就是空的＝正常）。

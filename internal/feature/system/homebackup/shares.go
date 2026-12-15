@@ -15,7 +15,8 @@ import (
 )
 
 // 上傳與分享的暫存（DEV-175，HBK-13）：附件資料夾（platform.SharesDir：第 1 版 <家>/runtime/share/，第 2 版 <家>/media/share/）
-// 是暫存區，放超過 platform.ShareKeepDays 天的一般檔刪掉；檔名寫在 vault/ 任何文字檔裡（任務單、待辦的附件、筆記的連結都是 /share/<名字>）的不刪。
+// 是暫存區，放超過 platform.ShareKeepDays 天的一般檔刪掉；完整檔名出現在 vault/ 任何文字檔裡（任務單、待辦的附件、筆記的連結，
+// 寫成 /share/<名字> 或只寫檔名都算）的不刪。同一份引用清單也決定哪些附件進 git 備份（SharesUsedInVault）。
 const (
 	// shareSweepEvery：一天最多清一次（掃 vault 要讀每個檔）。
 	shareSweepEvery = 24 * time.Hour
@@ -81,7 +82,7 @@ func sweepShares(home string, now time.Time) (int, error) {
 	if len(old) == 0 {
 		return 0, nil
 	}
-	used, err := sharesUsedInVault(home)
+	used, err := SharesUsedInVault(home, old)
 	if err != nil {
 		return 0, err
 	}
@@ -97,10 +98,23 @@ func sweepShares(home string, now time.Time) (int, error) {
 	return n, nil
 }
 
-// sharesUsedInVault 掃一次 vault/ 底下所有一般檔，收集裡面寫到的 /share/<名字>（原樣、網址解碼後、去掉句尾標點的都算，寧可多留）。
-// 不跟符號連結；太大的檔與看起來不是文字的檔不讀。
-func sharesUsedInVault(home string) (map[string]bool, error) {
+// SharesUsedInVault 掃一次 vault/ 底下所有一般檔，回 names（附件資料夾裡的檔名）之中被引用的（HBK-13）：
+// 完整檔名出現在檔案內容裡（附件的檔名前面有獨一無二的前綴，誤中機會很小；寧可多留），或寫成 /share/<名字>
+// （原樣、網址解碼後、去掉 ?#、去掉句尾標點的都算）。不跟符號連結；太大的檔不讀。
+// 讀到一半出錯（權限）回 error：呼叫的人要當成「不知道哪些有用」，不能當成都沒用。
+// 給 homebackup 的暫存清理與同塊 gitbackup 的備份範圍共用（同一份引用清單）。
+func SharesUsedInVault(home string, names []string) (map[string]bool, error) {
+	want := map[string]bool{}
+	for _, n := range names {
+		if n != "" {
+			want[n] = true
+		}
+	}
 	used := map[string]bool{}
+	if len(want) == 0 {
+		return used, nil
+	}
+	refs := map[string]bool{}
 	root := filepath.Join(home, "vault")
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -129,15 +143,28 @@ func sharesUsedInVault(home string) (map[string]bool, error) {
 			}
 			return err
 		}
-		if !strings.Contains(string(data), "/share/") {
-			return nil
+		text := string(data)
+		if strings.Contains(text, "/share/") {
+			for _, m := range shareRef.FindAllStringSubmatch(text, -1) {
+				addShareName(refs, m[1])
+			}
 		}
-		for _, m := range shareRef.FindAllStringSubmatch(string(data), -1) {
-			addShareName(used, m[1])
+		for n := range want {
+			if !used[n] && (refs[n] || strings.Contains(text, n)) {
+				used[n] = true
+			}
 		}
 		return nil
 	})
-	return used, err
+	if err != nil {
+		return nil, err
+	}
+	for n := range want {
+		if refs[n] {
+			used[n] = true
+		}
+	}
+	return used, nil
 }
 
 func addShareName(used map[string]bool, name string) {

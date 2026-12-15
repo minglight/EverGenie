@@ -13,7 +13,7 @@ import (
 
 // Routes 登記 sdk backup 服務裡 git 備份的三個方法（其他的由同塊的 homebackup 登記）。
 func (m *Module) Routes() []app.Mount {
-	return []app.Mount{{Service: "backup", Impl: &service{m: m}, Methods: []string{"git_status", "set_git_remote", "prune_media_history"}}}
+	return []app.Mount{{Service: "backup", Impl: &service{m: m}, Methods: []string{"git_status", "set_git_remote", "prune_git_history"}}}
 }
 
 type service struct{ m *Module }
@@ -21,7 +21,7 @@ type service struct{ m *Module }
 var _ interface {
 	GitStatus(context.Context, *sdk.BackupGitStatusRequest) (*sdk.BackupGitStatusResponse, error)
 	SetGitRemote(context.Context, *sdk.BackupSetGitRemoteRequest) (*sdk.BackupSetGitRemoteResponse, error)
-	PruneMediaHistory(context.Context, *sdk.BackupPruneMediaHistoryRequest) (*sdk.BackupPruneMediaHistoryResponse, error)
+	PruneGitHistory(context.Context, *sdk.BackupPruneGitHistoryRequest) (*sdk.BackupPruneGitHistoryResponse, error)
 } = (*service)(nil)
 
 func (s *service) fail(err error) error {
@@ -62,11 +62,12 @@ func (s *service) GitStatus(ctx context.Context, _ *sdk.BackupGitStatusRequest) 
 		return nil, s.fail(err)
 	}
 	st := s.m.snapshot(home)
+	remote := readRemote(home)
 	res := &sdk.BackupGitStatusResponse{
 		Text:   repoView(sdk.BackupGitText, st.Text, s.m.textRun.Load()),
 		Media:  repoView(sdk.BackupGitMedia, st.Media, s.m.mediaRun.Load()),
-		Remote: readRemote(home), PushAt: st.PushAt, PushOK: st.PushOK, PushError: st.PushError,
-		Reclaimable: st.Reclaimable, Pruning: s.m.pruning.Load(), PruneAt: st.PruneAt, PruneResult: st.PruneResult,
+		Remote: remote, RemoteUnconfirmed: remoteUnconfirmed(home, remote), PushAt: st.PushAt, PushOK: st.PushOK, PushError: st.PushError,
+		Reclaimable: st.Reclaimable, Pruning: s.m.pruning.Load(), PruneKind: st.PruneKind, PruneAt: st.PruneAt, PruneResult: st.PruneResult,
 	}
 	if _, err := s.m.git(); err != nil {
 		res.Problem = noGitProblem
@@ -75,11 +76,15 @@ func (s *service) GitStatus(ctx context.Context, _ *sdk.BackupGitStatusRequest) 
 }
 
 func repoView(kind string, r repoState, running bool) sdk.BackupGitRepo {
-	return sdk.BackupGitRepo{Kind: kind, LastAt: r.LastAt, CheckedAt: r.CheckedAt, Bytes: r.Bytes, Files: int32(min(r.Files, 1<<31-1)),
-		Error: r.Error, FailingSince: r.FailingSince, Running: running}
+	n := func(v int) int32 { return int32(min(v, 1<<31-1)) }
+	return sdk.BackupGitRepo{Kind: kind, LastAt: r.LastAt, CheckedAt: r.CheckedAt, Bytes: r.Bytes, Files: n(r.Files),
+		Error: r.Error, FailingSince: r.FailingSince, Running: running,
+		Unreadable: n(r.Unreadable), UnreadableExamples: r.UnreadableEx, SecretLike: n(r.SecretLike), SecretLikeExamples: r.SecretLikeEx,
+		TooBig: n(r.TooBig), TooBigExamples: r.TooBigEx}
 }
 
-// SetGitRemote 只有主人能改；網址先驗（GBK-4），寫進 home.toml 的 [backup] git_remote（跟改設定同一套備份與驗證）。
+// SetGitRemote 只有主人能改；網址先驗（GBK-4），寫進 home.toml 的 [backup] git_remote（跟改設定同一套備份與驗證），
+// 同一個網址也記在狀態資料夾（remote.json，GBK-11）：推之前兩邊要一樣。同一個網址再設一次＝確認。
 // 改了之後下一次每小時的備份就會推。
 func (s *service) SetGitRemote(ctx context.Context, req *sdk.BackupSetGitRemoteRequest) (*sdk.BackupSetGitRemoteResponse, error) {
 	who, err := owner(req.By, "改 git 備份的遠端")
@@ -113,18 +118,28 @@ func (s *service) SetGitRemote(ctx context.Context, req *sdk.BackupSetGitRemoteR
 	if err != nil {
 		return nil, s.fail(err)
 	}
-	s.m.update(home, func(st *state) { // 換了遠端：上一次推的結果不算數
+	if err := saveConfirmedRemote(home, confirmedRemote{Remote: remote, By: who, At: s.m.now()}); err != nil {
+		return nil, s.fail(err) // 設定檔已經改了但沒記成「主人確認過」：不會推，主人再按一次就好
+	}
+	s.m.update(home, func(st *state) {
+		if st.PushedRemote == remote {
+			return // 同一個網址（確認、重設）：推過的紀錄照舊，清掉舊紀錄之後要蓋掉的那一版也照舊
+		}
+		// 換了遠端：上一次推的結果不算數
 		st.PushOK, st.PushError, st.PushFailSince, st.PushNotified, st.PushedHead, st.PushedRemote = false, "", time.Time{}, false, "", ""
 	})
 	s.m.logger().Info("git backup remote changed", "by", who, "set", remote != "", "backup", backup)
 	return &sdk.BackupSetGitRemoteResponse{Remote: remote, Backup: backup}, nil
 }
 
-// PruneMediaHistory 只有主人能叫；在背景做（GBK-5）。
-func (s *service) PruneMediaHistory(ctx context.Context, req *sdk.BackupPruneMediaHistoryRequest) (*sdk.BackupPruneMediaHistoryResponse, error) {
-	who, err := owner(req.By, "清照片影片備份的舊紀錄")
+// PruneGitHistory 只有主人能叫；在背景做（GBK-5）。
+func (s *service) PruneGitHistory(ctx context.Context, req *sdk.BackupPruneGitHistoryRequest) (*sdk.BackupPruneGitHistoryResponse, error) {
+	who, err := owner(req.By, "清 git 備份的舊紀錄")
 	if err != nil {
 		return nil, s.fail(err)
+	}
+	if req.Kind != sdk.BackupGitText && req.Kind != sdk.BackupGitMedia {
+		return nil, s.fail(platform.Invalid("kind", "要說清哪一個：text（文字）或 media（照片影片）"))
 	}
 	home, err := s.home()
 	if err != nil {
@@ -133,10 +148,10 @@ func (s *service) PruneMediaHistory(ctx context.Context, req *sdk.BackupPruneMed
 	if _, err := s.m.git(); err != nil {
 		return nil, s.fail(platform.Unavailable(noGitProblem))
 	}
-	if !s.m.startPrune(home, who) {
+	if !s.m.startPrune(home, req.Kind, who) {
 		return nil, s.fail(platform.Conflict("已經在清了，等一下看結果"))
 	}
-	return &sdk.BackupPruneMediaHistoryResponse{Started: true}, nil
+	return &sdk.BackupPruneGitHistoryResponse{Started: true}, nil
 }
 
 // sizeText 是給人看的大小。

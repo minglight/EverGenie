@@ -198,7 +198,7 @@ var Routes = []Route{
 	{Service: "backup", Method: "restore", Path: "/api/backup/restore", Request: "BackupRestoreRequest", Response: "BackupRestoreResponse"},
 	{Service: "backup", Method: "git_status", Path: "/api/backup/git_status", Request: "BackupGitStatusRequest", Response: "BackupGitStatusResponse"},
 	{Service: "backup", Method: "set_git_remote", Path: "/api/backup/set_git_remote", Request: "BackupSetGitRemoteRequest", Response: "BackupSetGitRemoteResponse"},
-	{Service: "backup", Method: "prune_media_history", Path: "/api/backup/prune_media_history", Request: "BackupPruneMediaHistoryRequest", Response: "BackupPruneMediaHistoryResponse"},
+	{Service: "backup", Method: "prune_git_history", Path: "/api/backup/prune_git_history", Request: "BackupPruneGitHistoryRequest", Response: "BackupPruneGitHistoryResponse"},
 	{Service: "system", Method: "accounts", Path: "/api/system/accounts", Request: "SystemAccountsRequest", Response: "SystemAccountsResponse"},
 	{Service: "system", Method: "save_account", Path: "/api/system/save_account", Request: "SystemSaveAccountRequest", Response: "SystemSaveAccountResponse"},
 	{Service: "system", Method: "update_status", Path: "/api/system/update_status", Request: "UpdateStatusRequest", Response: "UpdateInfo"},

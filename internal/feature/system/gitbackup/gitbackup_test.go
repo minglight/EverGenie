@@ -133,7 +133,7 @@ func TestGitBackupScopeAndSplit(t *testing.T) {
 	if err := os.Symlink(filepath.Join(state, "secrets", "push.toml"), filepath.Join(home, "vault", "secret-link.toml")); err != nil {
 		t.Fatal(err)
 	}
-	sc, err := collect(home)
+	sc, err := collect(home, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestGitBackupPushesTextOnly(t *testing.T) {
 		t.Fatalf("遠端只有文字：%v", got)
 	}
 	media := repo{bin: mustGit(t), dir: filepath.Join(state, "backups", "git", "media.git"), home: home, kind: sdk.BackupGitMedia}
-	if err := media.push(context.Background(), "https://example.invalid/me/backup.git"); !errors.Is(err, errMediaNeverPushed) {
+	if err := media.push(context.Background(), "https://example.invalid/me/backup.git", ""); !errors.Is(err, errMediaNeverPushed) {
 		t.Fatalf("照片影片永遠不推：%v", err)
 	}
 	if refs := gitIn(t, remote, "--git-dir="+remote, "for-each-ref", "--format=%(refname)"); refs != branch {
@@ -286,7 +286,7 @@ func TestGitBackupOwnerOnly(t *testing.T) {
 	if _, err := svc.SetGitRemote(ctx, &sdk.BackupSetGitRemoteRequest{Remote: "git@github.com:me/b.git", By: &sdk.Actor{Name: "life"}}); !isCode(err, sdk.ErrorCodeForbidden) {
 		t.Fatalf("秘書不能改遠端：%v", err)
 	}
-	if _, err := svc.PruneMediaHistory(ctx, &sdk.BackupPruneMediaHistoryRequest{By: &sdk.Actor{Name: "life"}}); !isCode(err, sdk.ErrorCodeForbidden) {
+	if _, err := svc.PruneGitHistory(ctx, &sdk.BackupPruneGitHistoryRequest{Kind: sdk.BackupGitMedia, By: &sdk.Actor{Name: "life"}}); !isCode(err, sdk.ErrorCodeForbidden) {
 		t.Fatalf("秘書不能清舊紀錄：%v", err)
 	}
 	if _, err := svc.GitStatus(ctx, &sdk.BackupGitStatusRequest{}); err != nil {
@@ -356,7 +356,7 @@ func TestGitBackupMediaPrune(t *testing.T) {
 		t.Fatal("清之前有好幾筆")
 	}
 	svc := &service{m: m}
-	if r, err := svc.PruneMediaHistory(ctx, &sdk.BackupPruneMediaHistoryRequest{By: ownerActor()}); err != nil || !r.Started {
+	if r, err := svc.PruneGitHistory(ctx, &sdk.BackupPruneGitHistoryRequest{Kind: sdk.BackupGitMedia, By: ownerActor()}); err != nil || !r.Started {
 		t.Fatalf("主人可以清：%+v %v", r, err)
 	}
 	waitFor(t, func() bool { return !m.pruning.Load() })
@@ -377,9 +377,8 @@ func TestGitBackupMediaPrune(t *testing.T) {
 	if s := m.snapshot(home); s.Reclaimable != 0 || !strings.Contains(s.PruneResult, "清好了") {
 		t.Fatalf("結果記下來：%+v", s)
 	}
-	text := repo{bin: mustGit(t), dir: filepath.Join(state, "backups", "git", "text.git"), home: home, kind: sdk.BackupGitText}
-	if err := text.squash(ctx, clock.Now()); err == nil {
-		t.Fatal("文字那個永遠不清")
+	if _, err := svc.PruneGitHistory(ctx, &sdk.BackupPruneGitHistoryRequest{By: ownerActor()}); !isCode(err, sdk.ErrorCodeInvalid) {
+		t.Fatalf("要說清哪一個：%v", err)
 	}
 }
 

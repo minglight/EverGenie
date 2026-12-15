@@ -110,3 +110,44 @@ func TestShareSweepKeepsEverythingWhenVaultCannotBeRead(t *testing.T) {
 		t.Fatalf("檔要留著：%v", err)
 	}
 }
+
+// TestShareReferencedByBareFileNameIsKept（DEV-175 第二輪 review，HBK-13）：vault 文字檔裡出現完整檔名（不一定寫成 /share/<名字>，
+// 例如 JSON 的 "file": "<名字>"、清單裡只寫檔名）就算有引用、不刪；檔名的一部分（沒有前綴）不算。SharesUsedInVault 只回問的那些名字。
+func TestShareReferencedByBareFileNameIsKept(t *testing.T) {
+	home := fakeHome(t, "h", true, 18001)
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	old := now.AddDate(0, 0, -40)
+	dir := platform.SharesDir(home)
+	put := func(name string) string {
+		p := filepath.Join(dir, name)
+		write(t, p, "x")
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	inJSON := put("1700000000-gggg-plan.pdf")
+	inList := put("1700000000-hhhh-photo.png")
+	partial := put("1700000000-iiii-report.pdf")
+	write(t, filepath.Join(home, "vault", "data", "items.json"), `{"file":"1700000000-gggg-plan.pdf"}`+"\n")
+	write(t, filepath.Join(home, "vault", "notes", "list.md"), "- 1700000000-hhhh-photo.png\n- 只寫 report.pdf 不算\n")
+
+	used, err := SharesUsedInVault(home, []string{"1700000000-gggg-plan.pdf", "1700000000-hhhh-photo.png", "1700000000-iiii-report.pdf"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !used["1700000000-gggg-plan.pdf"] || !used["1700000000-hhhh-photo.png"] || used["1700000000-iiii-report.pdf"] || len(used) != 2 {
+		t.Fatalf("引用清單不對：%v", used)
+	}
+	if n, ran := sweepSharesDaily(home, now); !ran || n != 1 {
+		t.Fatalf("要清掉一個：n=%d ran=%v", n, ran)
+	}
+	for _, keep := range []string{inJSON, inList} {
+		if _, err := os.Stat(keep); err != nil {
+			t.Fatalf("%s 要留著：%v", keep, err)
+		}
+	}
+	if _, err := os.Stat(partial); err == nil {
+		t.Fatal("只出現檔名的一部分不算引用")
+	}
+}

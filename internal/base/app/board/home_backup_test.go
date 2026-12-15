@@ -115,7 +115,7 @@ func TestBoardBackupRequestsCannotNamePaths(t *testing.T) {
 	if _, has := got["Path"]; has || string(got["by"]) != `{"name":"`+boardActor+`"}` || len(got["upload"]) == 0 {
 		t.Fatalf("forwarded body: %s", out)
 	}
-	for _, method := range []string{"get_status", "create", "preview", "restore", "git_status", "set_git_remote", "prune_media_history"} {
+	for _, method := range []string{"get_status", "create", "preview", "restore", "git_status", "set_git_remote", "prune_git_history"} {
 		if !allowedAPI["backup"][method] {
 			t.Fatalf("board should offer backup.%s", method)
 		}
@@ -260,7 +260,7 @@ func TestGitBackupChangesNotFromPublic(t *testing.T) {
 		}
 		for _, c := range []struct{ method, body string }{
 			{"set_git_remote", `{"remote":"git@example.com:someone/else.git"}`},
-			{"prune_media_history", `{}`},
+			{"prune_git_history", `{}`},
 		} {
 			before := e.api.calls
 			w := phonePost(e.h, "/api/backup/"+c.method, c.body, loopback, headers...)

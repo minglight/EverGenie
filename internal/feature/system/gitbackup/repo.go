@@ -252,29 +252,27 @@ func (r repo) reclaimable(ctx context.Context) int64 {
 	return 0
 }
 
-// squash 把紀錄改成只剩一個 commit（現在這版），清掉舊的紀錄與用不到的資料（GBK-5）；只給照片 repo。
-func (r repo) squash(ctx context.Context, now time.Time) error {
-	if r.kind != sdk.BackupGitMedia {
-		return errors.New("只有照片影片那個 repo 可以清舊紀錄")
-	}
+// squash 把紀錄改成只剩一個 commit（現在這版），清掉舊的紀錄與用不到的資料（GBK-5），回新的 commit。兩個 repo 都可以：
+// 照片的為了省空間；文字的為了把不小心放進去的檔（密碼、太大的檔）從紀錄裡拿掉。
+func (r repo) squash(ctx context.Context, now time.Time) (string, error) {
 	parent, tree := r.head(ctx)
 	if parent == "" || tree == "" {
-		return errNothingToPrune
+		return "", errNothingToPrune
 	}
 	c, err := r.must(ctx, nil, "commit-tree", tree, "-m", "只留 "+now.Format("2006-01-02 15:04")+" 這一版（清掉舊紀錄）")
 	if err != nil {
-		return err
+		return "", err
 	}
 	if _, err := r.must(ctx, nil, "update-ref", branch, c, parent); err != nil {
-		return err
+		return "", err
 	}
 	if _, err := r.must(ctx, nil, "reflog", "expire", "--expire=now", "--all"); err != nil {
-		return err
+		return "", err
 	}
-	// 只刪用不到的散裝物件（prune），不重新打包：這兩個 repo 從來不打包（gc.auto 0），所以舊照片都是散裝的、刪得掉；
+	// 只刪用不到的散裝物件（prune），不重新打包：這兩個 repo 從來不打包（gc.auto 0），所以舊的檔都是散裝的、刪得掉；
 	// 重新打包要另外一份跟整個 repo 一樣大的空間，照片 repo 可能好幾百 GB，會把磁碟寫滿。
 	_, err = r.must(ctx, nil, "prune", "--expire=now")
-	return err
+	return c, err
 }
 
 var errNothingToPrune = errors.New("nothing to prune")

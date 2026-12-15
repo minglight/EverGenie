@@ -10,7 +10,7 @@ import (
 	"github.com/minglight/evergenie/sdk"
 )
 
-const cliUsage = "用法：evergenie backup git status | remote <網址>|--clear | prune --yes"
+const cliUsage = "用法：evergenie backup git status | remote <網址>|--clear | prune text|media --yes"
 
 // Commands 登記 git 備份的指令（套件層級；指令行程只是 client）：backup git status|remote|prune（GBK-6）。
 // 頂層 backup 的用法說明寫在 settings 的 backup list 那一筆。
@@ -56,12 +56,22 @@ func cliStatus(e *cmdline.Env, args []string) error {
 		if g.Error != "" {
 			fmt.Fprintf(&b, "  ! %s\n", g.Error)
 		}
+		skip := func(n int32, ex []string, what string) {
+			if n > 0 {
+				fmt.Fprintf(&b, "  ! 有 %d 個%s：%s\n", n, what, strings.Join(ex, "、"))
+			}
+		}
+		skip(g.SecretLike, g.SecretLikeExamples, "檔看起來像密鑰，沒放進備份")
+		skip(g.TooBig, g.TooBigExamples, "檔太大沒放進文字備份")
+		skip(g.Unreadable, g.UnreadableExamples, "檔或資料夾讀不到，沒放進備份")
 	}
 	repoLine("文字（筆記、設定、角色卡、自己的套件）", r.Text)
 	repoLine("照片影片（只放在這台電腦）", r.Media)
 	switch {
 	case r.Remote == "":
 		b.WriteString("遠端：沒設（文字的備份只放在這台電腦）\n")
+	case r.RemoteUnconfirmed:
+		fmt.Fprintf(&b, "遠端：%s（遠端被改過、還沒經過主人確認，先不推；主人確認用 backup git remote <同一個網址>）\n", r.Remote)
 	case r.PushAt.IsZero():
 		fmt.Fprintf(&b, "遠端：%s（還沒推過，下一次備份時推）\n", r.Remote)
 	case r.PushOK:
@@ -70,9 +80,9 @@ func cliStatus(e *cmdline.Env, args []string) error {
 		fmt.Fprintf(&b, "遠端：%s（%s 推不上去：%s）\n", r.Remote, timeText(r.PushAt), r.PushError)
 	}
 	if r.Pruning {
-		b.WriteString("照片的舊紀錄：正在清\n")
+		b.WriteString("舊紀錄：正在清\n")
 	} else if r.Reclaimable > 0 {
-		fmt.Fprintf(&b, "照片的舊紀錄：清掉大約可以省 %s（backup git prune --yes；刪掉的舊照片就找不回來了）\n", sizeText(r.Reclaimable))
+		fmt.Fprintf(&b, "照片的舊紀錄：清掉大約可以省 %s（backup git prune media --yes；刪掉的舊照片就找不回來了）\n", sizeText(r.Reclaimable))
 	}
 	if r.PruneResult != "" {
 		fmt.Fprintf(&b, "上一次清舊紀錄（%s）：%s\n", timeText(r.PruneAt), r.PruneResult)
@@ -108,14 +118,19 @@ func cliPrune(e *cmdline.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(o.Pos) != 0 {
-		return cmdline.Usagef("用法：evergenie backup git prune --yes")
+	if len(o.Pos) != 1 || (o.Pos[0] != sdk.BackupGitText && o.Pos[0] != sdk.BackupGitMedia) {
+		return cmdline.Usagef("用法：evergenie backup git prune text|media --yes")
 	}
+	kind := o.Pos[0]
 	if !o.Flags["yes"] {
-		_, err := fmt.Fprintln(e.Out, "清掉照片影片備份的舊紀錄之後只留現在這版，已經刪掉的舊照片就找不回來了。確定要做：加 --yes")
+		msg := "清掉照片影片備份的舊紀錄之後只留現在這版，已經刪掉的舊照片就找不回來了。確定要做：加 --yes"
+		if kind == sdk.BackupGitText {
+			msg = "清掉文字備份的舊紀錄之後只留現在這版：以前的版本會不見；如果有推到遠端，遠端也會換成只剩現在這版。確定要做：加 --yes"
+		}
+		_, err := fmt.Fprintln(e.Out, msg)
 		return err
 	}
-	if _, err := client(e).PruneMediaHistory(e.Ctx, &sdk.BackupPruneMediaHistoryRequest{By: &sdk.Actor{Name: e.By}}); err != nil {
+	if _, err := client(e).PruneGitHistory(e.Ctx, &sdk.BackupPruneGitHistoryRequest{Kind: kind, By: &sdk.Actor{Name: e.By}}); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(e.Out, "開始在背景清了；之後用 backup git status 看結果")

@@ -24,7 +24,7 @@ const (
 	localOnly
 	// localForUpload：請求指的是看板上傳的檔（`upload`）時才要求本機；另外帶公網轉送標頭的一律擋（backup.preview、backup.restore）。
 	localForUpload
-	// notPublic：不限本機，但帶公網轉送標頭的一律擋（backup.set_git_remote、backup.prune_media_history）。
+	// notPublic：不限本機，但帶公網轉送標頭的一律擋（backup.set_git_remote、backup.prune_git_history）。
 	notPublic
 )
 
@@ -37,7 +37,7 @@ const (
 //     但從公網轉送進來的請求一律擋（看板沒有登入，Funnel 開著時任何人拿到網址都能送）；看現況（`git_status`，有遠端 repo 的網址）也一樣。
 var localAware = map[string]map[string]localRule{
 	"web":    {"get_phone": localInfo, "phone_setup": localOnly, "phone_close_funnel": localInfo},
-	"backup": {"get_status": localInfo, "preview": localForUpload, "restore": localForUpload, "git_status": notPublic, "set_git_remote": notPublic, "prune_media_history": notPublic},
+	"backup": {"get_status": localInfo, "preview": localForUpload, "restore": localForUpload, "git_status": notPublic, "set_git_remote": notPublic, "prune_git_history": notPublic},
 }
 
 const (
