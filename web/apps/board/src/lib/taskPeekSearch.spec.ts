@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { isPlainClick, parsePeekSearch, peekSearch, withoutPeek } from "./taskPeekSearch";
+import {
+  isPlainClick,
+  parsePeekSearch,
+  peekSearch,
+  peekTarget,
+  withoutPeek,
+} from "./taskPeekSearch";
 
 // DEV-174（作者 2026-12-15）：任務看板點卡片從右邊滑出詳情面板，網址記開著哪張（WEB-195）。
 describe("詳情面板的網址參數", () => {
@@ -46,6 +52,13 @@ describe("詳情面板的網址參數", () => {
       peekHome: undefined,
       peekTab: undefined,
     });
+  });
+});
+
+describe("找回點開面板的元素", () => {
+  test("台的 key 加單號；主伺服器的 key 是空字串，跟別台同編號的分得開", () => {
+    expect(peekTarget("", "SEC-3")).toBe("/SEC-3");
+    expect(peekTarget("office", "SEC-3")).toBe("office/SEC-3");
   });
 });
 

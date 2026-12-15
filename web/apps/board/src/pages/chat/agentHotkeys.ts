@@ -30,6 +30,8 @@ export function useAgentHotkeys(enabled: boolean) {
     const onKey = (e: KeyboardEvent) => {
       const at = hotkeyIndex(e);
       if (at === null) return;
+      // 對話框（任務詳情面板、指令盤…）開著時不換串，跟今天頁的捷徑一樣（WEB-129）。
+      if (document.querySelector('[aria-modal="true"]')) return;
       const agent = agents[at];
       if (!agent) return;
       e.preventDefault();

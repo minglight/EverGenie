@@ -122,9 +122,13 @@ test("TestPersonaPaneDesktop @smoke", async ({ page, seed, isMobile }, info) => 
   await expect(row).toContainText("要你驗收");
   await expect(row).toContainText(id);
 
+  // 點了從右邊滑出任務詳情面板、不離開這一串（DEV-174、WEB-195）；上一頁關掉。
   await row.click();
-  await expect.poll(() => new URL(page.url()).pathname).toBe(`/tasks/${id}`);
+  await expect.poll(() => new URL(page.url()).searchParams.get("peek")).toBe(id);
+  expect(new URL(page.url()).pathname).toBe("/chat/code");
+  await expect(page.getByRole("dialog", { name: new RegExp(title) })).toBeVisible();
   await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 
   // 「對話清單」：清單出現、角色欄消失；重新整理後維持清單模式。
   const toggle = page.getByRole("button", { name: "對話清單" });

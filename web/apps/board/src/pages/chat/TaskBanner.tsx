@@ -3,9 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { RowCode } from "../../components/RowCode";
+import { useTaskPeekOpener } from "../../components/TaskPeek";
 import { taskQuery } from "../../data/queries";
 import { homeSearch, PRIMARY, type SiteRef } from "../../data/sites";
 import { t } from "../../i18n/zh-TW";
+import { isPlainClick, peekTarget } from "../../lib/taskPeekSearch";
 import { isDelivery, statusText } from "../../lib/taskText";
 
 const cls =
@@ -20,10 +22,11 @@ interface Row {
 }
 
 // 工作 session（對應一張任務單）的討論串頂端：單號、標題、目前狀態；要你驗收或決定時帶一行秘書留的話。
-// 點整列到任務單。
+// 點整列到任務單；桌機聊天頁一般左鍵改從右邊滑出詳情面板（DEV-174、WEB-195；⌘／Ctrl＋點、中鍵照樣開新分頁）。
 // 別台的工作 session：單在那台，讀那台（S3-6）；連結帶 ?home= 打開那台的單（S3-7b）。
 export function TaskBanner({ id, site = PRIMARY }: { id: string; site?: SiteRef }) {
   const { data: task } = useQuery(taskQuery(id, site));
+  const peek = useTaskPeekOpener();
   if (!task) return null;
   const note = isDelivery(task) ? task.result : task.status === "waiting_user" ? task.ask : "";
   const row = {
@@ -39,6 +42,12 @@ export function TaskBanner({ id, site = PRIMARY }: { id: string; site?: SiteRef 
       search={homeSearch(site)}
       data-testid="task-banner"
       data-site={site.key || undefined}
+      data-peek-target={peekTarget(site.key, id)}
+      onClick={(e) => {
+        if (!peek || !isPlainClick(e)) return;
+        e.preventDefault();
+        peek(site, id, e.currentTarget);
+      }}
       aria-label={t("chat.task.open", { id })}
       className={cls}
     >

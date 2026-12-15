@@ -2,12 +2,14 @@ import { cn, PersonaMedia } from "@evergenie/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { RowCode } from "../../components/RowCode";
+import { useTaskPeekOpener } from "../../components/TaskPeek";
 import { useAgents } from "../../data/agents";
 import { overviewQuery } from "../../data/queries";
 import { canLinkDetail } from "../../data/siteLinks";
 import { homeSearch, PRIMARY, type SiteRef } from "../../data/sites";
 import { type WaitingKind, workFor } from "../../data/waiting";
 import { type TextKey, t } from "../../i18n/zh-TW";
+import { isPlainClick, peekTarget } from "../../lib/taskPeekSearch";
 import { useDocumentVisible } from "../../lib/visible";
 
 const kindLabel: Record<WaitingKind | "todo", { key: TextKey; tone: string }> = {
@@ -27,6 +29,7 @@ interface Row {
 
 // 桌機（≥ 1280）討論串右側的角色欄：上半是她的影片，下半是「她手上的事」（REQ-156）。
 // 別台的秘書（S3-6）：影片、她手上的事都讀那台，連過去帶 ?home=。
+// 任務單那幾列在桌機聊天頁點了從右邊滑出詳情面板（WEB-195），不離開這一串。
 // waitingHere：這段對話正在等你回答（確認卡、選擇題，WEB-92）：總覽不列對話裡的提問，這裡多一列，不能寫「沒有等你處理的事」。
 export function PersonaPane({
   agentId,
@@ -42,6 +45,7 @@ export function PersonaPane({
   const visible = useDocumentVisible();
   const { data } = useQuery(overviewQuery(site));
   const work = workFor(data, [agentId]);
+  const peek = useTaskPeekOpener();
   const rows: Row[] = [
     ...work.items.map((i) => ({
       key: `${i.kind}-${i.id}`,
@@ -116,6 +120,8 @@ export function PersonaPane({
               </div>
             );
           }
+          // 任務單：桌機聊天頁一般左鍵從右邊滑出詳情面板（DEV-174、WEB-195），⌘／Ctrl＋點、中鍵照樣開新分頁。
+          const task = r.to === "/tasks/$id";
           return (
             <Link
               key={r.key}
@@ -123,6 +129,12 @@ export function PersonaPane({
               params={{ id: r.id }}
               search={homeSearch(site)}
               data-work-row={r.id}
+              data-peek-target={task ? peekTarget(site.key, r.id) : undefined}
+              onClick={(e) => {
+                if (!task || !peek || !isPlainClick(e)) return;
+                e.preventDefault();
+                peek(site, r.id, e.currentTarget);
+              }}
               className={cn(
                 rowCls,
                 "no-underline focus-visible:outline-2 focus-visible:outline-focus",

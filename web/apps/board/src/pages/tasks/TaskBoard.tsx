@@ -15,6 +15,7 @@ import { apiFor, homeSearch, type Site } from "../../data/sites";
 import { changeTaskStatus, OWNER_CLOSE, OWNER_OPEN } from "../../data/taskStatusChange";
 import { type TextKey, t } from "../../i18n/zh-TW";
 import { relativeAgo, waitedFor } from "../../lib/format";
+import { isPlainClick, peekTarget } from "../../lib/taskPeekSearch";
 import { statusKey, statusText, statusTone } from "../../lib/taskText";
 import {
   type BoardColumn,
@@ -25,7 +26,6 @@ import {
   needsConfirm,
   nextStatus,
 } from "./taskBoardRules";
-import { isPlainClick } from "./taskPeekSearch";
 
 type Row = OnSite<TaskRow>;
 
@@ -71,7 +71,7 @@ export function TaskBoard({
   /** 主伺服器已結束那份的讀取狀態：讀取中欄頭寫「…」，讀不到就說並給重試，不畫成 0（UXC-7）。 */
   closedLoad: { loading: boolean; failed: boolean; retry: () => void };
   /** 點了卡片：開右邊的詳情面板。 */
-  onPeek: (row: Row) => void;
+  onPeek: (row: Row, el: HTMLElement) => void;
 }) {
   const client = useQueryClient();
   // 放手後、伺服器回來前先畫在新的欄（樂觀更新）；重抓完就拿掉，以伺服器為準。
@@ -338,7 +338,7 @@ export function TaskBoard({
                     }}
                     onMove={(to) => request(r, to)}
                     onClose={() => closeOut([r])}
-                    onPeek={() => onPeek(r)}
+                    onPeek={(el) => onPeek(r, el)}
                   />
                 ))}
               </ul>
@@ -378,7 +378,7 @@ function BoardCard({
   /** 按 Close：收走這張結束的單。 */
   onClose: () => void;
   /** 一般左鍵點標題那塊：開詳情面板。 */
-  onPeek: () => void;
+  onPeek: (el: HTMLElement) => void;
 }) {
   const task: Task = { ...item.task, status };
   const movable = canDrag(task) && !busy;
@@ -418,11 +418,12 @@ function BoardCard({
         params={{ id: task.id ?? "" }}
         search={homeSearch(site)}
         draggable={false}
+        data-peek-target={peekTarget(site.key, task.id ?? "")}
         // 連結照舊指向詳情頁（⌘／Ctrl＋點、中鍵開新分頁）；一般左鍵攔下來開面板。
         onClick={(e) => {
           if (!isPlainClick(e)) return;
           e.preventDefault();
-          onPeek();
+          onPeek(e.currentTarget);
         }}
         className="flex flex-col gap-1.5 rounded-[12px] px-3 py-2.5 pr-11 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
       >

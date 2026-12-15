@@ -2,6 +2,7 @@ import { Spinner } from "@evergenie/ui";
 import { useParams } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { SiteNotice } from "../../components/SiteNotice";
+import { TaskPeek, TaskPeekOpener, useTaskPeek } from "../../components/TaskPeek";
 import { usePublishPageCounts } from "../../data/pageCounts";
 import { type Site, siteUsable, useHomeParam, useHomeSite, useSites } from "../../data/sites";
 import { t } from "../../i18n/zh-TW";
@@ -15,7 +16,24 @@ import { ThreadNotFound, ThreadView } from "./ThreadView";
 
 // /chat 與 /chat/$session 共用：≥ 1024px 兩欄（左 360 清單、右討論串）；比較窄時一次只顯示一個。
 // ≥ 1280px 開著討論串時預設是「討論串｜右側角色欄」（清單收起來），標題欄的「對話清單」鈕切回兩欄（REQ-156）。
+// 桌機開著一串時，任務橫幅、角色欄的任務點了從右邊滑出任務詳情面板（DEV-174、WEB-195，`?peek=`）：
+// 只有「細節」（本來就在聊天，不放「討論」分頁）；面板開著時這一串照樣在（只改網址參數，不換頁）。
 export function ChatPage() {
+  const { session } = useParams({ strict: false }) as { session?: string };
+  const desktop = useIsDesktop();
+  const peek = useTaskPeek();
+  const on = desktop && Boolean(session);
+  return (
+    <TaskPeekOpener.Provider value={on ? peek.open : null}>
+      <ChatPageBody />
+      {on ? (
+        <TaskPeek peek={peek.peek} onClose={peek.close} onTab={peek.setTab} opener={peek.opener} />
+      ) : null}
+    </TaskPeekOpener.Provider>
+  );
+}
+
+function ChatPageBody() {
   const { session } = useParams({ strict: false }) as { session?: string };
   const wide = useIsWide();
   const desktop = useIsDesktop();

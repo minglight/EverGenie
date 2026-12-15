@@ -7,6 +7,7 @@ import { ActionButton } from "../components/ActionButton";
 import { SiteNotice } from "../components/SiteNotice";
 import { LoadFailed, LoadingBlock } from "../components/StateViews";
 import { isTaskOpen, StartTaskButton } from "../components/TaskActions";
+import type { TaskChatSlot } from "../components/TaskPeek";
 import { useAgents } from "../data/agents";
 import { openTaskRoom } from "../data/answers";
 import { refreshAll } from "../data/live";
@@ -15,7 +16,6 @@ import { homeSearch, type Site, siteUsable } from "../data/sites";
 import { t } from "../i18n/zh-TW";
 import { reasonOf } from "../lib/reason";
 import { ThreadView } from "../pages/chat/ThreadView";
-import type { TaskChatSlot } from "../pages/tasks/TaskPeek";
 
 // 任務看板詳情面板的「跟〈秘書〉討論」分頁（DEV-174、WEB-195）：這張單的專屬工作對話直接在面板裡聊。
 // 任務頁不能 import 聊天頁（FEN-27），所以畫面組在外殼這裡、由 router 交給任務頁（跟 GoalChat 同一個做法）。

@@ -132,3 +132,68 @@ test("TestChatWorkAskCloseOne", async ({ page, seed, hgServer }) => {
     await seed.closeAllWork();
   }
 });
+
+// Guards: WEB-195
+// 聊天頁點任務也從右邊滑出詳情面板（DEV-174，作者 2026-12-15「一不做二不休，你幫我把這個右邊彈出也做在聊天視窗」）：
+// 任務橫幅、角色欄裡的任務單一般左鍵不換頁；面板只有細節、沒有分頁切換；面板開著這一串照樣在（輸入框的字還在）。
+test("TestChatTaskPeekPanel", async ({ page, seed }) => {
+  await seed.closeAllWork();
+  try {
+    const title = `聊天面板 ${rand()}`;
+    const task = await seed.doingTask(title);
+    // 角色欄「她手上的事」列的是等你處理的：造一張要你驗收的。
+    const reviewTitle = `聊天面板驗收 ${rand()}`;
+    const review = await seed.reviewTask(reviewTitle);
+    await openRoom(seed, task);
+    const thread = `/chat/code-sec-${num(task)}`;
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(thread);
+    const banner = page.getByTestId("task-banner");
+    await expect(banner).toBeVisible({ timeout: 20_000 });
+    // 連結照舊指向詳情頁（⌘／Ctrl＋點、中鍵開新分頁）。
+    await expect(banner).toHaveAttribute("href", `/tasks/${task}`);
+    const draft = `還沒送的話 ${rand()}`;
+    await page.locator("#hg-composer").fill(draft);
+
+    // 點橫幅：網址有 peek、還在這一串；面板出現、看得到標題，沒有「細節｜討論」切換。
+    await banner.click();
+    await expect.poll(() => new URL(page.url()).searchParams.get("peek")).toBe(task);
+    expect(new URL(page.url()).pathname).toBe(thread);
+    const panel = page.getByRole("dialog", { name: new RegExp(title) });
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("group", { name: "面板內容" })).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: /討論$/ })).toHaveCount(0);
+    await expect(panel.getByRole("heading", { name: title, exact: true })).toBeVisible();
+
+    // Esc 關掉：網址只拿掉 peek，還在這一串，焦點回橫幅，輸入框的字還在。
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    await expect.poll(() => new URL(page.url()).searchParams.get("peek")).toBeNull();
+    expect(new URL(page.url()).pathname).toBe(thread);
+    await expect(banner).toBeFocused();
+    await expect(page.locator("#hg-composer")).toHaveValue(draft);
+
+    // 重新整理照網址再打開；上一頁關掉、留在這一串。
+    await banner.click();
+    await expect(panel).toBeVisible();
+    await page.reload();
+    await expect(panel).toBeVisible();
+    await page.goBack();
+    await expect(panel).toHaveCount(0);
+    expect(new URL(page.url()).pathname).toBe(thread);
+
+    // 角色欄裡要你驗收的那張：點了也是面板（不換頁），關掉焦點回那一列。
+    const row = page.locator(`[data-work-row="${review}"]`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await row.click();
+    await expect.poll(() => new URL(page.url()).searchParams.get("peek")).toBe(review);
+    expect(new URL(page.url()).pathname).toBe(thread);
+    const reviewPanel = page.getByRole("dialog", { name: new RegExp(reviewTitle) });
+    await expect(reviewPanel).toBeVisible();
+    await reviewPanel.getByRole("button", { name: "關閉" }).click();
+    await expect(reviewPanel).toHaveCount(0);
+    await expect(row).toBeFocused();
+  } finally {
+    await seed.closeAllWork();
+  }
+});
