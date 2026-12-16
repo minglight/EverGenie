@@ -1,9 +1,10 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 
 // 看板登入（DEV-178）：home.toml 的 [web] login 開了之後，名單外的瀏覽器開頁導到 /login、/api 回 401；
-// 打對密碼回到原頁，cookie 長效（關掉瀏覽器重開不用再登）；連續打錯被擋。
+// 打對密碼回到原頁，只對這個分頁有效：新開分頁要再登、cookie 關掉瀏覽器就沒（伺服器那邊 24 小時失效由 Go 測試驗）；連續打錯被擋。
 // 信任裝置（WhoIs）要真的 Tailscale，由 Go 測試（board/login_test.go）與開發家真機驗。
 // 會改家的 home.toml：結束一定還原（同一個 worker 的下一個 spec 不受影響；密碼檔留著沒關係，沒開登入時不看它）。
 // 限速以來源位址算，e2e 全從 127.0.0.1 來：打錯太多次那段放最後。
@@ -27,7 +28,20 @@ function setLogin(home: string, on: boolean) {
   writeFileSync(file, on ? base.replace(/^\[web\]$/m, "[web]\nlogin = true") : base);
 }
 
-test("TestLoginGateAndRememberedBrowser", async ({ page, browser, hgServer, baseURL }) => {
+// 這個分頁自己打 /api（帶 sessionStorage 裡的分頁鑰匙，跟看板一樣）。
+async function apiStatus(p: Page): Promise<number> {
+  return p.evaluate(async () => {
+    const tab = sessionStorage.getItem("eg.login.tab");
+    const res = await fetch("/api/tasks/list", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(tab ? { "X-EG-Tab": tab } : {}) },
+      body: "{}",
+    });
+    return res.status;
+  });
+}
+
+test("TestLoginGateAndPerTab", async ({ page, browser, hgServer, baseURL }) => {
   // 沒開登入：跟平常一樣，順便先把密碼設好（沒開登入＝連得到就是主人）。
   const set = await page.request.post("/auth/set_password", { data: { password: PASSWORD } });
   expect(set.status()).toBe(200);
@@ -51,31 +65,51 @@ test("TestLoginGateAndRememberedBrowser", async ({ page, browser, hgServer, base
 
   await p.getByLabel("密碼").fill(PASSWORD);
   await p.getByRole("button", { name: "登入" }).click();
+  // 回到原頁，網址上的分頁鑰匙已經收掉。
   await expect(p).toHaveURL(/\/tasks$/);
-  expect((await p.request.post("/api/tasks/list", { data: {} })).status()).toBe(200);
+  await expect.poll(() => apiStatus(p)).toBe(200);
+  // 只有 cookie、沒有分頁鑰匙（例：從網址列直接打）不算。
+  expect((await p.request.post("/api/tasks/list", { data: {} })).status()).toBe(401);
 
-  // cookie 是長效的（半年左右），不是關掉瀏覽器就沒的那種。
-  const cookies = await fresh.cookies();
-  const login = cookies.find((c) => c.name.startsWith("eg_login_"));
+  // cookie 是瀏覽器關掉就沒的那種。
+  const login = (await fresh.cookies()).find((c) => c.name.startsWith("eg_login_"));
   expect(login?.httpOnly).toBe(true);
-  expect(login?.expires ?? 0).toBeGreaterThan(Date.now() / 1000 + 170 * 24 * 3600);
+  expect(login?.expires).toBe(-1);
 
-  // 「關掉瀏覽器再開」：帶著存下來的 cookie 開新的瀏覽器，直接進得去。
-  const state = await fresh.storageState();
+  // 同一個瀏覽器新開分頁：要再打密碼。
+  // 先讓第一個分頁停在不開即時連線的頁面（還是同一個分頁、鑰匙還在）：本機 http 同一個網站最多 6 條連線，
+  // 兩個看板分頁的長連線會把第二個分頁的請求卡住排隊（經 Tailscale 的 https 不會）。
+  await p.goto("/manifest.webmanifest");
+  const tab2 = await fresh.newPage();
+  await tab2.goto("/settings/machine");
+  await expect(tab2).toHaveURL(/\/login\?next=/);
+  await tab2.getByLabel("密碼").fill(PASSWORD);
+  // 登入回的 303 導回去的網址（帶一次性兌換碼）：之後拿來試「從瀏覽紀錄再開一次」。
+  const [posted] = await Promise.all([
+    tab2.waitForResponse(
+      (r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/login",
+    ),
+    tab2.getByRole("button", { name: "登入" }).click(),
+  ]);
+  const claimedURL = posted.headers().location ?? "";
+  expect(claimedURL).toMatch(/^\/settings\/machine#eg-claim=/);
+  await expect(tab2).toHaveURL(/\/settings\/machine$/);
+  await expect(tab2.getByText("看板要登入")).toBeVisible();
+  await expect(tab2.getByTestId("login-state")).toHaveText("這個瀏覽器用密碼登入");
+  await expect(tab2.getByTestId("login-sessions")).toContainText("就是這個");
+  // 登入導回來的網址（瀏覽紀錄裡那個）在新分頁再開一次：兌換碼已經用過，還是要打密碼。
+  const replay = await fresh.newPage();
+  await replay.goto(claimedURL);
+  await expect(replay).toHaveURL(/\/login\?next=/);
+  await replay.close();
+  // 第二個分頁登入不影響第一個。
+  expect(await apiStatus(p)).toBe(200);
+
+  // 登出之後回到登入頁，兩個分頁都不能再用。
+  await tab2.getByRole("button", { name: "登出" }).click();
+  await expect(tab2).toHaveURL(/\/login/);
+  expect(await apiStatus(p)).toBe(401);
   await fresh.close();
-  const again = await browser.newContext({ baseURL, storageState: state });
-  const q = await again.newPage();
-  await q.goto("/settings/machine");
-  await expect(q).toHaveURL(/\/settings\/machine$/);
-  await expect(q.getByText("看板要登入")).toBeVisible();
-  await expect(q.getByTestId("login-state")).toHaveText("這個瀏覽器用密碼登入");
-  await expect(q.getByTestId("login-sessions")).toContainText("就是這個");
-
-  // 登出之後回到登入頁，同一個 cookie 不能再用。
-  await q.getByRole("button", { name: "登出" }).click();
-  await expect(q).toHaveURL(/\/login/);
-  expect((await q.request.post("/api/tasks/list", { data: {} })).status()).toBe(401);
-  await again.close();
 });
 
 test("TestLoginRateLimited", async ({ browser, hgServer, baseURL }) => {

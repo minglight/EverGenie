@@ -47,7 +47,7 @@ button { min-height: 44px; padding: 0 20px; border-radius: 999px; border: 0;
 <input type="password" id="password" name="password" autocomplete="current-password" required autofocus>
 <button type="submit">登入</button>
 </form>
-<p class="hint">登入後這個瀏覽器會記住半年。忘了密碼：從信任的裝置打開看板，到「設定 → 這台電腦 → 登入」重設。</p>
+<p class="hint">登入只對這個分頁有效：重新打開分頁、或過了 24 小時，要再打一次密碼（信任的裝置不用）。忘了密碼：從信任的裝置打開看板，到「設定 → 這台電腦 → 登入」重設。</p>
 </main>
 </body>
 </html>

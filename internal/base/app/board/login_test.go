@@ -88,11 +88,63 @@ func sessionCookie(t *testing.T, e *env, w *httptest.ResponseRecorder) *http.Coo
 	return nil
 }
 
-func status(t *testing.T, e *env, from string, cookie *http.Cookie) authStatus {
+// ticket 是打對密碼拿到的：cookie＋這個分頁的鑰匙（導回網址 #eg-tab= 後面那段）。
+type ticket struct {
+	cookie *http.Cookie
+	tab    string
+}
+
+func ticketOf(t *testing.T, e *env, w *httptest.ResponseRecorder) ticket {
+	t.Helper()
+	c := sessionCookie(t, e, w)
+	return ticket{cookie: c, tab: tabOf(t, e, w, c)}
+}
+
+// claimCode：導回去的網址 #eg-claim= 後面的兌換碼。
+func claimCode(t *testing.T, w *httptest.ResponseRecorder) string {
+	t.Helper()
+	loc := w.Header().Get("Location")
+	i := strings.Index(loc, "#eg-claim=")
+	if i < 0 {
+		t.Fatalf("導回去的網址沒有兌換碼：%q", loc)
+	}
+	return loc[i+len("#eg-claim="):]
+}
+
+func claim(e *env, code string, c *http.Cookie, from string) *httptest.ResponseRecorder {
+	r := req(http.MethodPost, authPrefix+"claim", `{"code":"`+code+`"}`, from)
+	if c != nil {
+		r.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+	}
+	return serve(e, r)
+}
+
+// tabOf：照看板啟動時那樣，拿兌換碼換分頁鑰匙。
+func tabOf(t *testing.T, e *env, w *httptest.ResponseRecorder, c *http.Cookie) string {
+	t.Helper()
+	res := claim(e, claimCode(t, w), c, laptopIP)
+	if res.Code != http.StatusOK {
+		t.Fatalf("換鑰匙：%d %s", res.Code, res.Body.String())
+	}
+	return decode[struct {
+		Tab string `json:"tab"`
+	}](t, res).Tab
+}
+
+// on：帶 cookie 和分頁鑰匙（看板自己打 /api 的樣子）。
+func (tk ticket) on(r *http.Request) *http.Request {
+	r.AddCookie(&http.Cookie{Name: tk.cookie.Name, Value: tk.cookie.Value})
+	if tk.tab != "" {
+		r.Header.Set(tabHeader, tk.tab)
+	}
+	return r
+}
+
+func status(t *testing.T, e *env, from string, tk *ticket) authStatus {
 	t.Helper()
 	r := req(http.MethodPost, authPrefix+"status", "{}", from)
-	if cookie != nil {
-		r.AddCookie(cookie)
+	if tk != nil {
+		tk.on(r)
 	}
 	return decode[authStatus](t, serve(e, r))
 }
@@ -161,7 +213,7 @@ func TestLoginOnBlocksDataAndRedirectsPages(t *testing.T) {
 	}
 }
 
-func TestLoginPasswordSessionSurvivesAndLogout(t *testing.T) {
+func TestLoginPasswordSessionIsPerTabAndLogout(t *testing.T) {
 	e := newEnv(t, "")
 	setPassword(t, e, goodPW)
 	rewriteWeb(t, e, loginOnWeb)
@@ -170,55 +222,169 @@ func TestLoginPasswordSessionSurvivesAndLogout(t *testing.T) {
 		t.Fatalf("打錯：%d %s", w.Code, w.Body.String())
 	}
 	w := loginForm(e, goodPW, laptopIP)
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/tasks" {
+	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/tasks#eg-claim=") {
 		t.Fatalf("登入：%d %v", w.Code, w.Header())
 	}
-	c := sessionCookie(t, e, w)
-	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.MaxAge < int((170*24*time.Hour).Seconds()) {
-		t.Fatalf("cookie 要長效、HttpOnly、Secure、Lax：%+v", c)
+	tk := ticketOf(t, e, w)
+	c := tk.cookie
+	// 瀏覽器關掉就沒的 cookie（沒有 Max-Age、Expires），HttpOnly、Secure、Lax。
+	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.MaxAge != 0 || !c.Expires.IsZero() || strings.Contains(w.Header().Get("Set-Cookie"), "Max-Age") {
+		t.Fatalf("cookie 要關瀏覽器就沒、HttpOnly、Secure、Lax：%+v", c)
 	}
-	// 關掉瀏覽器重開＝帶著同一個 cookie 再來。
-	r := req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP)
-	r.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
-	if w := serve(e, r); w.Code == http.StatusUnauthorized {
-		t.Fatalf("帶 cookie 還要登入：%d", w.Code)
+	// 同一個分頁（cookie＋鑰匙）：過。
+	if w := serve(e, tk.on(req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP))); w.Code == http.StatusUnauthorized {
+		t.Fatalf("帶 cookie 和鑰匙還要登入：%d", w.Code)
 	}
-	st := status(t, e, laptopIP, c)
+	// 新開的分頁＝只有 cookie、沒有鑰匙：/api 401，登入頁要再打密碼（不直接放行）。
+	only := ticket{cookie: c}
+	if w := serve(e, only.on(req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP))); w.Code != http.StatusUnauthorized {
+		t.Fatalf("沒鑰匙的分頁：%d", w.Code)
+	}
+	if w := serve(e, only.on(req(http.MethodGet, loginPath+"?next=%2Ftasks", "", laptopIP))); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "login-page") {
+		t.Fatalf("新分頁開登入頁要給表單：%d %v", w.Code, w.Header())
+	}
+	// 別人的鑰匙、亂猜的鑰匙都不算。
+	if w := serve(e, ticket{cookie: c, tab: strings.Repeat("y", 43)}.on(req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP))); w.Code != http.StatusUnauthorized {
+		t.Fatalf("假鑰匙：%d", w.Code)
+	}
+	// 瀏覽器直接載入的檔案（帶不了標頭）只看 cookie。
+	if w := serve(e, only.on(req(http.MethodGet, "/avatars/x.png", "", laptopIP))); w.Code == http.StatusUnauthorized {
+		t.Fatalf("頭像只看 cookie：%d", w.Code)
+	}
+	// 第二個分頁再登一次：沿用同一筆登入（不換 cookie），兩個分頁都能用。
+	w2 := loginForm(e, goodPW, laptopIP, "Cookie", c.Name+"="+c.Value)
+	if again := sessionCookie(t, e, w2); w2.Code != http.StatusSeeOther || again.Value != c.Value || again.MaxAge != 0 {
+		t.Fatalf("第二個分頁登入沿用同一個 cookie（照原值、不給 Max-Age 再設一次）：%d %+v", w2.Code, again)
+	}
+	tk2 := ticket{cookie: c, tab: tabOf(t, e, w2, c)}
+	for i, x := range []ticket{tk, tk2} {
+		if w := serve(e, x.on(req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP))); w.Code == http.StatusUnauthorized {
+			t.Fatalf("第 %d 個分頁：%d", i+1, w.Code)
+		}
+	}
+	st := status(t, e, laptopIP, &tk)
 	if st.Via != string(viaSession) || len(st.Sessions) != 1 || !st.Sessions[0].Current || !st.HasPassword {
 		t.Fatalf("status：%+v", st)
 	}
-	// 檔案權限 0600、不在 vault。
+	if st := status(t, e, laptopIP, &only); st.Via != "" || len(st.Sessions) != 0 {
+		t.Fatalf("沒鑰匙的 status 不給名單：%+v", st)
+	}
+	// 檔案權限 0600、不在 vault；不存 cookie、鑰匙、密碼原文。
 	file := platform.LayoutFor(e.home).Secrets(loginFileName)
 	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("web-login.json：%v %v", info, err)
 	}
 	raw, _ := os.ReadFile(file)
-	if strings.Contains(string(raw), c.Value) || strings.Contains(string(raw), goodPW) {
-		t.Fatal("檔案裡不能有 cookie 原文或密碼原文")
+	if strings.Contains(string(raw), c.Value) || strings.Contains(string(raw), tk.tab) || strings.Contains(string(raw), goodPW) || strings.Contains(string(raw), "eg-claim") {
+		t.Fatal("檔案裡不能有 cookie、鑰匙或密碼原文")
 	}
-	// 假的、過期的 cookie 不算。
-	r = req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP)
-	r.AddCookie(&http.Cookie{Name: c.Name, Value: strings.Repeat("x", 43)})
-	if w := serve(e, r); w.Code != http.StatusUnauthorized {
+	// 假 cookie 不算。
+	if w := serve(e, ticket{cookie: &http.Cookie{Name: c.Name, Value: strings.Repeat("x", 43)}, tab: tk.tab}.on(req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP))); w.Code != http.StatusUnauthorized {
 		t.Fatalf("假 cookie：%d", w.Code)
 	}
-	e.m.d.Clock.(*platform.FakeClock).Advance(loginTTL + time.Hour)
-	r = req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP)
-	r.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
-	if w := serve(e, r); w.Code != http.StatusUnauthorized {
-		t.Fatalf("過期的 cookie：%d", w.Code)
+	// 每把鑰匙從發出起 24 小時一定失效：一直在用也不延長；隔天快到時才登的那把，自己算 24 小時。
+	clock := e.m.d.Clock.(*platform.FakeClock)
+	clock.Advance(loginTTL - time.Hour)
+	if w := serve(e, tk.on(req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP))); w.Code == http.StatusUnauthorized {
+		t.Fatalf("快到 24 小時還能用：%d", w.Code)
 	}
-	e.m.d.Clock.(*platform.FakeClock).Advance(-(loginTTL + time.Hour))
-	// 登出之後同一個 cookie 不能再用。
-	r = req(http.MethodPost, authPrefix+"logout", "{}", laptopIP)
-	r.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
-	if w := serve(e, r); w.Code != http.StatusOK {
+	tk3 := ticket{cookie: c, tab: tabOf(t, e, loginForm(e, goodPW, laptopIP, "Cookie", c.Name+"="+c.Value), c)}
+	clock.Advance(2 * time.Hour)
+	if w := serve(e, tk.on(req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP))); w.Code != http.StatusUnauthorized {
+		t.Fatalf("第一把過了 24 小時：%d", w.Code)
+	}
+	if w := serve(e, tk3.on(req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP))); w.Code == http.StatusUnauthorized {
+		t.Fatalf("剛才才登的那把不該跟著過期：%d", w.Code)
+	}
+	clock.Advance(loginTTL)
+	if w := serve(e, ticket{cookie: c}.on(req(http.MethodGet, "/avatars/x.png", "", laptopIP))); w.Code != http.StatusUnauthorized {
+		t.Fatalf("鑰匙全過期，cookie 也不算：%d", w.Code)
+	}
+	clock.Advance(-(loginTTL + time.Hour)) // 回到第一把剛過期、tk3 還有效的時候
+	if w := serve(e, tk3.on(req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP))); w.Code == http.StatusUnauthorized {
+		t.Fatalf("登出前 tk3 要還能用：%d", w.Code)
+	}
+	// 登出之後同一個 cookie、鑰匙都不能再用。
+	if w := serve(e, tk3.on(req(http.MethodPost, authPrefix+"logout", "{}", laptopIP))); w.Code != http.StatusOK {
 		t.Fatalf("登出：%d", w.Code)
 	}
-	r = req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP)
-	r.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
-	if w := serve(e, r); w.Code != http.StatusUnauthorized {
+	if w := serve(e, tk3.on(req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP))); w.Code != http.StatusUnauthorized {
 		t.Fatalf("登出後：%d", w.Code)
+	}
+}
+
+// 兌換碼：只能換一次、要帶同一個瀏覽器的登入 cookie、2 分鐘內有效。網址留在瀏覽紀錄裡也換不到第二次。
+func TestLoginClaimCodeIsOneShot(t *testing.T) {
+	e := newEnv(t, "")
+	setPassword(t, e, goodPW)
+	rewriteWeb(t, e, loginOnWeb)
+	w := loginForm(e, goodPW, laptopIP)
+	c := sessionCookie(t, e, w)
+	code := claimCode(t, w)
+	if res := claim(e, code, nil, laptopIP); res.Code != http.StatusUnauthorized {
+		t.Fatalf("沒 cookie 換：%d", res.Code)
+	}
+	// 上面那次已經用掉（換不到也作廢）：再登一次拿新的。
+	w = loginForm(e, goodPW, laptopIP, "Cookie", c.Name+"="+c.Value)
+	code = claimCode(t, w)
+	if res := claim(e, code, c, laptopIP); res.Code != http.StatusOK {
+		t.Fatalf("第一次換：%d %s", res.Code, res.Body.String())
+	}
+	if res := claim(e, code, c, laptopIP); res.Code != http.StatusUnauthorized {
+		t.Fatalf("同一個兌換碼第二次：%d", res.Code)
+	}
+	w = loginForm(e, goodPW, laptopIP, "Cookie", c.Name+"="+c.Value)
+	code = claimCode(t, w)
+	e.m.d.Clock.(*platform.FakeClock).Advance(claimTTL + time.Second)
+	if res := claim(e, code, c, laptopIP); res.Code != http.StatusUnauthorized {
+		t.Fatalf("過期的兌換碼：%d", res.Code)
+	}
+	// 別的瀏覽器（另一筆有效登入）拿到這個瀏覽器的兌換碼也換不到。
+	other := sessionCookie(t, e, loginForm(e, goodPW, "100.64.3.3"))
+	w = loginForm(e, goodPW, laptopIP, "Cookie", c.Name+"="+c.Value)
+	if res := claim(e, claimCode(t, w), other, laptopIP); res.Code != http.StatusUnauthorized {
+		t.Fatalf("別筆登入的 cookie 換：%d", res.Code)
+	}
+}
+
+// 推播的 service worker 問「這台是誰」（get_mode）拿不到分頁鑰匙：只要 cookie。其他 /api 照樣要鑰匙。
+func TestLoginGetModeNeedsOnlyCookie(t *testing.T) {
+	e := newEnv(t, "")
+	setPassword(t, e, goodPW)
+	rewriteWeb(t, e, loginOnWeb)
+	only := ticket{cookie: sessionCookie(t, e, loginForm(e, goodPW, laptopIP))}
+	pass := func(r *http.Request) bool { return e.m.gateLogin(httptest.NewRecorder(), r) }
+	if !pass(only.on(req(http.MethodPost, "/api/system/get_mode", "{}", laptopIP))) {
+		t.Fatal("get_mode 只帶 cookie 要過")
+	}
+	if pass(req(http.MethodPost, "/api/system/get_mode", "{}", laptopIP)) {
+		t.Fatal("get_mode 什麼都沒帶不能過")
+	}
+	if pass(only.on(req(http.MethodPost, "/api/system/get_health", "{}", laptopIP))) {
+		t.Fatal("其他 /api 只帶 cookie 不能過")
+	}
+}
+
+// 舊版發的登入（半年、沒有分頁鑰匙）：升級後一律要重登。
+func TestLoginOldLongSessionsNoLongerCount(t *testing.T) {
+	e := newEnv(t, "")
+	setPassword(t, e, goodPW)
+	rewriteWeb(t, e, loginOnWeb)
+	token := strings.Repeat("o", 43)
+	now := e.m.now()
+	if err := e.m.withLogin(func(d *loginData, _ time.Time) (bool, error) {
+		d.Sessions = append(d.Sessions, loginSession{Hash: tokenHash(token), CreatedAt: now.Add(-2 * time.Hour), ExpiresAt: now.Add(180 * 24 * time.Hour), LastSeen: now})
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	old := ticket{cookie: &http.Cookie{Name: e.m.cookieName(), Value: token}}
+	if w := serve(e, old.on(req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP))); w.Code != http.StatusUnauthorized {
+		t.Fatalf("沒鑰匙的舊登入：%d", w.Code)
+	}
+	e.m.d.Clock.(*platform.FakeClock).Advance(23 * time.Hour)
+	if w := serve(e, old.on(req(http.MethodGet, "/avatars/x.png", "", laptopIP))); w.Code != http.StatusUnauthorized {
+		t.Fatalf("舊登入過了建立後 24 小時，連檔案也不行：%d", w.Code)
 	}
 }
 
@@ -318,10 +484,10 @@ func TestLoginChangePasswordNeedsCurrentAndRevokesOthers(t *testing.T) {
 	fakeWhois(e)
 	setPassword(t, e, goodPW)
 	rewriteWeb(t, e, loginOnWeb)
-	a := sessionCookie(t, e, loginForm(e, goodPW, laptopIP))
-	b := sessionCookie(t, e, loginForm(e, goodPW, "100.64.3.3"))
+	a := ticketOf(t, e, loginForm(e, goodPW, laptopIP))
+	b := ticketOf(t, e, loginForm(e, goodPW, "100.64.3.3"))
 
-	withCookie := func(r *http.Request, c *http.Cookie) *http.Request { r.AddCookie(c); return r }
+	withCookie := func(r *http.Request, tk ticket) *http.Request { return tk.on(r) }
 	w := serve(e, withCookie(req(http.MethodPost, authPrefix+"set_password", `{"current":"wrong","password":"brand-new-pw"}`, laptopIP), a))
 	if er := decodeErr(t, w); w.Code != http.StatusBadRequest || er.Field != "current" {
 		t.Fatalf("舊密碼打錯：%d %+v", w.Code, er)

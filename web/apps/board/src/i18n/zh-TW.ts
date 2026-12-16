@@ -1414,7 +1414,8 @@ const dict = {
   // 設定 → 這台電腦 → 登入（DEV-178）
   "settings.login.group": "登入",
   "settings.login.on": "看板要登入",
-  "settings.login.onHint": "信任名單上的裝置直接進來；其他裝置（包括同帳號的新裝置）要打密碼。",
+  "settings.login.onHint":
+    "信任名單上的裝置直接進來；其他裝置（包括同帳號的新裝置）要打密碼，而且只對那個分頁有效：重新打開分頁或過了 24 小時要再打一次。",
   "settings.login.off": "看板沒開登入",
   "settings.login.offHint":
     "現在連得到看板的裝置都能用。想開：先設好密碼、把自己的手機加進名單，再跟秘書說「幫我開看板登入」。",

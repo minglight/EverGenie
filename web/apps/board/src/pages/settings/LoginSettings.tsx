@@ -1,4 +1,4 @@
-import { ApiError, goLoginOn401 } from "@evergenie/sdk-web";
+import { ApiError, goLoginOn401, loginTabHeaders, loginTabReady } from "@evergenie/sdk-web";
 import { Button } from "@evergenie/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
@@ -40,10 +40,11 @@ export interface AuthStatus {
 async function auth<T = AuthStatus>(name: string, body: object = {}): Promise<T> {
   const path = `/auth/${name}`;
   let res: Response;
+  await loginTabReady();
   try {
     res = await fetch(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...loginTabHeaders(path) },
       body: JSON.stringify(body),
     });
   } catch {

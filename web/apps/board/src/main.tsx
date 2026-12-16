@@ -1,5 +1,7 @@
 // 一定要第一個 import：改名前存的偏好、草稿（hg. 開頭的鍵）先搬到新鍵，後面的模組載入時才讀得到。
 import "./lib/storageRenameBoot";
+// 第二個：登入後導回來的網址帶著分頁鑰匙（#eg-claim= 兌換碼，換成分頁鑰匙），路由讀網址之前先收好、拿掉（DEV-178）。
+import "./lib/loginTabBoot";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";

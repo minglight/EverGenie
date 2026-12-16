@@ -1,4 +1,5 @@
 import type { Error as SdkError } from "./gen/types";
+import { isOwnOrigin, loginTabHeaders, loginTabReady } from "./loginTab";
 
 const UNAVAILABLE = "連不到看板服務，稍後會自動重試";
 const TIMED_OUT = "等太久沒有回應，可以再試一次";
@@ -54,11 +55,11 @@ async function toApiError(res: Response): Promise<ApiError> {
 }
 
 /**
- * 看板開了登入、這個瀏覽器沒過關（DEV-178）：這台自己的請求（路徑 / 開頭）回 401，就整頁換到登入頁，登入後回到現在這頁。
+ * 看板開了登入、這個瀏覽器沒過關（DEV-178）：這台自己的請求（/ 開頭或同來源的完整網址）回 401，就整頁換到登入頁，登入後回到現在這頁。
  * 別台看板（https://別台/api/…）的 401 不管：那是那一台的事，這一頁照常顯示錯誤。
  */
 export function goLoginOn401(path: string, res: Response): void {
-  if (res.status !== 401 || !path.startsWith("/") || typeof window === "undefined") return;
+  if (res.status !== 401 || !isOwnOrigin(path)) return;
   if (window.location.pathname === "/login") return;
   const here = window.location.pathname + window.location.search + window.location.hash;
   window.location.assign(`/login?next=${encodeURIComponent(here)}`);
@@ -67,16 +68,17 @@ export function goLoginOn401(path: string, res: Response): void {
 // 用字元數估：JSON 多半是 ASCII；中文一字 3 bytes，所以留足餘裕。
 const KEEPALIVE_MAX = 16_000;
 
-function post(
+async function post(
   path: string,
   req: unknown,
   signal?: AbortSignal,
   keepalive?: boolean,
 ): Promise<Response> {
   const body = JSON.stringify(req);
+  if (isOwnOrigin(path)) await loginTabReady();
   return fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...loginTabHeaders(path) },
     body,
     signal,
     // 瀏覽器限制 keepalive 請求的內容合計 64 KiB，超過會直接失敗；長訊息照一般請求送。

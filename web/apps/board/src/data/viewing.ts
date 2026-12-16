@@ -1,4 +1,4 @@
-import type { Nudge } from "@evergenie/sdk-web";
+import { loginTabHeaders, type Nudge } from "@evergenie/sdk-web";
 import { useEffect, useRef } from "react";
 import { useDocumentVisible } from "../lib/visible";
 import { apiFor, PRIMARY, type SiteRef } from "./sites";
@@ -188,9 +188,10 @@ export function usePresenceReporter(
     // 跨站也要 keepalive：S3-0b 量過，pagehide 時只有帶 keepalive 的 POST 送得到別台。
     const onHide = () => {
       for (const t of targets) {
-        void fetch(`${t.site.base}/api/notify/presence`, {
+        const presence = `${t.site.base}/api/notify/presence`;
+        void fetch(presence, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...loginTabHeaders(presence) },
           body: JSON.stringify({ client, away: true }),
           keepalive: true,
         }).catch(() => {});

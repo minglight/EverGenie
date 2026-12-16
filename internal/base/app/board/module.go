@@ -58,6 +58,7 @@ type Module struct {
 	// 看板登入（login.go，DEV-178）
 	login   loginStore
 	limiter loginLimiter
+	claims  tabClaims
 	whois   whoisCache
 }
 

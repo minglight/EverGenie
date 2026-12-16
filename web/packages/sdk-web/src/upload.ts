@@ -1,3 +1,4 @@
+import { loginTabHeaders, loginTabReady } from "./loginTab";
 import { ApiError, goLoginOn401 } from "./transport";
 
 /** 伺服器的上限（internal/base/app/board/upload.go）；先在本機擋掉，免得白傳一次。 */
@@ -84,10 +85,11 @@ export async function uploadHomeBackup(file: File, base = ""): Promise<HomeBacku
 
 async function post(url: string, file: File, headers: Record<string, string>): Promise<Response> {
   let res: Response;
+  await loginTabReady();
   try {
     res = await fetch(url, {
       method: "POST",
-      headers: { ...headers, "X-Requested-With": "evergenie" },
+      headers: { ...headers, "X-Requested-With": "evergenie", ...loginTabHeaders(url) },
       body: file,
     });
   } catch {

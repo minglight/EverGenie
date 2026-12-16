@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("@evergenie/sdk-web", () => ({
   ApiError: class extends Error {},
+  loginTabHeaders: () => ({}),
   api: { notify: { presence: api.presence, resolveNudge: api.resolveNudge } },
   // 別台的 api：記下是送到哪一台（base）。
   makeApi: (base: string) => ({

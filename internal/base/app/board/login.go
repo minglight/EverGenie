@@ -36,7 +36,15 @@ import (
 // 來源位址（X-Forwarded-For）問 tailscaled 的 WhoIs，比對節點的 StableID。只看 Tailscale-User-Login 不夠：那是帳號，
 // 同帳號的新裝置（例：剛裝好 Tailscale 的公司電腦）也帶一樣的登入。WhoIs 查不到、名單外、從 127.0.0.1 直接打的，一律要登入。
 //
-// 登入：密碼（bcrypt）＋長效 cookie（loginTTL；關掉瀏覽器重開不用再登）。連續打錯限速（loginLimiter）。
+// 登入：密碼（bcrypt）。只對登入的那個分頁有效、最多 loginTTL（作者 2026-12-16 定：重開分頁就要再打密碼，24 小時一定失效）：
+//   - cookie 是瀏覽器關掉就沒的那種（不給 Max-Age），存登入的 token；伺服器那邊從登入起算 loginTTL，到了就失效，用多久都不延長。
+//   - 每次打對密碼另外發一把「分頁鑰匙」。導回去的網址 # 後面只放一次性的兌換碼（eg-claim=，2 分鐘內、只能換一次：
+//     網址會留在瀏覽紀錄和網址列的自動完成裡，放鑰匙本身的話開新分頁點舊網址就進得來）；看板一啟動先從網址拿掉，
+//     再 POST /auth/claim 換到鑰匙、收進 sessionStorage（只屬於這個分頁）。/api、上傳、/auth 要同時帶 cookie 和 X-EG-Tab 才算過關。
+//     每把鑰匙從發出起算 loginTTL；cookie 只要還有一把鑰匙沒過期就算有效（給瀏覽器直接載入的檔案用）。
+//     新開的分頁沒有鑰匙，第一個 /api 回 401 就到登入頁。頭像、分享檔這類瀏覽器直接載入的檔案帶不了標頭，只看 cookie。
+//   - 同一個瀏覽器再登入一次（另一個分頁）：沿用原本那筆登入、多發一把鑰匙，不換 cookie（換了別的分頁就失效）。
+// 連續打錯限速（loginLimiter）。
 // 密碼、信任名單、登入紀錄在狀態資料夾的 secrets/web-login.json（0600；不進 vault、不進 git 備份）。
 //
 // 擋什麼、不擋什麼：
@@ -53,7 +61,9 @@ const (
 	loginPath       = "/login"
 	authPrefix      = "/auth/"
 	loginFileName   = "web-login.json"
-	loginTTL        = 180 * 24 * time.Hour
+	loginTTL        = 24 * time.Hour
+	tabHeader       = "X-EG-Tab"
+	maxSessionTabs  = 20               // 一筆登入最多記幾把分頁鑰匙，超過丟最舊的
 	loginSeenEvery  = 10 * time.Minute // 「最後用過」最多這麼久寫一次檔
 	minPasswordLen  = 8
 	maxPasswordLen  = 72 // bcrypt 只收 72 bytes（英文 72 個字、中文約 24 個字）
@@ -74,12 +84,40 @@ type trustedDevice struct {
 }
 
 type loginSession struct {
-	Hash      string    `json:"hash"` // sha256(token) 的 hex；token 本身只在 cookie 裡
+	Hash      string     `json:"hash"` // sha256(token) 的 hex；token 本身只在 cookie 裡
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	LastSeen  time.Time  `json:"last_seen"`
+	Label     string     `json:"label,omitempty"` // 瀏覽器（從 User-Agent 猜的白話）
+	Device    string     `json:"device,omitempty"`
+	Tabs      []loginTab `json:"tabs,omitempty"`
+}
+
+type loginTab struct {
+	Hash      string    `json:"hash"` // 分頁鑰匙的 sha256 hex
 	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
-	LastSeen  time.Time `json:"last_seen"`
-	Label     string    `json:"label,omitempty"` // 瀏覽器（從 User-Agent 猜的白話）
-	Device    string    `json:"device,omitempty"`
+}
+
+// valid：還沒過期。每發一把鑰匙 ExpiresAt 就延到那把的 loginTTL 後；舊版的登入紀錄（沒有鑰匙，ExpiresAt 可能是半年後）
+// 一律用 CreatedAt＋loginTTL 卡掉。
+func (s loginSession) valid(now time.Time) bool {
+	if !now.Before(s.ExpiresAt) {
+		return false
+	}
+	return len(s.Tabs) > 0 || now.Before(s.CreatedAt.Add(loginTTL))
+}
+
+func (s loginSession) hasTab(tab string, now time.Time) bool {
+	if len(tab) < 20 || len(tab) > 200 {
+		return false
+	}
+	h := tokenHash(tab)
+	for _, t := range s.Tabs {
+		if t.Hash == h && now.Before(t.CreatedAt.Add(loginTTL)) {
+			return true
+		}
+	}
+	return false
 }
 
 type loginData struct {
@@ -211,14 +249,19 @@ func tokenHash(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// authenticate：這個請求過不過得了登入這一關（沒開登入一律過）。
-func (m *Module) authenticate(r *http.Request) authResult {
+// authenticate：這個請求過不過得了登入這一關（沒開登入一律過）。withTab：用密碼登入的還要帶這個分頁的鑰匙（X-EG-Tab）；
+// /api、上傳、/auth、登入頁要，瀏覽器直接載入的檔案（帶不了標頭）不要。
+func (m *Module) authenticate(r *http.Request, withTab bool) authResult {
 	a := m.access()
 	if !a.login {
 		return authResult{via: viaOff}
 	}
 	if c, err := r.Cookie(m.cookieName()); err == nil && c.Value != "" {
-		if h, ok := m.checkSession(c.Value); ok {
+		tab := ""
+		if withTab {
+			tab = r.Header.Get(tabHeader)
+		}
+		if h, ok := m.checkSession(c.Value, withTab, tab); ok {
 			return authResult{via: viaSession, session: h}
 		}
 	}
@@ -228,7 +271,7 @@ func (m *Module) authenticate(r *http.Request) authResult {
 	return authResult{}
 }
 
-func (m *Module) checkSession(token string) (string, bool) {
+func (m *Module) checkSession(token string, withTab bool, tab string) (string, bool) {
 	if len(token) < 20 || len(token) > 200 {
 		return "", false
 	}
@@ -236,7 +279,10 @@ func (m *Module) checkSession(token string) (string, bool) {
 	found := false
 	_ = m.withLogin(func(d *loginData, now time.Time) (bool, error) {
 		for i := range d.Sessions {
-			if s := &d.Sessions[i]; s.Hash == h && now.Before(s.ExpiresAt) {
+			if s := &d.Sessions[i]; s.Hash == h && s.valid(now) {
+				if withTab && !s.hasTab(tab, now) {
+					return false, nil
+				}
 				found = true
 				if now.Sub(s.LastSeen) >= loginSeenEvery {
 					s.LastSeen = now
@@ -317,8 +363,8 @@ func isNavigation(r *http.Request) bool {
 // gateLogin 在路由交給 handler 之前跑：回 false 表示已經回應（401 或導到 /login）。
 func (m *Module) gateLogin(w http.ResponseWriter, r *http.Request) bool {
 	p := r.URL.Path
-	if p == loginPath || p == authPrefix+"logout" || p == authPrefix+"status" {
-		return true // 這三個自己處理
+	if p == loginPath || p == authPrefix+"logout" || p == authPrefix+"status" || p == authPrefix+"claim" {
+		return true // 這四個自己處理
 	}
 	need := needsLogin(p)
 	// 瀏覽器開頁（含直接打開 /share/… 這類要登入的檔案）沒過關導到登入頁；/api、上傳、/auth 回 401。
@@ -327,7 +373,10 @@ func (m *Module) gateLogin(w http.ResponseWriter, r *http.Request) bool {
 	if !need && !nav {
 		return true
 	}
-	if m.authenticate(r).ok() {
+	// 資料（/api、上傳、/auth）要分頁鑰匙；瀏覽器直接載入的檔案與開頁只看 cookie（開頁之後看板自己打 /api 沒鑰匙就會到登入頁）。
+	// get_mode 例外：推播的 service worker 要問「這台是誰」，它拿不到分頁的 sessionStorage；回的只是家名與模式，cookie 就夠。
+	withTab := (strings.HasPrefix(p, "/api/") && p != "/api/system/get_mode") || p == uploadPath || strings.HasPrefix(p, authPrefix)
+	if m.authenticate(r, withTab).ok() {
 		return true
 	}
 	if nav {
@@ -377,7 +426,8 @@ func (m *Module) serveLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		if m.authenticate(r).ok() {
+		// 開頁帶不了分頁鑰匙：只有信任的裝置直接放行，用密碼的每個新分頁都要再登一次。
+		if m.authenticate(r, true).ok() {
 			http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusFound)
 			return
 		}
@@ -425,42 +475,160 @@ func (m *Module) postLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.limiter.success(key, at)
-	token, err := m.newSession(r)
+	token, tab, err := m.newTab(r)
 	if err != nil {
 		m.logger().Error("看板登入存不進去", "error", err)
 		m.writeLoginPage(w, http.StatusInternalServerError, next, "登入存不進去，請再試一次；一直這樣就跟秘書說。")
 		return
 	}
-	m.setLoginCookie(w, r, token, int(loginTTL.Seconds()))
+	if token == "" {
+		// 沿用這個瀏覽器原本那筆登入：cookie 照原值再設一次、不給 Max-Age（升級前舊版發的是半年的持久 cookie，順便換成關瀏覽器就沒的）。
+		if c, cerr := r.Cookie(m.cookieName()); cerr == nil {
+			token = c.Value
+		}
+	}
+	m.setLoginCookie(w, r, token, 0) // 0＝不給 Max-Age：瀏覽器關掉就沒了；伺服器那邊 loginTTL 到也失效
+	code, err := m.claims.put(tab, m.now())
+	if err != nil {
+		m.logger().Error("看板登入發不出兌換碼", "error", err)
+		m.writeLoginPage(w, http.StatusInternalServerError, next, "登入存不進去，請再試一次；一直這樣就跟秘書說。")
+		return
+	}
 	m.logger().Info("看板登入成功", "from", key)
-	http.Redirect(w, r, next, http.StatusSeeOther)
+	http.Redirect(w, r, claimURL(next, code), http.StatusSeeOther)
 }
 
-func (m *Module) newSession(r *http.Request) (string, error) {
+// claimURL：導回原頁，一次性兌換碼放在 # 後面（不會送到伺服器）；原本的 # 拿掉（看板的網址不用 #）。
+func claimURL(next, code string) string {
+	if i := strings.IndexByte(next, '#'); i >= 0 {
+		next = next[:i]
+	}
+	return next + "#eg-claim=" + code
+}
+
+const claimTTL = 2 * time.Minute
+
+// tabClaims：還沒換掉的兌換碼（只在記憶體；服務重開就沒了，那就再登一次）。存兌換碼的 sha256 → 分頁鑰匙原文。
+type tabClaims struct {
+	mu sync.Mutex
+	m  map[string]tabClaim
+}
+
+type tabClaim struct {
+	tab string
+	exp time.Time
+}
+
+func (c *tabClaims) put(tab string, now time.Time) (string, error) {
+	code, err := randomToken()
+	if err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil {
+		c.m = map[string]tabClaim{}
+	}
+	for k, v := range c.m {
+		if !now.Before(v.exp) {
+			delete(c.m, k)
+		}
+	}
+	c.m[tokenHash(code)] = tabClaim{tab: tab, exp: now.Add(claimTTL)}
+	return code, nil
+}
+
+// take：換一次就作廢（換不到、過期都回空的）。
+func (c *tabClaims) take(code string, now time.Time) string {
+	if len(code) < 20 || len(code) > 200 {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	h := tokenHash(code)
+	v, ok := c.m[h]
+	delete(c.m, h)
+	if !ok || !now.Before(v.exp) {
+		return ""
+	}
+	return v.tab
+}
+
+// claimTab：POST /auth/claim。要帶這個瀏覽器的登入 cookie（兌換碼被別的瀏覽器拿去也沒用），而且鑰匙真的屬於那筆登入。
+func (m *Module) claimTab(w http.ResponseWriter, r *http.Request, code string) {
+	tab := m.claims.take(code, m.now())
+	ok := false
+	if c, err := r.Cookie(m.cookieName()); err == nil && tab != "" {
+		_, ok = m.checkSession(c.Value, true, tab)
+	}
+	if !ok || !m.access().login {
+		writeStatusError(w, http.StatusUnauthorized, loginNeeded)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(struct {
+		Tab string `json:"tab"`
+	}{tab})
+}
+
+func randomToken() (string, error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
 	}
-	token := base64.RawURLEncoding.EncodeToString(raw[:])
+	return base64.RawURLEncoding.EncodeToString(raw[:]), nil
+}
+
+// newTab：打對密碼之後發一把分頁鑰匙。這個瀏覽器的 cookie 還有效就掛在那筆登入下（token 回空的，不換 cookie，
+// 別的分頁照常用）；沒有就開一筆新的登入，回新的 token。
+func (m *Module) newTab(r *http.Request) (token, tab string, err error) {
+	if tab, err = randomToken(); err != nil {
+		return "", "", err
+	}
+	old := ""
+	if c, cerr := r.Cookie(m.cookieName()); cerr == nil && len(c.Value) >= 20 && len(c.Value) <= 200 {
+		old = tokenHash(c.Value)
+	}
+	fresh, err := randomToken()
+	if err != nil {
+		return "", "", err
+	}
 	device := ""
 	if n := m.requestNode(r, m.access()); n != nil {
 		device = n.Name
 	}
-	err := m.withLogin(func(d *loginData, now time.Time) (bool, error) {
+	err = m.withLogin(func(d *loginData, now time.Time) (bool, error) {
 		keep := d.Sessions[:0]
 		for _, s := range d.Sessions {
-			if now.Before(s.ExpiresAt) {
+			if s.valid(now) {
 				keep = append(keep, s)
 			}
 		}
-		d.Sessions = append(keep, loginSession{Hash: tokenHash(token), CreatedAt: now, ExpiresAt: now.Add(loginTTL), LastSeen: now, Label: browserLabel(r.UserAgent()), Device: device})
+		d.Sessions = keep
+		for i := range d.Sessions {
+			if s := &d.Sessions[i]; old != "" && s.Hash == old {
+				s.Tabs = append(s.Tabs, loginTab{Hash: tokenHash(tab), CreatedAt: now})
+				s.ExpiresAt = now.Add(loginTTL)
+				if len(s.Tabs) > maxSessionTabs {
+					s.Tabs = s.Tabs[len(s.Tabs)-maxSessionTabs:]
+				}
+				s.LastSeen = now
+				return true, nil
+			}
+		}
+		token = fresh
+		d.Sessions = append(d.Sessions, loginSession{Hash: tokenHash(token), CreatedAt: now, ExpiresAt: now.Add(loginTTL), LastSeen: now,
+			Label: browserLabel(r.UserAgent()), Device: device, Tabs: []loginTab{{Hash: tokenHash(tab), CreatedAt: now}}})
 		if len(d.Sessions) > maxLoginSession {
 			sort.SliceStable(d.Sessions, func(i, j int) bool { return d.Sessions[i].LastSeen.After(d.Sessions[j].LastSeen) })
 			d.Sessions = d.Sessions[:maxLoginSession]
 		}
 		return true, nil
 	})
-	return token, err
+	if err != nil {
+		return "", "", err
+	}
+	return token, tab, nil
 }
 
 func (m *Module) setLoginCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
@@ -535,12 +703,13 @@ func (m *Module) serveAuth(w http.ResponseWriter, r *http.Request) {
 		ID       string `json:"id"`
 		Current  string `json:"current"`
 		Password string `json:"password"`
+		Code     string `json:"code"`
 	}
 	if len(strings.TrimSpace(string(body))) > 0 && json.Unmarshal(body, &req) != nil {
 		writeJSONError(w, &sdk.Error{Code: sdk.ErrorCodeInvalid, Message: "請傳入 JSON 物件"})
 		return
 	}
-	auth := m.authenticate(r)
+	auth := m.authenticate(r, true)
 	name := strings.TrimPrefix(r.URL.Path, authPrefix)
 	if name == "logout" {
 		m.logout(w, r, auth)
@@ -548,6 +717,10 @@ func (m *Module) serveAuth(w http.ResponseWriter, r *http.Request) {
 	}
 	if name == "status" {
 		m.writeAuthStatus(w, r, auth)
+		return
+	}
+	if name == "claim" {
+		m.claimTab(w, r, req.Code)
 		return
 	}
 	if !auth.ok() {
@@ -591,7 +764,7 @@ func (m *Module) serveAuth(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, platform.SDKError(serr))
 		return
 	}
-	m.writeAuthStatus(w, r, m.authenticate(r))
+	m.writeAuthStatus(w, r, m.authenticate(r, true))
 }
 
 func publicSessionID(hash string) string {
@@ -738,7 +911,7 @@ func (m *Module) writeAuthStatus(w http.ResponseWriter, r *http.Request, auth au
 				}
 			}
 			for _, s := range d.Sessions {
-				if !now.Before(s.ExpiresAt) {
+				if !s.valid(now) {
 					continue
 				}
 				st.Sessions = append(st.Sessions, authStatusSession{ID: publicSessionID(s.Hash), Label: s.Label, Device: s.Device, CreatedAt: s.CreatedAt, LastSeen: s.LastSeen, Current: auth.via == viaSession && s.Hash == auth.session})

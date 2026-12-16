@@ -26,6 +26,13 @@ test("自己這台回 401：帶著現在的路徑換到 /login", () => {
   expect(assign).toHaveBeenCalledWith(`/login?next=${encodeURIComponent("/tasks/DEV-1?x=1")}`);
 });
 
+test("這台用完整網址打的 401 也換頁", () => {
+  window.history.replaceState(null, "", "/settings/machine");
+  const assign = stubAssign();
+  goLoginOn401(`${window.location.origin}/api/web/get_health`, new Response("{}", { status: 401 }));
+  expect(assign).toHaveBeenCalledWith(`/login?next=${encodeURIComponent("/settings/machine")}`);
+});
+
 test("別台看板的 401、其他狀態碼都不換頁", () => {
   const assign = stubAssign();
   goLoginOn401("https://other.example.ts.net/api/tasks/list", new Response("{}", { status: 401 }));

@@ -13,7 +13,12 @@ vi.mock("@evergenie/sdk-web", () => {
       this.field = field;
     }
   }
-  return { ApiError, goLoginOn401: vi.fn() };
+  return {
+    ApiError,
+    goLoginOn401: vi.fn(),
+    loginTabHeaders: () => ({ "X-EG-Tab": "tab-key" }),
+    loginTabReady: () => Promise.resolve(),
+  };
 });
 
 const base: AuthStatus = {

@@ -1,6 +1,7 @@
 export { chatDraftKey, seedChatDraft } from "./draft";
 export { type Api, api, makeApi } from "./gen/client";
 export type * from "./gen/types";
+export { captureLoginTab, loginTabHeaders, loginTabReady } from "./loginTab";
 export {
   ApiError,
   call,
