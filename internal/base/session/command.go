@@ -60,6 +60,11 @@ func (m *Module) Command(ctx context.Context, name string, cmd sdk.SessionComman
 	if !platform.IsOwner(by) {
 		return nil, platform.Forbidden("只有主人能對她的對話下指令")
 	}
+	return m.command(ctx, name, cmd, arg, by)
+}
+
+// command 是 Command 去掉「只有主人」那一關：核心自己下的（rotate 重開後清掉，rotate.go）也走這裡。
+func (m *Module) command(ctx context.Context, name string, cmd sdk.SessionCommand, arg, by string) (*sdk.SessionCommandNote, error) {
 	arg, err := checkCommand(cmd, arg)
 	if err != nil {
 		return nil, err

@@ -219,8 +219,18 @@ func (m *Module) envelopeDone(ctx context.Context, p map[string]any) {
 		return
 	}
 	if text(r, "action") == "rotate" && m.d.Sessions != nil {
-		if err := m.d.Sessions.Rotate(ctx, e.To); err != nil {
+		cmd := sdk.SessionCommandCompact
+		if rotateClears(m.d.Clock.Now().In(m.d.Timer.Location())) {
+			cmd = sdk.SessionCommandClear
+		}
+		if err := m.d.Sessions.RotateNightly(ctx, e.To, cmd); err != nil {
 			m.warn("夜間整理後重開對話失敗", err)
 		}
 	}
+}
+
+// rotateClears：夜間整理後重開，週日那晚（週日中午到週一中午，凌晨整理算前一晚）清掉 context，其他晚上只整理成摘要（SCH-8，12-16 主人定）。
+// 記憶每晚都整理；清掉是讓對話每週從頭開始一次，摘要不會一直疊上去。
+func rotateClears(now time.Time) bool {
+	return now.Add(-12*time.Hour).Weekday() == time.Sunday
 }

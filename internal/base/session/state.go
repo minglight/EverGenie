@@ -601,6 +601,8 @@ func (m *Module) startEngine(ctx context.Context, p *launch) (Session, error) {
 	cancel()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	rotateWant := e.rotateWant // 夜間重開要下的指令只跟這一次啟動（rotate.go）：開不起來就算了，下一晚再來
+	e.rotateWant = ""
 	if err != nil {
 		// 還停在這一次的開機中才記回停了：等的這段時間引擎自己回報了別的狀態（例如已經開好）就照它的。
 		if e.session.State == sdk.SessionStateStarting {
@@ -626,6 +628,14 @@ func (m *Module) startEngine(ctx context.Context, p *launch) (Session, error) {
 		m.newConversation(e, response.EngineSessionID)
 		if task != nil {
 			lostTask = task.ID
+		}
+	}
+	if want := rotateWant; want != "" {
+		switch {
+		case start.ResumeSessionID != "" && response.EngineSessionID == start.ResumeSessionID:
+			e.rotateCmd, e.rotateTries = want, 0 // 真的接回了：閒著時再下（rotate.go）
+		case start.ResumeSessionID == "":
+			m.newConversation(e, response.EngineSessionID) // 沒接（例如換了帳號）：就是全新的對話，已讀位置從頭算、不用再下
 		}
 	}
 	e.session.EngineSessionID = response.EngineSessionID
@@ -736,14 +746,34 @@ func (m *Module) close(ctx context.Context, name string) error {
 	return m.changed(ctx, e)
 }
 func (m *Module) Rotate(ctx context.Context, name string) error {
+	return m.rotateLocked(ctx, name, "")
+}
+
+// RotateNightly 是夜間整理後的重開（SCH-8）：常駐對話接回原對話重開，開好閒著時再下 cmd（清掉或整理成摘要，rotate.go），
+// 平台的遠端連線跟著接回，平台的 App 不會每晚多一個同名的對話（DEV-173）。接不回去的照 Rotate 開全新的。
+func (m *Module) RotateNightly(ctx context.Context, name string, cmd sdk.SessionCommand) error {
+	if cmd != sdk.SessionCommandClear && cmd != sdk.SessionCommandCompact {
+		return platform.Invalid("command", "夜間重開只能清掉或整理")
+	}
+	return m.rotateLocked(ctx, name, cmd)
+}
+
+func (m *Module) rotateLocked(ctx context.Context, name string, cmd sdk.SessionCommand) error {
 	l := m.sessionLock(name)
 	l.Lock()
 	defer l.Unlock()
-	return m.rotate(ctx, name)
+	return m.rotateWith(ctx, name, cmd)
 }
 
 // rotate 重開一個對話、清掉 context（呼叫時拿著她的 sessionLock）。
 func (m *Module) rotate(ctx context.Context, name string) error {
+	return m.rotateWith(ctx, name, "")
+}
+
+// rotateWith 重開一個對話（呼叫時拿著她的 sessionLock）。cmd 空＝開全新的（手動重開、換版之後：新開場馬上生效）；
+// cmd 是清掉或整理＝夜間整理（RotateNightly）：常駐對話有舊的編號就接回原對話重開，開好閒著時再下 cmd。
+// 沒有編號、不是常駐的（臨時、工作對話不能清，SES-59）照舊開全新的。
+func (m *Module) rotateWith(ctx context.Context, name string, cmd sdk.SessionCommand) error {
 	s, err := m.Get(ctx, name)
 	if err != nil {
 		return err
@@ -753,17 +783,27 @@ func (m *Module) rotate(ctx context.Context, name string) error {
 	}
 	m.mu.Lock()
 	e := m.entries[name]
-	e.session.EngineSessionID = ""
-	e.seen = ""
-	e.messages = nil
-	e.lastAssistant = nil
-	e.ended = false
+	e.rotateWant, e.rotateCmd, e.rotateSending, e.rotateTries = "", "", false, 0
+	if cmd != "" && e.session.Kind == sdk.SessionKindResident && e.session.EngineSessionID != "" {
+		e.rotateWant = cmd
+	} else {
+		e.session.EngineSessionID = ""
+		e.seen = ""
+		e.messages = nil
+		e.lastAssistant = nil
+		e.ended = false
+	}
 	err = m.save(e)
 	m.mu.Unlock()
 	if err != nil {
 		return err
 	}
 	_, err = m.open(ctx, &sdk.SessionOpenRequest{Name: name, Agent: s.Agent, Kind: s.Kind}, false)
+	if err != nil {
+		m.mu.Lock()
+		e.rotateWant = "" // 沒開到引擎那一步：不留到下一次不相干的啟動
+		m.mu.Unlock()
+	}
 	return err
 }
 
@@ -817,8 +857,12 @@ func (m *Module) Tick(ctx context.Context, now time.Time) {
 		return
 	}
 	closeNames := []string{}
+	rotateNames := []string{}
 	wakeLimited := false
 	for name, e := range m.entries {
+		if m.rotateDue(e) {
+			rotateNames = append(rotateNames, name) // 夜間重開後上次沒下成的，再試（rotate.go）
+		}
 		if a := m.approvals[name]; a != nil && !a.native && !now.Before(a.deadline) {
 			m.handOff(ctx, e, a) // 逾時：引擎退回自己的確認畫面，Pending 留著（SES-48）
 		}
@@ -850,6 +894,9 @@ func (m *Module) Tick(ctx context.Context, now time.Time) {
 		m.accountsAt = now
 	}
 	m.mu.Unlock()
+	for _, name := range rotateNames {
+		m.rotateSpawn(ctx, name)
+	}
 	if wakeLimited {
 		m.wakeDelivery()
 	}

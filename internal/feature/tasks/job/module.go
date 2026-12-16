@@ -28,9 +28,10 @@ type JobRenderer interface {
 	RenderJob(ctx context.Context, agent, body string) (string, error)
 }
 
-// SessionRotator 是底層 session 的「重開對話清掉 context」：夜間整理（action: rotate）的封包回覆之後叫它（SES-9）。
+// SessionRotator 是底層 session 的「重開對話」：夜間整理（action: rotate）的封包回覆之後叫它（SES-9）。
+// cmd 是重開後要下的：週日那晚清掉（sdk.SessionCommandClear），其他晚上整理成摘要（sdk.SessionCommandCompact）。
 type SessionRotator interface {
-	Rotate(ctx context.Context, name string) error
+	RotateNightly(ctx context.Context, name string, cmd sdk.SessionCommand) error
 }
 
 // VaultStore 是 jobs 需要的 vault 能力。

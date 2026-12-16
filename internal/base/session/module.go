@@ -171,6 +171,13 @@ type entry struct {
 	// interrupting：主人叫她停下、正在等引擎（SES-62）；turnStartedAt：這一輪開始的時間（停下之後的閒著提示比它早才算數）。
 	interrupting  bool
 	turnStartedAt time.Time
+	// 夜間重開（SES-9，rotate.go）：rotateWant＝接回原對話重開、開好之後要下的指令（清掉或整理）；startEngine 確認真的接回了才轉成
+	// rotateCmd＝等她閒著（重開後還沒開始任何一輪）就下。只放記憶體：核心在這中間重開就算了，下一晚再來。
+	// rotateSending＝指令正在送、rotateTries＝試了幾次。
+	rotateWant, rotateCmd sdk.SessionCommand
+	rotateSending         bool
+	rotateTries           int
+	rotateNext            time.Time // 上次沒下成：這個時間之後才再試（rotate.go）
 }
 type approval struct {
 	id        string

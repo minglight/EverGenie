@@ -661,13 +661,170 @@ func TestAccountChangeRestartsWhenIdle(t *testing.T) {
 }
 
 // Guards: REQ-80
+// 夜間重開：接回原對話（遠端連線跟著接回，平台的 App 不多一個同名的，DEV-173），開好閒著時核心自己清掉一次。
 func TestRotateAfterNightly(t *testing.T) {
 	f := setup(t)
 	f.open(t, "code")
-	must(t, f.m.Rotate(context.Background(), "code"))
+	f.e.Configure(fake.Behavior{CommandSessionID: "fake-cleared"})
+	must(t, f.m.RotateNightly(context.Background(), "code", sdk.SessionCommandClear))
+	rs := f.startRequests()
+	if len(rs) != 2 || rs[1].ResumeSessionID != "fake-code" {
+		t.Fatalf("要接回原對話重開：%+v", rs)
+	}
+	if n := len(f.commandCalls()); n != 0 {
+		t.Fatalf("還沒開好不能清：%d", n)
+	}
+	f.event(t, sdk.EngineEventTypeSessionStarted)
+	f.m.settle()
+	calls := f.commandCalls()
+	if len(calls) != 1 || calls[0].Command != sdk.SessionCommandClear || calls[0].By.Name != "system" {
+		t.Fatalf("開好閒著要清一次：%+v", calls)
+	}
+	s, err := f.m.Get(context.Background(), "code")
+	must(t, err)
+	if s.EngineSessionID != "fake-cleared" {
+		t.Fatalf("清掉之後接回要用新的編號：%q", s.EngineSessionID)
+	}
+	f.event(t, sdk.EngineEventTypeTurnStarted)
+	f.event(t, sdk.EngineEventTypeTurnEnded)
+	f.h.Clock.Advance(rotateRetryAfter)
+	f.tick()
+	if n := len(f.commandCalls()); n != 1 {
+		t.Fatalf("清過就不再清：%d", n)
+	}
+}
+
+// 平日的夜間重開：一樣接回原對話，開好閒著時整理成摘要（不清掉）。
+func TestRotateCompactAfterNightly(t *testing.T) {
+	f := setup(t)
+	f.open(t, "code")
+	must(t, f.m.RotateNightly(context.Background(), "code", sdk.SessionCommandCompact))
+	if rs := f.startRequests(); len(rs) != 2 || rs[1].ResumeSessionID != "fake-code" {
+		t.Fatalf("要接回原對話重開：%+v", rs)
+	}
+	f.event(t, sdk.EngineEventTypeSessionStarted)
+	f.m.settle()
+	calls := f.commandCalls()
+	if len(calls) != 1 || calls[0].Command != sdk.SessionCommandCompact {
+		t.Fatalf("開好閒著要整理一次：%+v", calls)
+	}
+}
+
+// 下的時候沒成（例如輸入框有字）：Tick 再試，最多 rotateCmdMax 次。
+func TestRotateClearRetries(t *testing.T) {
+	f := setup(t)
+	f.open(t, "code")
+	f.e.Configure(fake.Behavior{CommandReason: sdk.CommandTyping})
+	must(t, f.m.RotateNightly(context.Background(), "code", sdk.SessionCommandClear))
+	f.event(t, sdk.EngineEventTypeSessionStarted)
+	f.m.settle()
+	f.tick()
+	if n := len(f.commandCalls()); n != 1 {
+		t.Fatalf("沒成要隔一下才再試：%d", n)
+	}
+	for i := 0; i < rotateCmdMax+2; i++ {
+		f.h.Clock.Advance(rotateRetryAfter)
+		f.tick()
+	}
+	if n := len(f.commandCalls()); n != rotateCmdMax {
+		t.Fatalf("最多試 %d 次：%d", rotateCmdMax, n)
+	}
+}
+
+// 重開後還沒清成、她就先開始做事了（有人貼話、排程）：不清了，免得把剛交代的事清掉，留到下一晚。
+func TestRotateSkipsClearOnceSheStartsWorking(t *testing.T) {
+	f := setup(t)
+	f.open(t, "code")
+	f.e.Configure(fake.Behavior{CommandReason: sdk.CommandTyping})
+	must(t, f.m.RotateNightly(context.Background(), "code", sdk.SessionCommandClear))
+	f.event(t, sdk.EngineEventTypeSessionStarted)
+	f.m.settle()
+	f.e.Configure(fake.Behavior{})
+	f.event(t, sdk.EngineEventTypeTurnStarted)
+	f.event(t, sdk.EngineEventTypeTurnEnded)
+	f.m.settle()
+	f.h.Clock.Advance(rotateRetryAfter)
+	f.tick()
+	if n := len(f.commandCalls()); n != 1 {
+		t.Fatalf("她開始做事之後不再清：%d", n)
+	}
+}
+
+// 沒有舊的對話編號（接不回來）：照舊開全新的，不用再清。
+func TestRotateWithoutSessionStartsFresh(t *testing.T) {
+	f := setup(t)
+	f.open(t, "code")
+	f.m.mu.Lock()
+	f.m.entries["code"].session.EngineSessionID = ""
+	f.m.mu.Unlock()
+	must(t, f.m.RotateNightly(context.Background(), "code", sdk.SessionCommandClear))
 	rs := f.startRequests()
 	if len(rs) != 2 || rs[1].ResumeSessionID != "" {
-		t.Fatal(rs)
+		t.Fatalf("沒有編號就開新的：%+v", rs)
+	}
+	f.event(t, sdk.EngineEventTypeSessionStarted)
+	f.m.settle()
+	if n := len(f.commandCalls()); n != 0 {
+		t.Fatalf("新開的不用清：%d", n)
+	}
+}
+
+// 不是常駐的對話（臨時、工作對話不能清，SES-59）：照舊開全新的。
+func TestRotateNonResidentStartsFresh(t *testing.T) {
+	f := setup(t)
+	_, err := f.m.Open(context.Background(), &sdk.SessionOpenRequest{Name: "code-tmp", Agent: "code", Kind: sdk.SessionKindTemp})
+	must(t, err)
+	must(t, f.m.RotateNightly(context.Background(), "code-tmp", sdk.SessionCommandClear))
+	rs := f.startRequests()
+	if len(rs) != 2 || rs[1].ResumeSessionID != "" {
+		t.Fatalf("不是常駐的開新的：%+v", rs)
+	}
+	f.m.mu.Lock()
+	cmd := f.m.entries["code-tmp"].rotateCmd
+	f.m.mu.Unlock()
+	if cmd != "" {
+		t.Fatalf("新開的不用清：%q", cmd)
+	}
+}
+
+// 換了帳號（接不回去，開的是全新的對話）：已讀位置從頭算，也不用再清。
+func TestRotateAfterAccountChangeIsFresh(t *testing.T) {
+	f := setupWith(t, "[accounts.second]\nengine=\"test-engine\"\n")
+	f.open(t, "code")
+	f.event(t, sdk.EngineEventTypeSessionStarted)
+	f.m.mu.Lock()
+	e := f.m.entries["code"]
+	e.seen = "old"
+	f.m.mu.Unlock()
+	_, err := f.a.PatchAgent(context.Background(), "code", map[string]any{"account": "second"}, nil, "owner(web)")
+	must(t, err)
+	must(t, f.m.RotateNightly(context.Background(), "code", sdk.SessionCommandClear))
+	rs := f.startRequests()
+	if len(rs) != 2 || rs[1].Account != "second" || rs[1].ResumeSessionID != "" {
+		t.Fatalf("換了帳號要開新的：%+v", rs)
+	}
+	f.event(t, sdk.EngineEventTypeSessionStarted)
+	f.m.settle()
+	f.m.mu.Lock()
+	cmd, seen := e.rotateCmd, e.seen
+	f.m.mu.Unlock()
+	if cmd != "" || seen != "" || len(f.commandCalls()) != 0 {
+		t.Fatalf("新的對話不清、已讀從頭算：cmd=%q seen=%q 指令 %d 次", cmd, seen, len(f.commandCalls()))
+	}
+}
+
+// 手動重開（看板、sessions rotate，例如換版之後）：照舊開全新的，新開場馬上生效。
+func TestManualRotateStartsFresh(t *testing.T) {
+	f := setup(t)
+	f.open(t, "code")
+	must(t, f.m.Rotate(context.Background(), "code"))
+	if rs := f.startRequests(); len(rs) != 2 || rs[1].ResumeSessionID != "" {
+		t.Fatalf("手動重開開新的：%+v", rs)
+	}
+	f.event(t, sdk.EngineEventTypeSessionStarted)
+	f.m.settle()
+	if n := len(f.commandCalls()); n != 0 {
+		t.Fatalf("新開的不用清：%d", n)
 	}
 }
 func (f *fixture) turn(t *testing.T) {

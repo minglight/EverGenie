@@ -14,7 +14,7 @@ type SessionAPI interface {
 	// Open 開一個 session（常駐、任務單／待辦專屬對話、排程臨時 session）。已存在就回現有的。
 	Open(ctx context.Context, req *SessionOpenRequest) (*SessionOpenResponse, error)
 	Close(ctx context.Context, req *SessionCloseRequest) (*SessionCloseResponse, error)
-	// Rotate 重開 session 清掉 context（夜間整理之後，REQ-80）。
+	// Rotate 重開 session、開全新的對話清掉 context（手動重開，例如換版之後；夜間整理另走核心內部的接回再清，SES-9）。
 	Rotate(ctx context.Context, req *SessionRotateRequest) (*SessionRotateResponse, error)
 	// Resolve 由看板或手機的按鈕呼叫：回送權限確認或問題的答案；核心再轉給正在等的引擎。
 	Resolve(ctx context.Context, req *SessionResolveRequest) (*SessionResolveResponse, error)

@@ -43,8 +43,9 @@ func (fakeSessions) RefreshWork()                                         {}
 func (fakeSessions) Open(context.Context, *sdk.SessionOpenRequest) (*sdk.Session, error) {
 	return &sdk.Session{}, nil
 }
-func (fakeSessions) SetRoomWait(string, string, sdk.WaitingReason) {}
-func (fakeSessions) Rotate(context.Context, string) error          { return nil }
+func (fakeSessions) SetRoomWait(string, string, sdk.WaitingReason)                   {}
+func (fakeSessions) Rotate(context.Context, string) error                            { return nil }
+func (fakeSessions) RotateNightly(context.Context, string, sdk.SessionCommand) error { return nil }
 
 // 用假物件組起整塊，放進 App：登記合併四個子模組的（沒有重名）、Start 讓四個子模組都起來（跟催與排程整理排進計時）、Stop 乾淨收掉。
 func TestBlockAssemblesStartsAndStops(t *testing.T) {

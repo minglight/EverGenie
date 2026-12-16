@@ -40,6 +40,12 @@ func (m *Module) ReportEvent(ctx context.Context, ev EngineEvent) (err error) {
 		}
 		m.publish(ctx, fact, factPayload)
 	}()
+	var rotateName string
+	defer func() {
+		if rotateName != "" {
+			m.rotateSpawn(ctx, rotateName)
+		}
+	}()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err = m.ready(ctx); err != nil {
@@ -68,6 +74,7 @@ func (m *Module) ReportEvent(ctx context.Context, ev EngineEvent) (err error) {
 		}
 		m.setState(e, sdk.SessionStateIdle, at)
 	case sdk.EngineEventTypeTurnStarted:
+		m.rotateTurnStarted(e) // 夜間重開後她先做事了就不清（rotate.go）
 		m.finishApproval(event.Session, nil, false)
 		e.session.Pending = nil
 		e.ended = false
@@ -148,6 +155,9 @@ func (m *Module) ReportEvent(ctx context.Context, ev EngineEvent) (err error) {
 	}
 	e.session.LastEvent = string(event.Type)
 	e.session.LastEventAt = at
+	if m.rotateDue(e) {
+		rotateName = event.Session // 放開 m.mu 之後才在背景下（rotate.go）
+	}
 	m.dirty[event.Session] = true
 	select {
 	case m.persist <- struct{}{}:

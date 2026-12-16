@@ -22,13 +22,24 @@ func (fakeRenderer) RenderJob(_ context.Context, agent, body string) (string, er
 type fakeRotator struct {
 	mu      sync.Mutex
 	rotated []string
+	compact []string
 }
 
-func (r *fakeRotator) Rotate(_ context.Context, name string) error {
+func (r *fakeRotator) RotateNightly(_ context.Context, name string, cmd sdk.SessionCommand) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.rotated = append(r.rotated, name)
+	if cmd == sdk.SessionCommandClear {
+		r.rotated = append(r.rotated, name)
+	} else {
+		r.compact = append(r.compact, name)
+	}
 	return nil
+}
+
+func (r *fakeRotator) compacted() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.compact...)
 }
 
 func (r *fakeRotator) names() []string {
@@ -103,10 +114,30 @@ func TestRepliedJobPublishesDoneAndRotates(t *testing.T) {
 			if action == "rotate" {
 				want = 1
 			}
-			if got := rot.names(); len(got) != want || want == 1 && got[0] != "code" {
+			got := append(rot.names(), rot.compacted()...)
+			if len(got) != want || want == 1 && got[0] != "code" {
 				t.Fatalf("重開對話：%v", got)
 			}
 		})
+	}
+}
+
+// 夜間整理後重開：週日那晚清掉，其他晚上整理成摘要（凌晨跑的算前一晚）。
+func TestRotateClearsOnSundayNight(t *testing.T) {
+	tz := time.FixedZone("CST", 8*3600)
+	for _, c := range []struct {
+		at    time.Time
+		clear bool
+	}{
+		{time.Date(2026, 12, 21, 3, 40, 0, 0, tz), true},  // 週一凌晨＝週日那晚
+		{time.Date(2026, 12, 20, 23, 0, 0, 0, tz), true},  // 週日深夜
+		{time.Date(2026, 12, 20, 3, 40, 0, 0, tz), false}, // 週日凌晨＝週六那晚
+		{time.Date(2026, 12, 16, 3, 40, 0, 0, tz), false}, // 週三凌晨
+		{time.Date(2026, 12, 21, 13, 0, 0, 0, tz), false}, // 週一下午
+	} {
+		if got := rotateClears(c.at); got != c.clear {
+			t.Fatalf("%s：要清掉 %v，結果 %v", c.at, c.clear, got)
+		}
 	}
 }
 

@@ -89,7 +89,7 @@ Status: DRAFT — 2026-11-02 S8-3 合併 tasks.md、reminders.md、goals.md、jo
 - **SCH-5** — 錯過的時間點：`catchup: once` 在 6 小時內補跑最近一次，其餘略過。
 - **SCH-6** — 使用者可以開關工作、改 cron；寫回 `job` 資料，不重啟生效。
 - **SCH-7** — 各職位現有的工作（早安、晚安、夜間整理、night-shift…）遷移後都照常觸發。
-- **SCH-8** — 夜間整理：每位秘書每晚一次；封包回覆後讀 `job` 的 `action`，是 `rotate` 就經 `Deps.Sessions.Rotate` 請 session 重開收件的那個對話（SES-9）。
+- **SCH-8** — 夜間整理：每位秘書每晚一次；封包回覆後讀 `job` 的 `action`，是 `rotate` 就請 session 重開收件的那個對話（SES-9）：經 `Deps.Sessions.RotateNightly` 帶要下的指令：週日那晚（家的時區週日中午到週一中午）清掉 context，其他晚上整理成摘要（2026-12-16 主人定；記憶每晚都整理）。測試 `TestRotateClearsOnSundayNight`。
 - **SCH-9** — 時段型排程：`windows`／`weekend_windows`（`HH:MM-HH:MM`）、`per_day`、`idle_min`；每天從時段挑 `per_day` 段、每段挑一分鐘，同一天結果固定；錯過不補。舊 `sites` 忽略。
 - **SCH-10** — 能力模組（`extras`：主動聊天、反思、AI 議題）用同一套機制排。
 - **SCH-11** — 只讀本家 vault；`ScheduledOn` 判斷當天有沒有排程（隨選秘書當天視為常駐）。清道夫不快照、不同步。
@@ -132,7 +132,7 @@ Status: DRAFT — 2026-11-02 S8-3 合併 tasks.md、reminders.md、goals.md、jo
 - task：sdk `TasksAPI`；Go 另有 `Reconcile`、`DueNudges`、`MarkNudged`、`AddNudge`、`Archive`、`Brief`、`SetWork`、`MigrateLegacyStatuses`。`Deps`：`Scheduler`（`Cron(ctx, id, specs, timer.CronOpt)`，`timer` 直接實作）、`Agents`、`Notify`（`Send`、`List`、`Retire`：收掉同一句問句的其他則，TSK-30）、`Bus`、`Vault`、`Clock`、`Work`（`AutoOpenWork`、`RefreshWork`）。
 - reminder：sdk `RemindersAPI`（`Snooze` 收 `3h`／`tomorrow`／`tomorrow-same`／`30m`／絕對時間）。`Deps`：`Agents`、`Notify`、`Scheduler`、`Bus`、`Vault`、`Clock`、`Sessions`（`Open`、`SetRoomWait`）、`Journal`。
 - goal：sdk `GoalsAPI`（`Propose`、`Create`、`Get`、`List`、`UpdatePlanbook`、`Done`、`Withdraw`）；Go 另有 `Decide`（`policy.go`）、`NoticeSources()`；套件函式 `Read`、`CanAttach`（task、reminder 用）。`Deps`：`Vault`、`Notify`、`Bus`、`Clock`、`Agents`、`Mail`。
-- job：sdk `SchedulerAPI`；Go `Spec()`、`Problems()`、`ScheduledOn(ctx, agent, day)`、`Checks()`（`schedule.jobs`：有排不上的就 error 附修法）、`AgentJobIDs`／`ArchiveAgentJob`／`MoveAgentJob`（agents 塊經自己的 `Deps.Jobs` 呼叫）。`Deps`：`Bus`、`Vault`、`Timer`（`Cron`、`Next`、`Location`、`Sync`、`SetHandler`）、`Clock`、`Agents`（`RenderJob`）、`Sessions`（`Rotate`）。
+- job：sdk `SchedulerAPI`；Go `Spec()`、`Problems()`、`ScheduledOn(ctx, agent, day)`、`Checks()`（`schedule.jobs`：有排不上的就 error 附修法）、`AgentJobIDs`／`ArchiveAgentJob`／`MoveAgentJob`（agents 塊經自己的 `Deps.Jobs` 呼叫）。`Deps`：`Bus`、`Vault`、`Timer`（`Cron`、`Next`、`Location`、`Sync`、`SetHandler`）、`Clock`、`Agents`（`RenderJob`）、`Sessions`（`RotateNightly`）。
 
 ## 事件
 - 發出：`task.changed`（`{id, status, from, agent, by}`）、`task.waiting_user`（`{id, agent, ask}`）、`task.review`（`{id, agent, proposed}`，送驗收時）、`task.rejected`（`{id, agent}`）；`reminder.changed`（`{id, status, from, owner, room, by}`）；`goal.changed`（`{id, state, by}`）；`schedule.fire`（`{id, agent, kind: job|cron|at, at, action}`）、`schedule.missed`（`{id, at, caught_up}`）、`schedule.done`（`{id}`，只有整合測試在聽）。
