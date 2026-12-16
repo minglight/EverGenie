@@ -250,6 +250,58 @@ func TestOwnerQuietHoldsOthers(t *testing.T) {
 	f.want(t, e.ID, sdk.LifecycleNotified)
 }
 
+// 主人剛說完話、這個對話自己去問了別人：對方的回話是她在等的答案，不等主人安靜期；沒問過的人照樣等（SES-19）。
+func TestOwnerQuietLetsAskedReplyThrough(t *testing.T) {
+	f := dispatchSetup(t)
+	f.event(t, sdk.EngineEvent{Type: sdk.EngineEventTypeTurnStarted, Source: sdk.InputSourceTyped})
+	f.event(t, sdk.EngineEvent{Type: sdk.EngineEventTypeTurnEnded})
+	f.h.Clock.Advance(time.Second)
+	f.send(t, &sdk.Envelope{From: "code", To: "work", Body: "主人問：妳在忙什麼？"})
+	f.h.Clock.Advance(time.Second)
+	reply := f.send(t, &sdk.Envelope{From: "work", To: "code", Body: "手上沒事"})
+	f.tick()
+	f.want(t, reply.ID, sdk.LifecycleNotified)
+}
+
+// 問的是別人：沒被問過的寄件人照樣等安靜期。
+func TestOwnerQuietHoldsReplyFromSomeoneNotAsked(t *testing.T) {
+	f := dispatchSetup(t)
+	f.event(t, sdk.EngineEvent{Type: sdk.EngineEventTypeTurnStarted, Source: sdk.InputSourceTyped})
+	f.event(t, sdk.EngineEvent{Type: sdk.EngineEventTypeTurnEnded})
+	f.h.Clock.Advance(time.Second)
+	f.send(t, &sdk.Envelope{From: "code", To: "life", Body: "主人問：今天的提醒？"})
+	f.h.Clock.Advance(time.Second)
+	other := f.send(t, &sdk.Envelope{From: "work", To: "code", Body: "別的事"})
+	f.tick()
+	f.want(t, other.ID, sdk.LifecycleQueued)
+}
+
+// 問過她，但她送來的不是傳話（例：交辦）：照樣等安靜期。
+func TestOwnerQuietHoldsNonSayFromAsked(t *testing.T) {
+	f := dispatchSetup(t)
+	f.event(t, sdk.EngineEvent{Type: sdk.EngineEventTypeTurnStarted, Source: sdk.InputSourceTyped})
+	f.event(t, sdk.EngineEvent{Type: sdk.EngineEventTypeTurnEnded})
+	f.h.Clock.Advance(time.Second)
+	f.send(t, &sdk.Envelope{From: "code", To: "work", Body: "主人問：妳在忙什麼？"})
+	f.h.Clock.Advance(time.Second)
+	d := f.send(t, &sdk.Envelope{From: "work", To: "code", Kind: sdk.EnvelopeKindDelegate, Body: "幫我做一件事"})
+	f.tick()
+	f.want(t, d.ID, sdk.LifecycleQueued)
+}
+
+// 問題是主人說話之前問的：回話照樣等安靜期。
+func TestOwnerQuietHoldsReplyToEarlierQuestion(t *testing.T) {
+	f := dispatchSetup(t)
+	f.send(t, &sdk.Envelope{From: "code", To: "work", Body: "早先的問題"})
+	f.h.Clock.Advance(time.Second)
+	f.event(t, sdk.EngineEvent{Type: sdk.EngineEventTypeTurnStarted, Source: sdk.InputSourceTyped})
+	f.event(t, sdk.EngineEvent{Type: sdk.EngineEventTypeTurnEnded})
+	f.h.Clock.Advance(time.Second)
+	reply := f.send(t, &sdk.Envelope{From: "work", To: "code", Body: "回早先的問題"})
+	f.tick()
+	f.want(t, reply.ID, sdk.LifecycleQueued)
+}
+
 // Guards: REQ-154
 func TestOwnerChatNotHeld(t *testing.T) {
 	for _, kind := range []sdk.EnvelopeKind{sdk.EnvelopeKindChat, sdk.EnvelopeKindAnswer} {

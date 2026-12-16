@@ -278,7 +278,7 @@ func (m *Module) dispatch(ctx context.Context, now time.Time) {
 		m.mu.Lock()
 		lastOwner := m.entries[s.Name].lastOwner
 		m.mu.Unlock()
-		if !lastOwner.IsZero() && now.Before(lastOwner.Add(m.dispatchConfig.OwnerQuiet)) && !owner(e.From) && e.Kind != sdk.EnvelopeKindAnswer {
+		if !lastOwner.IsZero() && now.Before(lastOwner.Add(m.dispatchConfig.OwnerQuiet)) && !owner(e.From) && e.Kind != sdk.EnvelopeKindAnswer && !askedAfter(rows, s, e, lastOwner) {
 			continue
 		}
 		engine, engineErr := m.d.Engine.For(s.Account)
@@ -483,6 +483,22 @@ func (m *Module) interjectable(e *sdk.Envelope, s Session, rows []*sdk.Envelope)
 		}
 	}
 	return true
+}
+
+// askedAfter：主人說完話之後，這個對話自己傳話問過寄件人（例：傳話員替主人轉問秘書），
+// 寄件人的回話就是她在等的答案，不算插話、不等主人安靜期（SES-19）。
+// 只放行傳話（say）：寄件人別種封包照樣等。寄件人記的是職位 id（傳話時的 $EVERGENIE_AGENT），所以比對職位。
+func askedAfter(rows []*sdk.Envelope, s Session, e *sdk.Envelope, since time.Time) bool {
+	if e.Kind != sdk.EnvelopeKindSay {
+		return false
+	}
+	for _, r := range rows {
+		if r.Kind == sdk.EnvelopeKindSay && r.From == s.Agent && r.To == e.From &&
+			!r.CreatedAt.Before(since) && r.CreatedAt.Before(e.CreatedAt) {
+			return true
+		}
+	}
+	return false
 }
 
 // sessionGone 把引擎說「不在」的 session 記成停了（跟引擎回報 SESSION_ENDED 一樣走事件，狀態、看板、派送器一致）。
