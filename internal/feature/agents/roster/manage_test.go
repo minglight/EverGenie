@@ -345,6 +345,28 @@ func TestAgentsSetFieldWhitelist(t *testing.T) {
 	}
 }
 
+// agents set <id> hidden true|false（DEV-173）：true 寫進名冊；false 或空字串拿掉欄位（沒有欄位＝不藏）；寫錯的值擋下。
+func TestAgentsSetHidden(t *testing.T) {
+	m, h, _ := fixtureManage(t)
+	ctx := context.Background()
+	if _, err := m.SetField(ctx, "code", "hidden", "maybe", "owner(cli)"); platform.CodeOf(err) != sdk.ErrorCodeInvalid {
+		t.Fatalf("布林寫錯要擋：%v", err)
+	}
+	_, err := m.SetField(ctx, "code", "hidden", "true", "owner(cli)")
+	must(t, err)
+	if r := record(t, h, "agent", "code"); r.Fields["hidden"] != true || r.Fields["enabled"] != true {
+		t.Fatalf("hidden 要寫進去、啟用不受影響：%+v", r.Fields)
+	}
+	_, err = m.SetField(ctx, "code", "hidden", "false", "owner(cli)")
+	must(t, err)
+	if _, has := record(t, h, "agent", "code").Fields["hidden"]; has {
+		t.Fatal("false 要拿掉欄位")
+	}
+	if _, err := m.SetField(ctx, "code", "hidden", "true", "life"); platform.CodeOf(err) != sdk.ErrorCodeForbidden {
+		t.Fatalf("秘書不能改名冊：%v", err)
+	}
+}
+
 // Guards: REQ-162
 func TestAgentsSetAccount(t *testing.T) {
 	m, h, _ := fixtureManage(t)

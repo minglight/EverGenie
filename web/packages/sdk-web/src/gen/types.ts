@@ -2377,6 +2377,7 @@ export interface RosterAgent {
   video_url?: string;
   video_urls?: string[];
   persona?: string;
+  hidden?: boolean;
 }
 
 export interface Route {

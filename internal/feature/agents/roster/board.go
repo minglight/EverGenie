@@ -83,6 +83,7 @@ func (s *webService) GetRoster(ctx context.Context, req *sdk.WebGetRosterRequest
 		color, _ := a.Fields["color"].(string)
 		dark, _ := a.Fields["color_dark"].(string)
 		persona, _ := a.Fields["persona"].(string)
+		hidden, _ := a.Fields["hidden"].(bool) // 看板名單不列她，但照樣回（訊息、通知要顯示她的名字頭像，DEV-173）
 		video, videos, avatar := "", []string(nil), "/avatars/"+a.ID+".png"
 		if s.m.d.Avatars != nil {
 			videos = s.m.d.Avatars.VideoURLs(a.ID, persona)
@@ -93,7 +94,7 @@ func (s *webService) GetRoster(ctx context.Context, req *sdk.WebGetRosterRequest
 				avatar = "" // 沒有圖：不給網址，看板畫名字（DEV-157）
 			}
 		}
-		out = append(out, sdk.RosterAgent{ID: a.ID, Name: s.m.agentName(ctx, a), Duty: duty, Color: color, ColorDark: dark, AvatarURL: avatar, Enabled: true, VideoURL: video, VideoURLs: videos, Persona: persona})
+		out = append(out, sdk.RosterAgent{ID: a.ID, Name: s.m.agentName(ctx, a), Duty: duty, Color: color, ColorDark: dark, AvatarURL: avatar, Enabled: true, VideoURL: video, VideoURLs: videos, Persona: persona, Hidden: hidden})
 	}
 	return &sdk.WebGetRosterResponse{Agents: out}, nil
 }

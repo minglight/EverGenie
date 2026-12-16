@@ -47,6 +47,7 @@ export function primaryOf(id: string, site = ""): string {
 /**
  * 看板上的秘書名單（WEB-49）：同一位角色（persona）坐幾個職位就合成一張，
  * 卡的 id 用名冊裡第一個職位，職責依序用「；」併在一起。回傳合併表（被併的職位 → 卡）。
+ * 名冊設了 hidden 的秘書（DEV-173，例如只給語音助理用、主人不直接說話的）不進名單、也不併進別人的卡。
  */
 export function groupRoster(raw: readonly RosterAgent[]): {
   people: RosterAgent[];
@@ -56,7 +57,7 @@ export function groupRoster(raw: readonly RosterAgent[]): {
   const merged = new Map<string, string>();
   const byPersona = new Map<string, RosterAgent>();
   for (const a of raw) {
-    if (!a.id) continue;
+    if (!a.id || a.hidden) continue;
     const owner = a.persona ? byPersona.get(a.persona) : undefined;
     if (!owner) {
       const card = { ...a };
@@ -73,7 +74,8 @@ export function groupRoster(raw: readonly RosterAgent[]): {
 
 /**
  * 秘書一律顯示人名（web.get_roster），不顯示職位 id（定案 11）。
- * `list` 是看板上的名單（合併過）；`all` 是每個職位一列（設定頁、排程這種照職位分的地方用）。
+ * `list` 是看板上的名單（合併過、不含 hidden 的）；`all` 是每個職位一列（設定頁、排程這種照職位分的地方用，含 hidden 的）；
+ * `view(id)` 兩邊都找（hidden 的秘書的訊息、通知照樣有名字頭像）。
  */
 export interface Agents {
   list: RosterAgent[];

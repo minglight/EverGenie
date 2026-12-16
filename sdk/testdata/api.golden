@@ -1685,6 +1685,7 @@ RosterAgent.Color string color,omitempty
 RosterAgent.ColorDark string color_dark,omitempty
 RosterAgent.Duty string duty,omitempty
 RosterAgent.Enabled bool enabled
+RosterAgent.Hidden bool hidden,omitempty
 RosterAgent.ID string id,omitempty
 RosterAgent.Name string name,omitempty
 RosterAgent.Persona string persona,omitempty

@@ -35,13 +35,14 @@ Status: DRAFT — 設計 2026-10-23（P0-S5），pending author review. 共通�
 | `knowledge` | list of string | 否 | 沒有欄位＝照職責裡每塊的預設 | 主人勾的可選知識 id（職責 `## 可選知識` 底下的 `{#id}`，DEV-161）；空清單＝全部不勾。開場只帶勾了的那幾塊（`secretaries.md` SCR-5）。用 `agents knowledge` 改（主人或這個職位的秘書本人） |
 | `knowledge_seen` | list of string | 否 | — | 改勾選當下職責全部的可選 id（DEV-161）：不在裡面的塊（官方之後新加的）照它的預設算；沒有這個欄位但有 `knowledge`＝當成每塊都看過 |
 | `first_day` | bool | 否 | — | 新家第一位秘書、還沒第一次啟用（DEV-153，agents AGS-11）：名冊一筆都沒有時建的那位才有；第一次設成啟用時核心拿掉（同時排上班招呼）。不開放 `agents set` |
+| `hidden` | bool | 否 | `false`（沒有欄位） | 看板的秘書名單（篩選列、頭像列、選秘書的地方）不列她，例如只給語音助理用、主人不直接說話的秘書（DEV-173）；常駐對話、遠端、傳話、排程照常，她的訊息與通知照樣顯示名字頭像，設定頁照職位列的地方照樣列。`agents set <id> hidden true`；`false` 或空字串拿掉欄位 |
 
 內文：這個職位的職責（取代舊 `role.md`）。**官方給的職責只讀**（來源是套件，D-3）；使用者要補充寫在 `addendum.md`，組裝 session 指令時固定附在職責之後（REQ-43、REQ-48）。
 
 `addendum.md`：frontmatter 只有 `schema`、`agent`、`updated_at`、`by`；內文自由 Markdown。核心認得兩種 `## ` 段落：`## slot: <名稱>`（排程內文的個人化，說明卡 agent AGT-17）、`## 聊到什麼先看什麼`（主人定的「聊到 X 先看 Y」，`customize add --section` 寫入；兼任這個職位的開場也帶，AGT-43）。
 
 ### 可以用 `agents set` 改的欄位（Q3）
-`duty`、`display_name`、`enabled`、`mode`、`model`、`effort`、`remote_access`、`color`、`color_dark`、`reminder_slot`、`budget.max_runs_per_day`；值一律寫文字，布林寫 `true`／`false`，選填欄位給空字串就拿掉。其他欄位有自己的指令：`persona` 用 `agents assign`、`account` 用 `agents account`、`id` 用 `agents mv`、`knowledge` 用 `agents knowledge <id> --enabled a,b`（看板「職位與秘書」頁勾選）；`former_names`、`sites`、`extras`、`shares_conversation_with`、`first_day` 不開放。
+`duty`、`display_name`、`enabled`、`mode`、`model`、`effort`、`remote_access`、`hidden`、`color`、`color_dark`、`reminder_slot`、`budget.max_runs_per_day`；值一律寫文字，布林寫 `true`／`false`，選填欄位給空字串就拿掉。其他欄位有自己的指令：`persona` 用 `agents assign`、`account` 用 `agents account`、`id` 用 `agents mv`、`knowledge` 用 `agents knowledge <id> --enabled a,b`（看板「職位與秘書」頁勾選）；`former_names`、`sites`、`extras`、`shares_conversation_with`、`first_day` 不開放。
 
 ## 連結
 | 方向 | 欄位 | 指向 | 規則 |
