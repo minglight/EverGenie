@@ -362,6 +362,13 @@ func TestAgentsSetHidden(t *testing.T) {
 	if _, has := record(t, h, "agent", "code").Fields["hidden"]; has {
 		t.Fatal("false 要拿掉欄位")
 	}
+	_, err = m.SetField(ctx, "code", "hidden", "true", "owner(cli)")
+	must(t, err)
+	_, err = m.SetField(ctx, "code", "hidden", "", "owner(cli)")
+	must(t, err)
+	if _, has := record(t, h, "agent", "code").Fields["hidden"]; has {
+		t.Fatal("空字串也要拿掉欄位")
+	}
 	if _, err := m.SetField(ctx, "code", "hidden", "true", "life"); platform.CodeOf(err) != sdk.ErrorCodeForbidden {
 		t.Fatalf("秘書不能改名冊：%v", err)
 	}

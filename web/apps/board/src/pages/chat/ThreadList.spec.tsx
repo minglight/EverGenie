@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   threads: [] as unknown[],
   picked: [] as string[],
   calls: 0,
+  all: [] as { id: string; duty?: string; hidden?: boolean }[],
 }));
 
 vi.mock("../../lib/chatDisplay", () => ({ useToolDetails: () => false }));
@@ -52,7 +53,12 @@ vi.mock("../../data/agentFilter", () => ({
 vi.mock("../../data/agents", () => ({
   useAgents: () => ({
     list: [],
-    view: (id: string) => ({ id, name: id === "code" ? "Builder" : "Helper", duty: "" }),
+    all: state.all,
+    view: (id: string) => ({
+      id,
+      name: id === "code" ? "Builder" : "Helper",
+      duty: state.all.find((a) => a.id === id)?.duty ?? "",
+    }),
   }),
 }));
 
@@ -72,6 +78,7 @@ beforeEach(() => {
   state.calls = 0;
   state.threads = [thread("code", "code"), thread("life", "life")];
   state.picked = [];
+  state.all = [];
 });
 afterEach(() => cleanup());
 
@@ -130,5 +137,18 @@ describe("討論串清單：工作 session 收在秘書底下（P7-5、D-33）",
     await screen.findByText("Helper");
     expect(document.querySelector('[data-thread="code-sec-7"]')).not.toBeNull();
     expect(screen.queryByRole("list", { name: /的工作 session/ })).toBeNull();
+  });
+});
+
+describe("討論串清單：不在看板名單的秘書（DEV-173）", () => {
+  test("TestThreadListHiddenAgentShowsOwnDuty：hidden 的秘書不在名單，副標題用她自己的職責；被併的職位照舊不寫", async () => {
+    state.threads = [thread("relay", "relay"), thread("merged", "merged")];
+    state.all = [
+      { id: "relay", duty: "替語音助理傳話", hidden: true },
+      { id: "merged", duty: "被併的職責" },
+    ];
+    mount();
+    expect(await screen.findByText("替語音助理傳話")).toBeTruthy();
+    expect(screen.queryByText("被併的職責")).toBeNull();
   });
 });
