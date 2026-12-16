@@ -399,7 +399,7 @@ func TestCrossSiteDoctorWarnsWithoutOwnerLogin(t *testing.T) {
 	run := func(extra string) []app.CheckResult {
 		e := newEnv(t, extra)
 		cs := e.m.Checks()
-		if len(cs) != 1 || cs[0].Name != "config.web_cross_site" || cs[0].RunAll == nil {
+		if len(cs) != 2 || cs[0].Name != "config.web_cross_site" || cs[0].RunAll == nil || cs[1].Name != "config.web_login" {
 			t.Fatalf("健檢登記：%+v", cs)
 		}
 		return cs[0].RunAll(context.Background())

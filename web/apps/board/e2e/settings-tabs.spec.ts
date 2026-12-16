@@ -268,9 +268,10 @@ test("TestMachineTabShowsChecks", async ({ page }) => {
   // 帳號的「編輯」「新增帳號」、夜班清單的「新增一項」（夜班清單是空的，沒有「刪除」），
   // 備份的「立刻備份」「從備份還原」「搬到新電腦」（DEV-153；備份只放在這台電腦，沒有別的設定），
   // git 備份的「設定遠端」（DEV-175；還沒有備份、沒設遠端時只有這一顆），
-  // 備份掃描的「現在掃一次」（DEV-163；報告讀得到才只有這一顆，讀不到會多一顆「再試一次」）。
+  // 備份掃描的「現在掃一次」（DEV-163；報告讀得到才只有這一顆，讀不到會多一顆「再試一次」），
+  // 登入的「設密碼」（WEB-196；沒開登入、從本機打開認不出裝置時只有這一顆）。
   const main = page.getByRole("main");
-  await expect(main.getByRole("button")).toHaveCount(11);
+  await expect(main.getByRole("button")).toHaveCount(12);
   for (const name of ["加入", "儲存", "允許"]) {
     await expect(main.getByRole("button", { name, exact: true })).toBeDisabled();
   }
@@ -283,6 +284,7 @@ test("TestMachineTabShowsChecks", async ({ page }) => {
     "搬到新電腦",
     "設定遠端",
     "現在掃一次",
+    "設密碼",
   ]) {
     await expect(main.getByRole("button", { name, exact: true })).toBeEnabled();
   }

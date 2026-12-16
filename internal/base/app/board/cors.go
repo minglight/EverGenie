@@ -48,6 +48,8 @@ type webAccess struct {
 	allow        map[string]bool // web.allow_boards（已經是 platform.NormalizeOrigin 的寫法）
 	owner        string          // web.owner_login
 	trustSelf    bool            // web.trust_self
+	login        bool            // web.login（DEV-178，login.go）
+	tsSocket     string          // web.tailscale_socket：WhoIs 問哪一份 tailscaled
 }
 
 // accessMaxAge：快取最多用這麼久就重讀一次（保留修改時間的複製工具、trust.toml 這類 home.toml 以外的檔壞掉又修好，也會跟上）。
@@ -82,7 +84,8 @@ func (m *Module) access() webAccess {
 	}
 	keep := webAccess{}
 	if c.dir == dir {
-		keep = webAccess{publicHost: c.cur.publicHost, publicScheme: c.cur.publicScheme, tailnet: c.cur.tailnet}
+		// 登入（WEB-196）也沿用上一次：設定讀壞時不能變成「誰都進得來」。
+		keep = webAccess{publicHost: c.cur.publicHost, publicScheme: c.cur.publicScheme, tailnet: c.cur.tailnet, login: c.cur.login, tsSocket: c.cur.tsSocket}
 	}
 	c.dir, c.info, c.loadedAt = dir, nil, now
 	if err != nil {
@@ -99,7 +102,7 @@ func (m *Module) access() webAccess {
 		return c.cur
 	}
 	c.failed = false
-	next := webAccess{owner: h.Web.OwnerLogin, trustSelf: h.Web.TrustSelf, allow: map[string]bool{}}
+	next := webAccess{owner: h.Web.OwnerLogin, trustSelf: h.Web.TrustSelf, login: h.Web.Login, tsSocket: strings.TrimSpace(h.Web.TailscaleSocket), allow: map[string]bool{}}
 	if u, perr := url.Parse(h.PublicBase()); perr == nil && u.Host != "" {
 		next.publicScheme = strings.ToLower(u.Scheme)
 		next.publicHost = canonicalHost(u.Host, next.publicScheme)
@@ -332,7 +335,7 @@ var _ app.CheckProvider = (*Module)(nil)
 
 // Checks：有允許的看板卻沒設 owner_login，別的看板連進來一律被擋——黃字提醒（照樣能用，只是不開放跨站）。
 func (m *Module) Checks() []app.Check {
-	return []app.Check{{Name: "config.web_cross_site", RunAll: m.checkCrossSite}}
+	return []app.Check{{Name: "config.web_cross_site", RunAll: m.checkCrossSite}, {Name: "config.web_login", RunAll: m.checkLogin}}
 }
 
 func (m *Module) checkCrossSite(context.Context) []app.CheckResult {

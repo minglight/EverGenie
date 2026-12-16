@@ -77,12 +77,12 @@ var (
 )
 
 // buildHandler 組出整個看板：不用最外層的 ServeMux，才不會被它把 `..` 的路徑轉址成別的網址。
-// /api/* 與上傳先過跨站檢查、其他路由先過 Host 檢查（cors.go），過了才交給 handler。
+// /api/* 與上傳先過跨站檢查、其他路由先過 Host 檢查（cors.go），再過登入（login.go，[web] login 開著才有作用），過了才交給 handler。
 func (m *Module) buildHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		if p == uploadPath || strings.HasPrefix(p, "/api/") {
-			if !m.gateCrossSite(w, r) {
+			if !m.gateCrossSite(w, r) || !m.gateLogin(w, r) {
 				return
 			}
 			switch p {
@@ -98,10 +98,14 @@ func (m *Module) buildHandler() http.Handler {
 			return
 		}
 		// 其他路由先看 Host（cors.go，擋 DNS rebinding）；不過就已經回 403。
-		if !m.gateHost(w, r) {
+		if !m.gateHost(w, r) || !m.gateLogin(w, r) {
 			return
 		}
 		switch {
+		case p == loginPath:
+			m.serveLogin(w, r)
+		case strings.HasPrefix(p, authPrefix):
+			m.serveAuth(w, r)
 		case strings.HasPrefix(p, "/avatars/"):
 			m.serveAvatar(w, r)
 		case strings.HasPrefix(p, "/share/"):

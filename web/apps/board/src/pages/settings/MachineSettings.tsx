@@ -9,6 +9,7 @@ import { AccountsSettings } from "./AccountsSettings";
 import { BackupSweep } from "./BackupSweep";
 import { GitBackup } from "./GitBackup";
 import { HomeBackup } from "./HomeBackup";
+import { LoginSettings } from "./LoginSettings";
 import { NightQueue } from "./NightQueue";
 import { backupsQuery, preflightQuery, usageQuery } from "./queries";
 import { SettingGroup } from "./SettingRow";
@@ -202,6 +203,7 @@ export function MachineSettings() {
   return (
     <div className="flex flex-col gap-5">
       <SitesSettings />
+      <LoginSettings />
       <Env />
       <AccountsSettings />
       <Usage />

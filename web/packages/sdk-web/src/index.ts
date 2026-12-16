@@ -6,6 +6,7 @@ export {
   call,
   FOREGROUND_GRACE_MS,
   foregroundGraceLeft,
+  goLoginOn401,
   onStreamsChange,
   stream,
   streamsDown,

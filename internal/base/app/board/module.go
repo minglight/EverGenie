@@ -54,6 +54,11 @@ type Module struct {
 	icons appIconCache // 主畫面圖示（appicon.go），版本變了就重產
 
 	webCache accessCache // 跨站檢查要的 [web] 設定（cors.go），每個請求看 home.toml 有沒有改
+
+	// 看板登入（login.go，DEV-178）
+	login   loginStore
+	limiter loginLimiter
+	whois   whoisCache
 }
 
 func New(d Deps) *Module {

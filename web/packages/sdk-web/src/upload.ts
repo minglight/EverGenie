@@ -1,4 +1,4 @@
-import { ApiError } from "./transport";
+import { ApiError, goLoginOn401 } from "./transport";
 
 /** 伺服器的上限（internal/base/app/board/upload.go）；先在本機擋掉，免得白傳一次。 */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
@@ -94,6 +94,7 @@ async function post(url: string, file: File, headers: Record<string, string>): P
     throw new ApiError("unavailable", "連不到看板服務，請再試一次");
   }
   if (!res.ok) {
+    goLoginOn401(url, res);
     let message = `上傳失敗（${res.status}）`;
     try {
       const body = (await res.json()) as { message?: string };

@@ -59,6 +59,13 @@ type Home struct {
 		// 再連回這個家的請求會一律被擋。開了之後，沒帶登入、而且來源位址（serve 覆寫的 X-Forwarded-For）是這台自己的 tailnet 位址的請求，
 		// 視為主人（WEB-130）。只在 home.toml 改，沒有看板或 CLI 的設定入口。
 		TrustSelf bool `toml:"trust_self"`
+		// Login（預設關，DEV-178）：開了之後，看板的資料（/api、上傳、頭像、分享檔…）要先登入，或從信任名單上的裝置來。
+		// 信任名單、密碼與登入紀錄在狀態資料夾的 secrets/web-login.json（看板「設定 → 這台電腦 → 登入」管）；
+		// 認裝置是拿 Tailscale serve 覆寫的來源位址問 tailscaled 的 WhoIs（board/login.go）。
+		Login bool `toml:"login"`
+		// TailscaleSocket（選填）：WhoIs 要問哪一份 tailscaled（`tailscale --socket=<這個>`）；空＝這台主要的那份。
+		// 看板是由另一份 tailscaled（例 userspace 模式）轉進來的家要寫它的 socket，不然認不出裝置、名單上的也要登入。
+		TailscaleSocket string `toml:"tailscale_socket"`
 	} `toml:"web"`
 	Secrets struct {
 		File string `toml:"file"`

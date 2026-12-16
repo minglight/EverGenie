@@ -53,6 +53,17 @@ async function toApiError(res: Response): Promise<ApiError> {
   );
 }
 
+/**
+ * 看板開了登入、這個瀏覽器沒過關（DEV-178）：這台自己的請求（路徑 / 開頭）回 401，就整頁換到登入頁，登入後回到現在這頁。
+ * 別台看板（https://別台/api/…）的 401 不管：那是那一台的事，這一頁照常顯示錯誤。
+ */
+export function goLoginOn401(path: string, res: Response): void {
+  if (res.status !== 401 || !path.startsWith("/") || typeof window === "undefined") return;
+  if (window.location.pathname === "/login") return;
+  const here = window.location.pathname + window.location.search + window.location.hash;
+  window.location.assign(`/login?next=${encodeURIComponent(here)}`);
+}
+
 // 用字元數估：JSON 多半是 ASCII；中文一字 3 bytes，所以留足餘裕。
 const KEEPALIVE_MAX = 16_000;
 
@@ -105,6 +116,7 @@ export async function call<Req, Resp>(path: string, req: Req): Promise<Resp> {
       throw timer?.signal.aborted ? timedOut() : unavailable();
     }
     if (!res.ok) {
+      goLoginOn401(path, res);
       throw await toApiError(res);
     }
     try {
@@ -216,6 +228,7 @@ async function readOnce<Resp>(
   try {
     const res = await post(path, req, local.signal);
     if (!res.ok) {
+      goLoginOn401(path, res);
       throw await toApiError(res);
     }
     onOpen();
