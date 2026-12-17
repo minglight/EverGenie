@@ -1,19 +1,23 @@
 import { describe, expect, test } from "vitest";
 import {
   checkinKey,
+  columnCount,
+  columnHabits,
+  columnState,
   doneLine,
   doneToday,
   fieldsFromInput,
   type Habit,
   type HabitInput,
   type HabitStatus,
+  habitBox,
+  habitMeta,
   howDone,
   monthCells,
   nextFormValue,
   nextPointText,
   notDoneCount,
   parseSub,
-  pickOneThing,
   pointLine,
   progressText,
   ruleSections,
@@ -23,7 +27,6 @@ import {
   statusId,
   subLabel,
   taskLeft,
-  todayCardState,
   todoHowLines,
   todoNextLine,
   todoProgress,
@@ -243,60 +246,81 @@ describe("TestUnsavedHabitEditsSurviveLiveReload", () => {
 // 今天頁的習慣卡：打卡狀態讀不到時要顯示錯誤（給再試一次），不能一直轉圈（HAB-12）。
 test("TestTodayCardShowsErrorWhenStatusFails", () => {
   expect(
-    todayCardState([
+    columnState([
       { data: [], error: "" },
       { data: undefined, error: "連不上" },
     ]),
   ).toBe("error");
   expect(
-    todayCardState([
+    columnState([
       { data: undefined, error: "" },
       { data: {}, error: "" },
     ]),
   ).toBe("loading");
   expect(
-    todayCardState([
+    columnState([
       { data: [], error: "" },
       { data: {}, error: "" },
     ]),
   ).toBe("ready");
 });
 
-describe("pickOneThing", () => {
-  const today = "2026-11-10";
-  const yesterday = "2026-11-09";
+// 「習慣｜每日｜待辦」三欄的習慣欄（DEV-180）：列全部進行中的、標題今天幾個、每列的小字與那一格能做什麼。
+describe("習慣欄", () => {
+  const today = "2026-12-17";
   const habit = (id: string, f: Record<string, unknown> = {}) =>
-    toHabit({ id, fields: { name: id, cadence: "daily", start: "2026-11-01", ...f } });
+    toHabit({
+      id,
+      fields: {
+        name: id,
+        agent: "life",
+        cadence: "daily",
+        start: "2026-11-01",
+        status: "active",
+        ...f,
+      },
+    });
   const status = (f: Record<string, unknown>) => toStatus({ fields: f });
-  const doneYesterday = { done_days: [yesterday] };
 
-  test("快連兩次漏的先", () => {
-    const hs = [habit("H-1"), habit("H-2")];
-    const st = { "h-1": status(doneYesterday), "h-2": status({}) };
-    expect(pickOneThing(hs, st, today, yesterday)?.id).toBe("H-2");
-  });
-  test("今天做過一件就不再給一般的，但快斷的還是給", () => {
-    const doneToday = { this_week: { days: [today] }, done_days: [yesterday, today] };
-    const hs = [habit("H-1"), habit("H-2")];
-    expect(
-      pickOneThing(
-        hs,
-        { "h-1": status(doneToday), "h-2": status(doneYesterday) },
-        today,
-        yesterday,
-      ),
-    ).toBeNull();
-    expect(
-      pickOneThing(hs, { "h-1": status(doneToday), "h-2": status({}) }, today, yesterday)?.id,
-    ).toBe("H-2");
-  });
-  test("每週型本週滿了、還沒開始的不挑", () => {
+  test("列進行中的、照編號排；選了秘書只列她們約的", () => {
     const hs = [
-      habit("H-1", { cadence: "weekly", target: 1 }),
-      habit("H-2", { start: "2026-12-01" }),
+      habit("H-10"),
+      habit("H-2"),
+      habit("H-3", { status: "ended" }),
+      habit("H-4", { agent: "work" }),
     ];
-    const st = { "h-1": status({ this_week: { done: 1, need: 1 } }) };
-    expect(pickOneThing(hs, st, today, yesterday)).toBeNull();
+    expect(columnHabits(hs).map((h) => h.id)).toEqual(["H-2", "H-4", "H-10"]);
+    expect(columnHabits(hs, (a) => a === "work").map((h) => h.id)).toEqual(["H-4"]);
+  });
+
+  test("標題：今天做了幾個 / 列了幾個", () => {
+    const hs = [habit("H-1"), habit("H-2"), habit("H-3")];
+    const st = { "h-1": status({ this_week: { days: [today] } }), "h-2": status({}) };
+    expect(columnCount(hs, st, today)).toEqual({ done: 1, all: 3 });
+  });
+
+  test("小字：每天型寫連續幾週（0 週不寫），每週型寫本週進度", () => {
+    expect(habitMeta(habit("H-1"), status({ streak_weeks: 6 }))).toBe("每天 · 連續 6 週");
+    expect(habitMeta(habit("H-1"), status({}))).toBe("每天");
+    expect(habitMeta(habit("H-1"), undefined)).toBe("每天");
+    const weekly = habit("H-2", { cadence: "weekly", target: 3 });
+    expect(habitMeta(weekly, status({ this_week: { done: 2, need: 3 } }))).toBe(
+      "每週 3 次 · 本週 2 / 3",
+    );
+    expect(habitMeta(weekly, undefined)).toBe("每週 3 次");
+  });
+
+  test("那一格：沒做打卡、自己打的可以撤銷、自動算到的鎖住、有子項目的到習慣頁勾", () => {
+    const h = habit("H-1");
+    expect(habitBox(h, status({}), today)).toBe("todo");
+    expect(habitBox(h, undefined, today)).toBe("todo");
+    expect(habitBox(h, status({ this_week: { days: [today] }, today_manual: 1 }), today)).toBe(
+      "done",
+    );
+    expect(habitBox(h, status({ this_week: { days: [today] } }), today)).toBe("locked");
+    const subs = habit("H-2", { subtasks: ["量體重", "記三餐"] });
+    expect(habitBox(subs, status({}), today)).toBe("subs");
+    expect(habitBox(subs, status({ this_week: { days: [today] } }), today)).toBe("locked");
   });
 });
 

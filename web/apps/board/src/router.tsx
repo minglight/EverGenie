@@ -3,6 +3,7 @@ import { createRootRoute, createRoute, createRouter, redirect } from "@tanstack/
 import { flushDeferred, installDeferredFlush } from "./data/deferred";
 import { type HomeSearch, parseHomeSearch } from "./data/sites";
 import type { TextKey } from "./i18n/zh-TW";
+import { columnOf, type DailyColumnKey, type DailyTab } from "./lib/daily";
 import { type PeekSearch, parsePeekSearch } from "./lib/taskPeekSearch";
 import { ChatPage } from "./pages/chat/ChatPage";
 import { GoalDetailPage } from "./pages/goals/GoalDetailPage";
@@ -201,8 +202,20 @@ const reminders = createRoute({
   getParentRoute: () => root,
   path: "/reminders",
   staticData: { title: "page.reminders", agentFilter: true },
-  validateSearch: (s: Record<string, unknown>): { view?: (typeof reminderViews)[number] } => ({
+  // ?col＝手機上看哪一欄（習慣｜每日｜待辦，DEV-180）；?daily＝每日欄的小分頁（今天要做／全部／不是今天）；
+  // ?add＝今天頁欄頂的「＋ 新增」帶過來：照 col 把萬用輸入框設成每天或一次（套用後就拿掉）。
+  validateSearch: (
+    s: Record<string, unknown>,
+  ): {
+    view?: (typeof reminderViews)[number];
+    col?: DailyColumnKey;
+    daily?: Exclude<DailyTab, "today">;
+    add?: true;
+  } => ({
     view: oneOf(s.view, reminderViews),
+    col: columnOf(s.col),
+    daily: s.daily === "all" || s.daily === "later" ? s.daily : undefined,
+    add: s.add === true || s.add === "true" || s.add === "1" ? true : undefined,
   }),
   component: RemindersPage,
 });

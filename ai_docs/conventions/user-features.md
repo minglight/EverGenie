@@ -71,10 +71,11 @@ Status: DRAFT — 2026-10-30（SEC-302 / DEV-40 S1；S5 加「分享」；S6 加
    |---|---|---|---|
    | `core.overview.cards` | 今天頁 | — | 每個掛的頁面一張卡；卡片宣告「現在是空的」時手機縮成一行（見下面） |
    | `core.reminders.top` | 待辦頁最上面 | — | 依序疊 |
+   | `core.daily.habits` | 「習慣｜每日｜待辦」三欄的習慣欄：今天頁的「今天的日常」與待辦頁 | `variant`（`"home"` 今天頁、`"page"` 待辦頁）、`showAgent(agent)`（秘書篩選：回 false 的那位的東西不列；沒給＝全部） | 當成一欄畫，要跟核心的每日、待辦欄像同一套：外框 `@evergenie/ui` 的 `DailyColumn`（`variant` 照給的：`home`→`card`）、每一列 `DailyItem`（左邊一格 `DailyMark`＋`dailyCheckClass`、標題、一行灰字、點本體進詳情）、欄頂右邊「＋ 新增」用 `dailyAddClass`；沒有套件掛這個位置時核心只畫「每日｜待辦」兩欄 |
    | `core.persona.tab` | 一位角色一頁 `/personas/<代號>` | `persona`（角色代號）、`item`（網址 `?item=` 的值，沒有是空字串）、`onItem(id)`（把分頁裡現在打開的那一項寫進網址，空字串＝關掉） | 一個頁面一個分頁，標題＝頁面 `title`，網址 `?tab=<套件>.<頁面>`；分頁裡點開某一項要記在網址（重新整理回同一個畫面）就用 `item`／`onItem`，值由套件自己定；「介紹」是核心的、永遠在最前面 |
    | `core.personas.new` | 角色清單的「新增角色」對話框 | `onDone(代號?)`、`onCancel()` | 一個頁面一種新增方式（分段按鈕，標題＝`title`），最後是核心的「進階：只寫角色卡（沒有圖）」 |
 
-   照官方套件 `habits`（今天頁的卡、待辦頁最上面）、`closet-mine`（角色分頁、新增角色）的 `package.toml` 與頁面寫最快。
+   照官方套件 `habits`（習慣欄、待辦頁最上面）、`closet-mine`（角色分頁、新增角色）的 `package.toml` 與頁面寫最快。
 
    **只在某些家才出現**（DEV-160）：掛的頁面加 `show_when`，條件不成立核心就不列（分頁、卡片都不出現）。`cap:<套件>.<能力>`＝那個套件說這個家支援才列（例 `show_when = "cap:closet.edit"`：衣櫃說這個家能「修改」衣服才有這個分頁）；`agent:<職位>:enabled`＝那位秘書啟用中才列。頁面自己不要判斷是哪種家。自己的套件也想給別人用 `cap:`：宣告一個資料種類 `capabilities`（`ids = "given"`），由你的程式或秘書寫 `<套件>.capabilities/main`，欄位 `supports` 是能力名稱的清單（說明卡 inbox 的 MNU-11）。
 

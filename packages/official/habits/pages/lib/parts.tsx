@@ -1,8 +1,15 @@
 // 習慣頁面共用的小零件：載入用的 hook（可以定時刷新）、本週進度條、規則說明、「約一個新習慣」。
 import { onLiveChange, seedChatDraft } from "@evergenie/sdk-web";
-import { Button, Sheet } from "@evergenie/ui";
+import { Button, dailyAddClass, Sheet } from "@evergenie/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type Habit, type RuleSection, soleAgent } from "./habits";
+import {
+  type Habit,
+  type HabitStatus,
+  type PendingMark,
+  type RuleSection,
+  soleAgent,
+  withPendingMarks,
+} from "./habits";
 import { reasonOf } from "./store";
 
 export interface Loaded<T> {
@@ -54,6 +61,44 @@ export function useLoad<T>(fn: () => Promise<T>, pollMs = 0): Loaded<T> {
   return { data, error, reload };
 }
 
+// 先改掉的畫面最多留這麼久（程式約 2 秒重算、頁面每 3 秒讀一次）。
+const PENDING_MS = 10_000;
+
+/**
+ * 打卡／撤銷送出後、程式重算好之前先改掉畫面（DEV-156 U-20）：習慣頁的卡片與習慣欄（DEV-180）共用。
+ * base 是送出當下那份進度的時間，程式重算好（computedAt 變了）就自動換回真的；最多留 PENDING_MS，免得程式沒重算時一直顯示猜的。
+ * 同一份進度底下連續按好幾下（勾了甲再勾乙）時，動作照順序都套上去，前一個不會彈回去。
+ * 回傳要顯示的進度，跟送出成功後要呼叫的 `mark`。
+ */
+export function usePendingStatus(
+  habit: Pick<Habit, "subtasks" | "allowMiss">,
+  real: HabitStatus | undefined,
+  today: string,
+): { status: HabitStatus | undefined; mark: (m: PendingMark) => void } {
+  const [pending, setPending] = useState<{ marks: PendingMark[]; base: string } | null>(null);
+  const stamp = useRef(0);
+  const status =
+    real && pending && real.computedAt === pending.base
+      ? withPendingMarks(habit, real, today, pending.marks)
+      : real;
+  const mark = (m: PendingMark) => {
+    if (!real) return;
+    const base = real.computedAt;
+    setPending((p) => ({ marks: p && p.base === base ? [...p.marks, m] : [m], base }));
+    // 最後一次動作之後 PENDING_MS 還沒重算好才收（中間又按了就重新算時間）。
+    const mine = ++stamp.current;
+    setTimeout(() => {
+      if (stamp.current === mine) setPending(null);
+    }, PENDING_MS);
+  };
+  return { status, mark };
+}
+
+/** 打卡之後：程式約 2 秒重算進度，2.5 秒與 5 秒各重讀一次（不用等下一次輪詢；今天頁、待辦頁的習慣欄沒有輪詢）。 */
+export function reloadAfterCheckin(reload: () => void): void {
+  for (const ms of [2500, 5000]) setTimeout(reload, ms);
+}
+
 /** 本週進度條：done / need。 */
 export function WeekBar({ done, need, testId }: { done: number; need: number; testId?: string }) {
   const pct = need > 0 ? Math.min(100, Math.round((done / need) * 100)) : 0;
@@ -97,7 +142,7 @@ export function RuleList({ sections }: { sections: RuleSection[] }) {
 }
 
 /** 幫主人在聊天起個頭；舊外殼（部署前就開著的分頁）沒有這個函式就跳過，聊天照樣打得開（PKG-49）。 */
-export function seedDraft(session: string, text: string): void {
+function seedDraft(session: string, text: string): void {
   if (typeof seedChatDraft === "function") seedChatDraft(session, text);
 }
 
@@ -145,41 +190,71 @@ export function RuleButton({
   );
 }
 
-export const NEW_HABIT_DRAFT = "我想約一個新習慣：";
+const NEW_HABIT_DRAFT = "我想約一個新習慣：";
 
 /**
  * 約新習慣：先選跟哪位秘書約，幫主人在那串聊天起個頭再打開（DEV-142）；聊出提示、兩分鐘版本後由秘書寫進來。
  * 只有一位秘書就不問，按了直接開她的聊天、起好頭（HAB-22，DEV-157）。
- * 習慣頁與今天頁（還沒有習慣時）共用這一個（HAB-22）。names 是職位 id → 秘書名字（loadAgentNames）。
+ * 習慣頁與習慣欄（今天頁、待辦頁，DEV-180）共用這一個（HAB-22）。names 是職位 id → 秘書名字（loadAgentNames）。
  */
-export function NewHabit({ names }: { names: Record<string, string> | undefined }) {
+export function NewHabit({
+  names,
+  look = "primary",
+  label = "約一個新習慣",
+  ariaLabel,
+}: {
+  names: Record<string, string> | undefined;
+  /** primary：實心主色鈕（習慣頁）；link：主色字（習慣欄的「＋ 新增」與欄底，DEV-180）。 */
+  look?: "primary" | "link";
+  label?: string;
+  ariaLabel?: string;
+}) {
   const [open, setOpen] = useState(false);
   const sole = soleAgent(names);
+  // 欄頂「＋ 新增」跟每日、待辦欄同一個樣子（看板的 dailyAddClass）。
+  const linkCls = dailyAddClass;
   if (sole) {
     return (
       <a
         href={`/chat/${sole}`}
         data-testid="habit-new"
         data-agent={sole}
+        aria-label={ariaLabel}
         onClick={() => seedDraft(sole, NEW_HABIT_DRAFT)}
-        className="inline-flex min-h-11 items-center justify-center self-start rounded-full bg-accent px-5 font-semibold text-accent-fg no-underline outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        className={
+          look === "link"
+            ? linkCls
+            : "inline-flex min-h-11 items-center justify-center self-start rounded-full bg-accent px-5 font-semibold text-accent-fg no-underline outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        }
       >
-        約一個新習慣
+        {label}
       </a>
     );
   }
   return (
     <>
-      <Button data-testid="habit-new" variant="primary" onClick={() => setOpen(true)}>
-        約一個新習慣
-      </Button>
+      {look === "link" ? (
+        <button
+          type="button"
+          data-testid="habit-new"
+          aria-label={ariaLabel}
+          onClick={() => setOpen(true)}
+          className={linkCls}
+        >
+          {label}
+        </button>
+      ) : (
+        <Button data-testid="habit-new" variant="primary" onClick={() => setOpen(true)}>
+          {label}
+        </Button>
+      )}
       <NewHabitSheet open={open} onOpenChange={setOpen} names={names} />
     </>
   );
 }
 
-/** 「跟誰約？」的抽屜：選一位秘書，開那位的聊天並起好頭。按鈕以外的入口（今天頁一行版的「約一個」）直接用這個。 */
-export function NewHabitSheet({
+/** 「跟誰約？」的抽屜：選一位秘書，開那位的聊天並起好頭。 */
+function NewHabitSheet({
   open,
   onOpenChange,
   names,

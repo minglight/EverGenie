@@ -23,7 +23,15 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { type ClipboardEvent, type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
+import {
+  type ClipboardEvent,
+  type KeyboardEvent,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useAgentFilter } from "../data/agentFilter";
 import { agentKey, splitAgentKey, useAgents } from "../data/agents";
 import { createReminder, sayToAgent } from "../data/quick";
@@ -57,8 +65,16 @@ export interface QuickInputProps {
   /** today：「今天」頁最上面；reminders：/reminders 頂端（多一個「更多選項」）。 */
   variant: "today" | "reminders";
   className?: string;
-  /** 待辦記好之後（待辦頁用它把分段切到看得到新待辦的那一個）。`at` 是新待辦的時間，沒有時間是 null。 */
-  onTodoCreated?: (at: Date | null) => void;
+  /**
+   * 待辦記好之後（待辦頁用它切到看得到新待辦的那一欄、那一個分段）。`at` 是新待辦的時間，沒有時間是 null；
+   * `cycle` 是重複方式（一次或每天、每週…）。
+   */
+  onTodoCreated?: (at: Date | null, cycle: Cycle) => void;
+  /**
+   * 從欄位的「＋ 新增」帶進來的預設（DEV-180）：每日欄帶「每天」、待辦欄帶「一次」。
+   * `nonce` 每按一次就換，同一個預設按第二次也會再套一次（打開「更多選項」、焦點回到輸入框）。
+   */
+  preset?: { cycle: Cycle; nonce: number };
 }
 
 const DEFAULT_OWNER = "life";
@@ -75,7 +91,7 @@ function errorText(err: unknown): string {
 
 // 萬用輸入框（補充契約 S5 第 2 點）：開頭 @ → 傳話給秘書；其他 → 新增待辦（時間從句子裡抓）。
 // 預覽列顯示意圖、時間、內容、負責秘書的膠囊，可以點來改；Enter 或送出鈕就送。
-export function QuickInput({ variant, className, onTodoCreated }: QuickInputProps) {
+export function QuickInput({ variant, className, onTodoCreated, preset }: QuickInputProps) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const desktop = useIsDesktop();
@@ -105,6 +121,18 @@ export function QuickInput({ variant, className, onTodoCreated }: QuickInputProp
   const [fieldError, setFieldError] = useState<Record<string, string>>({});
   const [todoTip, setTodoTip] = useState(false);
   const [pics, setPics] = useState<Pic[]>([]);
+  // 欄位的「＋ 新增」：套用重複方式；要重複的打開「更多選項」看得到選了什麼，焦點移到輸入框。
+  const [appliedNonce, setAppliedNonce] = useState<number | undefined>(undefined);
+  if (preset && preset.nonce !== appliedNonce) {
+    setAppliedNonce(preset.nonce);
+    setCycle(preset.cycle);
+    if (preset.cycle !== "once") setMore(true);
+  }
+  useEffect(() => {
+    if (preset === undefined) return;
+    inputRef.current?.focus();
+    inputRef.current?.scrollIntoView({ block: "nearest" });
+  }, [preset]);
   const uploading = pics.some((p) => !p.url && !p.failed);
   // 有檔案沒傳成：不默默少送一個（TSK-28），擋下來請他拿掉或重貼。
   const failedPics = pics.some((p) => p.failed);
@@ -279,7 +307,7 @@ export function QuickInput({ variant, className, onTodoCreated }: QuickInputProp
           },
           target.site,
         );
-        onTodoCreated?.(at);
+        onTodoCreated?.(at, cycle);
       }
       reset();
     } catch (err) {

@@ -2,19 +2,10 @@ import { Card, cn, PersonaMedia, StatusDot } from "@evergenie/ui";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, MessageCircle } from "lucide-react";
-import { useState } from "react";
 import { RowCode } from "../../components/RowCode";
-import { ItemSiteTag, SiteRefTag, siteName, useMultiSite } from "../../components/SiteTag";
+import { ItemSiteTag, SiteRefTag, siteName } from "../../components/SiteTag";
 import { useAgentFilter } from "../../data/agentFilter";
-import {
-  presenceOf,
-  presenceText,
-  splitAgentKey,
-  useAgents,
-  useSiteAgents,
-} from "../../data/agents";
-import { mergeSiteRows } from "../../data/filterSites";
-import { usePageCounts } from "../../data/pageCounts";
+import { presenceOf, presenceText, splitAgentKey, useAgents } from "../../data/agents";
 import { tasksQuery, threadsQuery } from "../../data/queries";
 import { canLinkDetail } from "../../data/siteLinks";
 import { dataOf, homeSearch, PRIMARY, useSites } from "../../data/sites";
@@ -23,134 +14,6 @@ import { statusTone, toneText } from "../../lib/statusTone";
 import { useDocumentVisible } from "../../lib/visible";
 import { useUsableSite } from "./merged";
 import { SectionHeading } from "./Sections";
-
-// 桌機「今天」的秘書卡片（沒選人時）：直式半身照、名字、職責、等你處理幾件；
-// 點了「只看這一位」，今天就變成她的首頁。影片只在滑鼠移上去（或鍵盤聚焦）時播。
-// 看多台時兩台同一個職位合成一張卡（作者 2026-11-02，跟秘書篩選一樣）：件數加總；兩台都有她時一台一行寫各自的狀態，
-// 只在一台的那位照舊一行狀態＋台名。卡的 key 是她第一台的 agentKey。
-export function AgentStrip() {
-  const rosters = useSiteAgents();
-  const threadLists = useQueries({
-    queries: rosters.map((r) => threadsQuery(r.site)),
-    combine: dataOf,
-  });
-  const { only } = useAgentFilter();
-  const counts = usePageCounts()?.counts ?? {};
-  const [live, setLive] = useState<string | null>(null);
-  const multi = useMultiSite();
-  const cards = mergeSiteRows(
-    rosters.flatMap((r, i) =>
-      r.list
-        .filter((a) => a.enabled && a.id)
-        .map((a) => {
-          const id = a.id ?? "";
-          const agent = r.view(id);
-          return {
-            id,
-            key: agent.key,
-            site: r.site,
-            n: counts[agent.key] ?? 0,
-            presence: presenceOf(threadLists[i] ?? [], id, r.site.key).presence,
-            data: agent,
-          };
-        }),
-    ),
-  );
-  if (cards.length === 0) return null;
-  return (
-    <section aria-label={t("today.strip")} className="flex flex-col gap-2.5">
-      <SectionHeading title={t("today.strip")} />
-      <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-3 p-0">
-        {cards.map(({ key: id, data: agent, sites, each, n, presence }) => {
-          return (
-            <li
-              key={id}
-              onPointerEnter={() => setLive(id)}
-              onPointerLeave={() => setLive((cur) => (cur === id ? null : cur))}
-            >
-              <button
-                type="button"
-                data-agent={id}
-                data-sites={sites.length}
-                aria-label={
-                  t("today.strip.open", { name: agent.name }) +
-                  (multi
-                    ? t("filter.chip.site", {
-                        site: (each.length > 1
-                          ? each.map((e) =>
-                              t("chat.site.tab", {
-                                site: siteName(e.site),
-                                state: t(presenceText[e.presence]),
-                              }),
-                            )
-                          : sites.map(siteName)
-                        ).join(t("filter.names.sep")),
-                      })
-                    : "")
-                }
-                onClick={() => only(id)}
-                onFocus={() => setLive(id)}
-                onBlur={() => setLive((cur) => (cur === id ? null : cur))}
-                className="flex w-full flex-col gap-1.5 rounded-[18px] p-1 text-left text-fg transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-              >
-                <PersonaMedia
-                  name={agent.name}
-                  src={agent.avatarUrl}
-                  video={live === id ? agent.videoUrl : undefined}
-                  videos={live === id ? agent.videoUrls : undefined}
-                  color={agent.color}
-                  colorDark={agent.colorDark}
-                  scrimHeight={80}
-                  // 滑鼠移上去時照片會換成影片：按下時的 img 被換掉，瀏覽器就不送 click（2026-11-02 e2e 抓到）。
-                  // 讓照片與影片不接滑鼠，按到的一律是外面的按鈕。
-                  className="pointer-events-none aspect-[3/4] w-full rounded-[14px]"
-                >
-                  {n > 0 ? (
-                    <span className="absolute top-2 right-2 rounded-full bg-attention px-2 py-0.5 text-xs font-bold text-on-attention">
-                      {n}
-                    </span>
-                  ) : null}
-                  <p className="font-display absolute right-3 bottom-2.5 left-3 truncate text-[17px] leading-tight font-bold text-on-media">
-                    {agent.name}
-                  </p>
-                </PersonaMedia>
-                {each.length > 1 ? (
-                  // 兩台都有她：一台一行、各寫各的狀態（合成一個就有一台看不到，作者 2026-11-02）。
-                  each.map((e) => (
-                    <span
-                      key={e.site.key || "primary"}
-                      data-site={e.site.key}
-                      data-presence={e.presence}
-                      className={cn(
-                        "flex items-center gap-1.5 px-1 text-xs font-medium",
-                        toneText[statusTone(e.presence)],
-                      )}
-                    >
-                      {e.presence === "waiting" ? <StatusDot size={7} /> : null}
-                      <span className="truncate">{siteName(e.site)}</span>
-                      <span className="ml-auto shrink-0">{t(presenceText[e.presence])}</span>
-                    </span>
-                  ))
-                ) : (
-                  <span
-                    className={cn(
-                      "flex items-center gap-1.5 px-1 text-xs font-medium",
-                      toneText[statusTone(presence)],
-                    )}
-                  >
-                    {presence === "waiting" ? <StatusDot size={7} /> : null}
-                    {t(presenceText[presence])}
-                    {sites[0] ? <SiteRefTag site={sites[0]} className="ml-auto" /> : null}
-                  </span>
-                )}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
 
 // 只選一位時的「今天」頂端：她現在穿的那套半身照（循環影片）、名字、職責、狀態、幾個數字，跟去聊天、看全部。
 // id 是篩選的 key（agentKey）：別台的秘書從那台讀名冊與討論串；那台現在讀不到就只畫名字（不拿主伺服器的資料去猜）。

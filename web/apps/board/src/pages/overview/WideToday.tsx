@@ -18,12 +18,13 @@ import { itemPreview, type WaitingItem, type WaitingKind } from "../../data/wait
 import { t } from "../../i18n/zh-TW";
 import { isOverdue } from "../../lib/due";
 import { Slot } from "../../pkg/Slot";
-import { AgentHero, AgentStrip, AgentTasks } from "./AgentHome";
+import { AgentHero, AgentTasks } from "./AgentHome";
 import { greetingText, todaySubtitle } from "./greeting";
 import { KeysHelp } from "./KeysHelp";
 import { KindPill } from "./KindPill";
 import { type SitedReminder, type SitedThread, useSiteViews } from "./merged";
-import { NewMessageThreads, TodayReminders, UnreadRow, WaitingThreads } from "./Sections";
+import { NewMessageThreads, SideBySide, UnreadRow, WaitingThreads } from "./Sections";
+import { TodayDaily } from "./TodayDaily";
 import { type TodayKey, todayKeyAction, todayPaneKeyAction } from "./todayKeys";
 import { WaitingCard, waitingTime } from "./WaitingCard";
 
@@ -42,7 +43,8 @@ function useTodaySearch(): TodaySearch {
 }
 
 // 桌機（≥ 1024px）的「今天」：左欄 400 寬是等你處理的清單（上面有篩選），右欄是選取那件的摘要；
-// 沒選的時候右欄是今天的總覽（問候、秘書卡片、等你處理的串、今天的待辦、未讀、套件卡片），跟手機的「今天」同一批內容。
+// 沒選的時候右欄是今天的總覽（問候、今天三件、等你回答的串與新訊息、今天的日常、未讀、套件卡片；DEV-180 拿掉秘書卡片），
+// 跟手機的「今天」同一批內容。
 // 秘書篩選只選一位時是她的首頁（半身照與影片、她的數字、她手上的任務單，不放套件卡片），排成一欄。
 // 選取與篩選都寫在網址（/?sel=…&filter=…），重新整理還在（FEN-4）。
 // 只看一位、或一件等你處理的事都沒有時，不分欄（REQ-234）：輸入框、問候或她的首頁、「等你處理」的卡片、其他段落排成一欄，
@@ -75,7 +77,7 @@ export function WideToday({
   unread: number;
   /** 某台讀不到的提示（SiteProblems）；放在「等你處理」上面。 */
   notice?: ReactNode;
-  /** 現在這一期的目標＋「今天先做」（DEV-179）：問候語下面。 */
+  /** 現在這一期的目標＋「今天三件」（DEV-179）：問候語下面。 */
   top?: ReactNode;
 }) {
   const userName = useQuery(homeQuery()).data?.userName ?? "";
@@ -182,10 +184,32 @@ export function WideToday({
       ?.scrollIntoView({ block: "nearest" });
   }, [sel]);
 
+  const daily = <TodayDaily reminders={reminders} picked={picked} now={now} />;
+  const freshList = fresh.length > 0 ? <NewMessageThreads threads={fresh} /> : null;
+
   if (!selected && (single || items.length === 0)) {
+    const waiting =
+      cards.length > 0 ? (
+        <section aria-label={t("today.waiting")} className="flex flex-col gap-2.5">
+          <div className="flex items-baseline gap-2">
+            <h2 className="font-display text-lg font-bold">{t("today.waiting")}</h2>
+            <span className="text-[15px] text-muted">{total}</span>
+          </div>
+          {cards.map((item, index) => (
+            <WaitingCard key={item.key} item={item} now={now} index={index} />
+          ))}
+        </section>
+      ) : filterEmpty ? null : (
+        <EmptyState
+          variant="plain"
+          title={t("today.waiting.empty")}
+          hint={t("today.waiting.emptyHint")}
+        />
+      );
+    // 一欄（DEV-180）：問候或她的首頁 → 今天三件 → 快速輸入 → 等你處理＋新訊息（並排）→ 今天的日常 → 未讀 → 套件卡片。
     return (
       <div data-testid="today-one-column" className="h-full min-h-0 overflow-y-auto">
-        <div className="mx-auto flex max-w-[720px] flex-col gap-[26px] px-8 pt-9 pb-10">
+        <div className="mx-auto flex max-w-[1080px] flex-col gap-[26px] px-8 pt-9 pb-10">
           {single ? (
             <AgentHero id={single} waiting={total} reminders={reminders.length} ids={picked} />
           ) : (
@@ -199,30 +223,21 @@ export function WideToday({
           {top}
           <QuickInput variant="today" />
           {notice}
-          {single ? null : <Slot id="core.overview.cards" className="flex flex-col gap-3" />}
-          {cards.length > 0 ? (
-            <section aria-label={t("today.waiting")} className="flex flex-col gap-2.5">
-              <div className="flex items-baseline gap-2">
-                <h2 className="font-display text-lg font-bold">{t("today.waiting")}</h2>
-                <span className="text-[15px] text-muted">{total}</span>
-              </div>
-              {cards.map((item, index) => (
-                <WaitingCard key={item.key} item={item} now={now} index={index} />
-              ))}
-            </section>
-          ) : filterEmpty ? null : (
-            <EmptyState
-              variant="plain"
-              title={t("today.waiting.empty")}
-              hint={t("today.waiting.emptyHint")}
-            />
-          )}
-          {single ? null : <AgentStrip />}
-          <WaitingThreads threads={threads} now={now} />
-          <NewMessageThreads threads={fresh} />
-          {single && reminders.length === 0 ? null : <TodayReminders reminders={reminders} />}
+          <SideBySide
+            left={
+              waiting || threads.length > 0 ? (
+                <>
+                  {waiting}
+                  <WaitingThreads threads={threads} now={now} />
+                </>
+              ) : null
+            }
+            right={freshList}
+          />
+          {daily}
           {single ? <AgentTasks ids={picked} /> : null}
           <UnreadRow unread={unread} />
+          {single ? null : <Slot id="core.overview.cards" className="flex flex-col gap-3" />}
         </div>
       </div>
     );
@@ -335,7 +350,7 @@ export function WideToday({
         </section>
       ) : (
         <section aria-label={t("today.summary")} className="min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex max-w-[720px] flex-col gap-[26px] px-8 pt-9 pb-10">
+          <div className="mx-auto flex max-w-[960px] flex-col gap-[26px] px-8 pt-9 pb-10">
             {/* 走到這裡一定是「全部或好幾位、有事等你」：只看一位或沒事的時候上面已經改成一欄。 */}
             <div className="flex flex-col gap-1">
               <h1 className="font-display text-[30px] leading-tight font-bold">
@@ -347,10 +362,12 @@ export function WideToday({
               ) : null}
             </div>
             {top}
-            <AgentStrip />
-            <WaitingThreads threads={threads} now={now} />
-            <NewMessageThreads threads={fresh} />
-            <TodayReminders reminders={reminders} />
+            {/* 等你處理的清單在左邊，這裡不重複；等你回答的討論串與新訊息並排（DEV-180）。 */}
+            <SideBySide
+              left={threads.length > 0 ? <WaitingThreads threads={threads} now={now} /> : null}
+              right={freshList}
+            />
+            {daily}
             <UnreadRow unread={unread} />
             <Slot id="core.overview.cards" className="flex flex-col gap-3" />
           </div>

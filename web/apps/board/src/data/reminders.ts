@@ -1,7 +1,8 @@
 import type { Reminder, ReminderStatus } from "@evergenie/sdk-web";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { apiFor, PRIMARY, type SiteRef, siteKey } from "../../data/sites";
+import { apiFor, PRIMARY, type SiteRef, siteKey } from "./sites";
 
+// 待辦清單的查詢（今天頁的每日欄也用，DEV-180，所以放 data/，FEN-26）。
 // 待辦頁的三個分頁（DEV-107）：未完成（依時間分組）、要你回答、已完成。舊的七個分段改成「未完成」裡的分組。
 export type ReminderView = "open" | "waiting" | "done";
 export const reminderViews: ReminderView[] = ["open", "waiting", "done"];

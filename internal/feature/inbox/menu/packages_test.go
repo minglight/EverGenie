@@ -177,6 +177,7 @@ func TestSlotPagesListed(t *testing.T) {
 		{ID: "widget", Title: "掛件", Component: "pages/card.tsx", Slot: "host.side"},
 		{ID: "mine", Title: "掛在今天", Component: "pages/card.tsx", Slot: "core.overview.cards"},
 		{ID: "todo", Title: "掛在待辦", Component: "pages/card.tsx", Slot: "core.reminders.top"},
+		{ID: "daily", Title: "習慣欄", Component: "pages/card.tsx", Slot: "core.daily.habits"},
 		{ID: "tab", Title: "衣服", Component: "pages/card.tsx", Slot: "core.persona.tab"},
 		{ID: "add", Title: "上傳照片建角色", Component: "pages/card.tsx", Slot: "core.personas.new"},
 	}
@@ -188,14 +189,17 @@ func TestSlotPagesListed(t *testing.T) {
 	withCatalog(t, e, host, guest, hostless)
 
 	got := pages(t, e)
-	if s := got["core.overview"].Slots; len(s) != 1 || s[0].ID != "core.overview.cards" || s[0].Page != "core.overview" {
+	// 今天頁與待辦頁都有「習慣｜每日｜待辦」三欄的習慣欄（DEV-180）。
+	if s := got["core.overview"].Slots; len(s) != 2 || s[0] != (sdk.PageSlot{ID: "core.overview.cards", Page: "core.overview"}) || s[1] != (sdk.PageSlot{ID: "core.daily.habits", Page: "core.overview"}) {
 		t.Fatalf("今天頁的 slot：%+v", s)
 	}
-	if s := got["core.reminders"].Slots; len(s) != 1 || s[0].ID != "core.reminders.top" || s[0].Page != "core.reminders" {
+	if s := got["core.reminders"].Slots; len(s) != 2 || s[0] != (sdk.PageSlot{ID: "core.reminders.top", Page: "core.reminders"}) || s[1] != (sdk.PageSlot{ID: "core.daily.habits", Page: "core.reminders"}) {
 		t.Fatalf("待辦頁的 slot（RMD-25）：%+v", s)
 	}
-	if e := got["guest.todo"].Error; e != "" {
-		t.Fatalf("掛在待辦頁的不是錯誤：%q", e)
+	for _, id := range []string{"guest.todo", "guest.daily"} {
+		if p := got[id]; p.Error != "" || p.BundleURL == "" {
+			t.Fatalf("掛在待辦頁、習慣欄的不是錯誤：%s = %+v", id, p)
+		}
 	}
 	// 角色頁的兩個 slot（DEV-143）：一位角色一頁的分頁、清單「新增角色」裡的新增方式；套件掛上去不是錯誤，標題照套件給的。
 	if s := got["core.personas"].Slots; len(s) != 2 || s[0] != (sdk.PageSlot{ID: "core.persona.tab", Page: "core.personas"}) || s[1] != (sdk.PageSlot{ID: "core.personas.new", Page: "core.personas"}) {

@@ -495,47 +495,71 @@ export function nextFormValue(cur: HabitInput, base: HabitInput, next: HabitInpu
   return JSON.stringify(cur) === JSON.stringify(base) ? next : cur;
 }
 
-/** 今天頁那張卡現在該顯示什麼：任何一份讀不到就是錯誤（不能一直轉圈，HAB-12），每一份都到才算好。 */
-export function todayCardState(
+/** 習慣欄現在該顯示什麼：任何一份讀不到就是錯誤（不能一直轉圈，HAB-12），每一份都到才算好。 */
+export function columnState(
   parts: readonly { data: unknown; error: string }[],
 ): "error" | "loading" | "ready" {
   if (parts.some((p) => p.error)) return "error";
   return parts.every((p) => p.data !== undefined) ? "ready" : "loading";
 }
 
-/** 今天該不該做這個習慣：進行中、已開始、今天還沒做、每週型本週還沒滿。 */
-function dueToday(h: Habit, st: HabitStatus | undefined, today: string): boolean {
-  if (h.status !== "active" || h.start > today || doneToday(st, today)) return false;
-  return !(h.cadence === "weekly" && st && st.done >= st.need);
-}
-
-/** 每天型昨天也沒做：今天再不做就連兩次漏了。 */
-function atRisk(h: Habit, st: HabitStatus | undefined, today: string, yesterday: string): boolean {
-  return (
-    dueToday(h, st, today) &&
-    h.cadence === "daily" &&
-    h.start <= yesterday &&
-    !st?.doneDays.includes(yesterday)
+/**
+ * 「習慣｜每日｜待辦」三欄的習慣欄（DEV-180，主人 2026-12-17：首頁日常欄列出全部進行中的習慣，取代 HAB-15「今天一件事」）：
+ * 列進行中的（照編號排）；看板的秘書篩選選了人時（showAgent）只列她們約的。
+ */
+export function columnHabits(
+  habits: readonly Habit[],
+  showAgent?: (agent: string) => boolean,
+): Habit[] {
+  return sortHabits(
+    habits.filter((h) => h.status === "active" && (showAgent ? showAgent(h.agent) : true)),
   );
 }
 
-/**
- * 今天只有一件事（不連環催）：快連兩次漏的先；今天還沒做過任何習慣才挑一個一般的；
- * 其他都不顯示。回 null＝今天這樣就夠了。
- */
-export function pickOneThing(
-  habits: Habit[],
+/** 習慣欄標題的「今天 a / n」：n＝列出的習慣、a＝今天算做了的。 */
+export function columnCount(
+  habits: readonly Habit[],
   statuses: Record<string, HabitStatus>,
   today: string,
-  yesterday: string,
-): Habit | null {
-  const sorted = sortHabits(habits);
-  const of = (h: Habit) => statuses[statusId(h.id)];
-  const risk = sorted.find((h) => atRisk(h, of(h), today, yesterday));
-  if (risk) return risk;
-  if (sorted.some((h) => doneToday(of(h), today))) return null;
-  const daily = sorted.find((h) => h.cadence === "daily" && dueToday(h, of(h), today));
-  return daily ?? sorted.find((h) => dueToday(h, of(h), today)) ?? null;
+): { done: number; all: number } {
+  return {
+    done: habits.filter((h) => doneToday(statuses[statusId(h.id)], today)).length,
+    all: habits.length,
+  };
+}
+
+/**
+ * 習慣欄一列的小字：每天型「每天 · 連續 N 週」、每週型「每週 N 次 · 本週 a / N」。
+ * 連續 0 週不寫（不念不催：沒做到的不特別標出來）；進度還在算時只寫頻率。
+ */
+export function habitMeta(
+  h: Pick<Habit, "cadence" | "target">,
+  st: Pick<HabitStatus, "streakWeeks" | "done" | "need"> | undefined,
+): string {
+  if (h.cadence === "daily")
+    return st && st.streakWeeks > 0 ? `每天 · 連續 ${st.streakWeeks} 週` : "每天";
+  const head = `每週 ${h.target} 次`;
+  return st ? `${head} · 本週 ${st.done} / ${st.need}` : head;
+}
+
+/**
+ * 習慣欄一列前面那一格能做什麼：
+ * - todo：今天還沒算到，按了打卡（自動算的習慣也能手動補今天，跟習慣頁「沒記到？手動補今天」一樣）。
+ * - done：今天自己打過卡，再按一下撤銷（跟習慣頁的「撤銷今天」同一個動作）。
+ * - locked：今天算到了但不是自己按的（自動算到、或子項目勾夠了），這裡不能撤銷。
+ * - subs：有子項目、今天還沒做夠，要到習慣頁一項一項勾。
+ */
+export type HabitBox = "todo" | "done" | "locked" | "subs";
+
+export function habitBox(
+  h: Pick<Habit, "subtasks">,
+  st: Pick<HabitStatus, "days" | "todayManual"> | undefined,
+  today: string,
+): HabitBox {
+  const done = !!st && st.days.includes(today);
+  if (h.subtasks.length > 0) return done ? "locked" : "subs";
+  if (!done) return "todo";
+  return (st?.todayManual ?? 0) > 0 ? "done" : "locked";
 }
 
 /** 月曆一格的狀態。 */

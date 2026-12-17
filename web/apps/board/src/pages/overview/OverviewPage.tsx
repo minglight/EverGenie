@@ -29,13 +29,8 @@ import {
   useOverviews,
   useUnreadThreads,
 } from "./merged";
-import {
-  NewMessageThreads,
-  SectionHeading,
-  TodayReminders,
-  UnreadRow,
-  WaitingThreads,
-} from "./Sections";
+import { NewMessageThreads, SectionHeading, UnreadRow, WaitingThreads } from "./Sections";
+import { TodayDaily } from "./TodayDaily";
 import { WaitingCard } from "./WaitingCard";
 import { WideToday } from "./WideToday";
 
@@ -58,7 +53,7 @@ export function OverviewPage() {
   // 秘書篩選：三段（等你處理、等你處理的串、今天的待辦）都只留選中的人。
   const work = useMemo(() => mergeWork(parts, picked), [parts, picked]);
   const { items, threads, reminders } = work;
-  // 今天頁最上面（DEV-179）：現在這一期的目標（各台一份）＋「今天先做」（各台的合起來照 rank 取前 3）。
+  // 今天頁最上面（DEV-179）：現在這一期的目標（各台一份）＋「今天三件」（各台的合起來照 rank 取前 3）。
   const focus = useMemo(() => mergeFocus(parts, picked), [parts, picked]);
   const periods = useMemo(() => periodGoalsBySite(parts), [parts]);
   const top = (
@@ -186,10 +181,10 @@ export function OverviewPage() {
   const waitingCards = shown.map((item, index) => (
     <WaitingCard key={item.key} item={item} now={now} index={index} />
   ));
-  const todos =
-    filtered && reminders.length === 0 ? null : <TodayReminders reminders={reminders} />;
+  const daily = <TodayDaily reminders={reminders} picked={picked} now={now} />;
+  const freshList = fresh.length > 0 ? <NewMessageThreads threads={fresh} /> : null;
 
-  // 手機（DEV-156 U-04，作者 2026-11-14）：秘書頭像列（外殼）→ 等你處理 → 快速輸入 → 今天的待辦 → 套件卡片。
+  // 手機（DEV-180，主人 2026-12-17）：今天三件 → 等你處理 → 快速輸入 → 今天的日常（一次一欄）→ 新訊息 → 未讀 → 套件卡片。
   // 要主人出手的事在第一屏（FEN-8）；沒有等你處理的事時那一塊不佔位置（頁首已經寫「沒有等你處理的事」）；
   // 宣告自己是空的套件卡片縮成一行（Slot 的 compactEmpty）。
   if (!desktop) {
@@ -204,20 +199,20 @@ export function OverviewPage() {
           </section>
         ) : null}
         <WaitingThreads threads={threads} now={now} />
-        <NewMessageThreads threads={fresh} />
         <QuickInput key="quick" variant="today" />
         {notice}
-        {nothing ? <FilterEmpty variant="today" /> : todos}
-        <Slot key="cards" id="core.overview.cards" className="flex flex-col gap-3" compactEmpty />
+        {nothing ? <FilterEmpty variant="today" /> : daily}
+        {freshList}
         {nothing ? null : <UnreadRow unread={unreadCount} />}
+        <Slot key="cards" id="core.overview.cards" className="flex flex-col gap-3" compactEmpty />
         {one ? <AgentTasks ids={picked} /> : null}
       </div>
     );
   }
 
-  // 桌機窄版（768～1023）：一欄，順序照舊。
+  // 桌機窄版（768～1023，DEV-180）：問候 → 今天三件 → 快速輸入 → 等你處理 → 新訊息 → 今天的日常（三欄放不下就一次一欄）→ 未讀 → 套件卡片。
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-[22px] px-4 pt-3 pb-7">
+    <div className="mx-auto flex max-w-3xl flex-col gap-[22px] px-4 pt-3 pb-7">
       <div className="pt-4">
         <h1 className="text-2xl font-bold tracking-[-0.01em]">{greetingText(now, userName)}</h1>
         <p className="text-[13px] text-muted">{todaySubtitle(now, waitingTotal)}</p>
@@ -226,8 +221,6 @@ export function OverviewPage() {
       {top}
       <QuickInput key="quick" variant="today" />
       {notice}
-      {/* 桌機：套件卡片（健康與習慣）在輸入框下面、等你處理前面（HAB-15）；手機的順序在上面（WEB-177）。 */}
-      <Slot key="cards" id="core.overview.cards" className="flex flex-col gap-3" />
       {nothing ? (
         <FilterEmpty variant="today" />
       ) : (
@@ -243,11 +236,12 @@ export function OverviewPage() {
             </section>
           )}
           <WaitingThreads threads={threads} now={now} />
-          <NewMessageThreads threads={fresh} />
-          {todos}
+          {freshList}
+          {daily}
           <UnreadRow unread={unreadCount} />
         </>
       )}
+      <Slot key="cards" id="core.overview.cards" className="flex flex-col gap-3" />
       {one ? <AgentTasks ids={picked} /> : null}
     </div>
   );

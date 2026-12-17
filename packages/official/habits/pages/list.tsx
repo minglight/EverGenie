@@ -1,5 +1,5 @@
 import { Button, EmptyState, LoadFailed, Spinner } from "@evergenie/ui";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { dayClass, dayMark, dayWord } from "./lib/dayLook";
 import {
   dateStr,
@@ -16,9 +16,8 @@ import {
   subLabel,
   type Wallet,
   weekCells,
-  withPendingMarks,
 } from "./lib/habits";
-import { NewHabit, RuleButton, useLoad } from "./lib/parts";
+import { NewHabit, RuleButton, reloadAfterCheckin, useLoad, usePendingStatus } from "./lib/parts";
 import {
   checkin,
   loadAgentNames,
@@ -40,8 +39,6 @@ const card = "flex flex-col gap-3 rounded-[18px] border border-border bg-surface
 const POLL_MS = 3000;
 // 打卡後的小字「記下了」留 2 秒就收（DEV-156 U-20：不留一句「正在更新進度…」讓人不知道好了沒）。
 const NOTE_MS = 2000;
-// 先改掉的畫面最多留這麼久（程式約 2 秒重算、頁面每 3 秒讀一次）。
-const PENDING_MS = 10_000;
 // 展示間（衣櫃套件的頁面）：點數在那裡換衣服。
 const SHOWROOM_HREF = "/p/closet/showroom";
 
@@ -109,7 +106,7 @@ export default function List() {
                     today={today}
                     onChanged={() => {
                       statuses.reload();
-                      for (const ms of [2500, 5000]) setTimeout(statuses.reload, ms);
+                      reloadAfterCheckin(statuses.reload);
                     }}
                   />
                 </li>
@@ -205,16 +202,9 @@ function HabitCard({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
-  // 剛送出、程式還沒重算的那一下：先把畫面改掉（DEV-156 U-20）。base 是送出當下那份進度的時間，
-  // 程式重算好（computedAt 變了）就自動換回真的；最多留 PENDING_MS，免得程式沒重算時一直顯示猜的。
-  // 同一份進度底下連續按好幾下（勾了甲再勾乙）時，動作照順序都套上去，前一個不會彈回去。
-  const [pending, setPending] = useState<{ marks: PendingMark[]; base: string } | null>(null);
-  const pendingStamp = useRef(0);
+  // 剛送出、程式還沒重算的那一下：先把畫面改掉（DEV-156 U-20，lib/parts 的 usePendingStatus）。
+  const { status, mark: markPending } = usePendingStatus(habit, real, today);
   const subs = habit.subtasks;
-  const status =
-    real && pending && real.computedAt === pending.base
-      ? withPendingMarks(habit, real, today, pending.marks)
-      : real;
   const done = doneToday(status, today);
   const auto = howDone(habit) === "auto";
 
@@ -223,15 +213,7 @@ function HabitCard({
     setError("");
     try {
       await job();
-      if (real) {
-        const base = real.computedAt;
-        setPending((p) => ({ marks: p && p.base === base ? [...p.marks, mark] : [mark], base }));
-        // 最後一次動作之後 PENDING_MS 還沒重算好才收（中間又按了就重新算時間）。
-        const stamp = ++pendingStamp.current;
-        setTimeout(() => {
-          if (pendingStamp.current === stamp) setPending(null);
-        }, PENDING_MS);
-      }
+      markPending(mark);
       setNote(text);
       onChanged();
       setTimeout(() => setNote((n) => (n === text ? "" : n)), NOTE_MS);

@@ -37,10 +37,10 @@ func (s *service) GetPages(ctx context.Context, req *sdk.WebGetPagesRequest) (*s
 	for _, it := range coreItems {
 		info := sdk.PageInfo{ID: it.ID, Title: it.Title, Route: it.Route}
 		if it.ID == idOverview {
-			info.Slots = []sdk.PageSlot{{ID: slotOverviewCards, Page: idOverview}}
+			info.Slots = []sdk.PageSlot{{ID: slotOverviewCards, Page: idOverview}, {ID: slotDailyHabits, Page: idOverview}}
 		}
 		if it.ID == idReminders {
-			info.Slots = []sdk.PageSlot{{ID: slotRemindersTop, Page: idReminders}}
+			info.Slots = []sdk.PageSlot{{ID: slotRemindersTop, Page: idReminders}, {ID: slotDailyHabits, Page: idReminders}}
 		}
 		if it.ID == idPersonas {
 			info.Slots = []sdk.PageSlot{{ID: slotPersonaTab, Page: idPersonas}, {ID: slotPersonasNew, Page: idPersonas}}

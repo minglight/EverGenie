@@ -26,23 +26,6 @@ test("TestAgentFilterMergesSameFeatureAcrossHomes", async ({ page, homes }) => {
   await expect(filterRegion(page).getByTestId("site-notice")).toHaveCount(0);
 });
 
-// 今天的「你的秘書們」卡片也一樣：同一位在兩台只有一張（件數加總、不標台名），點了進她的首頁。
-test("TestTodayStripMergesSameFeatureAcrossHomes", async ({ page }) => {
-  await page.goto("/");
-  const strip = page.getByRole("region", { name: "你的秘書們" });
-  const code = strip.locator('[data-agent="code"]');
-  await expect(code).toHaveAttribute("data-sites", "2");
-  await expect(strip.locator('[data-agent$="/code"]')).toHaveCount(0);
-  await expect(code.getByTestId("site-tag")).toHaveCount(0);
-  // 狀態一台一行、各寫各的（不合成「比較要緊」的那一個）。
-  await expect(code.locator("[data-presence]")).toHaveCount(2);
-  await expect(code.locator('[data-site=""][data-presence]')).toBeVisible();
-  await expect(code.locator('[data-site]:not([data-site=""])[data-presence]')).toBeVisible();
-  await code.click();
-  await expect(chipOf(page, "code")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("region", { name: "你的秘書們" })).toHaveCount(0);
-});
-
 test("TestAgentFilterPickShowsHerOnBothHomes", async ({ page, homes, seed }) => {
   const tag = rand();
   const mine = `A 的 code ${tag}`;

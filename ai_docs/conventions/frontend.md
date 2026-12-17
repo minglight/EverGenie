@@ -10,7 +10,7 @@ Status: DRAFT — 設計 2026-10-23（P0-S8），pending author review.
 - **FEN-3** — 選單的可用項目與使用者的樹由伺服器一次算好（`WebAPI.GetMenu`），前端拿到才開始畫；沒拿到之前顯示載入畫面，不畫預設選單再修正。例外：選單等了 3 秒還沒到或讀失敗，先用基本選單把外殼畫出來（WEB-175，作者 2026-11-14「SPA 不應該因為一個功能卡住就不能進去」）。
 - **FEN-12** — 選單的呈現元件可以被使用者的 `.tsx` 取代（`shell.menu`，約定見 `web` 模組的說明卡）：外殼用 error boundary 包住它，失敗就退回預設元件；`?menu=default` 強制預設。
 - **FEN-4** — 每個畫面都有網址（Router 的路由）；上一頁、重新整理、書籤回到同一個畫面。狀態放網址或伺服器，不放只存在於記憶體的 UI 狀態。
-- **FEN-5** — 需要持久的使用者偏好存成檔案（`settings/*.toml`，經 API），不存 `localStorage`（換裝置就沒了、AI 也看不到）；`localStorage` 只放「最後選的分頁」「秘書篩選的選擇（`eg.agentFilter.v2`）」「桌機討論串旁邊是角色欄還是清單（`eg.chatPane.v1`）」「任務單、待辦清單照重要緊急還是時間排（`eg.sort.tasks`、`eg.sort.reminders`，DEV-179）」這類無關緊要的方便。鍵一律 `eg.` 開頭（套件頁面也是）；改名前存的 `hg.` 開頭的鍵由 `src/lib/storageRename.ts` 在開看板時搬一次（新鍵已有值以新的為準，DEV-158）。
+- **FEN-5** — 需要持久的使用者偏好存成檔案（`settings/*.toml`，經 API），不存 `localStorage`（換裝置就沒了、AI 也看不到）；`localStorage` 只放「最後選的分頁」「秘書篩選的選擇（`eg.agentFilter.v2`）」「桌機討論串旁邊是角色欄還是清單（`eg.chatPane.v1`）」「任務單、待辦清單照重要緊急還是時間排（`eg.sort.tasks`、`eg.sort.reminders`，DEV-179）」「手機今天頁『今天的日常』看哪一欄（`eg.today.dailyCol`，DEV-180）」這類無關緊要的方便。鍵一律 `eg.` 開頭（套件頁面也是）；改名前存的 `hg.` 開頭的鍵由 `src/lib/storageRename.ts` 在開看板時搬一次（新鍵已有值以新的為準，DEV-158）。
 - **FEN-6** — 資料用 HTTP＋JSON 的 TypeScript client（型別從 `sdk/` 產生），不手寫 fetch；串流用 `Watch`／`Chat` 並處理重連。
 - **FEN-7** — 手機優先：最小寬度 320（WCAG 1.4.10；DEV-156 U-25 從 360 降下來，e2e `TestNoHorizontalScrollAt320`；新家的歡迎頁在名冊空的家另外驗：`welcome.spec.ts` 的 `TestWelcomeFitsAt320WithOneH1`）、桌機 1280 兩個版面都要用得了；沒有水平捲動；可點的目標至少 44px——視覺上要小的（膠囊、文字鈕）用看不見的熱區補到 44：`apps/board/src/lib/hit.ts` 的 `HIT_44`，`Segmented` 非 compact 一律高 44（DEV-156 U-11）；亮色與深色都用 token，不寫死顏色；字的對比至少 4.5:1（不用半透明把字變淡；`lib/tokens.spec.ts` 守）。
 - **FEN-8** — 「要你同意」的訊息，選項按鈕在落地畫面的第一屏就可見（REQ-138）；回答後畫面立刻更新成「已回」。聊天裡的卡片比一屏長時例外，見 UXC-1。

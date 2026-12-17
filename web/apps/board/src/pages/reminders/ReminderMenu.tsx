@@ -15,6 +15,7 @@ import {
 import { PRIMARY, type SiteRef } from "../../data/sites";
 import { t } from "../../i18n/zh-TW";
 import { useIsDesktop } from "../../lib/media";
+import { ReminderChatLink } from "./ReminderChat";
 
 const itemClass =
   "flex min-h-11 w-full items-center rounded-[10px] px-3 text-left text-[15px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus";
@@ -119,6 +120,13 @@ function MenuBody({ reminder, onClose, site = PRIMARY }: OnSiteProps & { onClose
       {heading(t("reminder.snooze"))}
       <SnoozeChoices reminder={reminder} site={site} onClose={onClose} />
       <div className="my-1 h-px bg-border" role="presentation" />
+      <ReminderChatLink
+        reminder={reminder}
+        site={site}
+        look="item"
+        className={itemClass}
+        onOpened={onClose}
+      />
       {canDoing(reminder) ? (
         <button
           type="button"
@@ -154,7 +162,7 @@ function MenuBody({ reminder, onClose, site = PRIMARY }: OnSiteProps & { onClose
   );
 }
 
-/** 清單每一列右邊的「⋯」：延後、還在做、取消。桌機是小浮窗，手機是底部抽屜（FEN-24）。 */
+/** 清單每一列右邊的「⋯」：延後、跟秘書討論、還在做、取消。桌機是小浮窗，手機是底部抽屜（FEN-24）。 */
 export function ReminderMenu({ reminder, site = PRIMARY }: OnSiteProps) {
   const desktop = useIsDesktop();
   const [open, setOpen] = useState(false);

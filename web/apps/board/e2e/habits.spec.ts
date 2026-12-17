@@ -1,4 +1,4 @@
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 
 // 官方套件 habits 的頁面（P6-4a）：資料經看板的 vault 代理寫進去（只限套件的種類）；
@@ -181,45 +181,78 @@ test("TestHabitEditValidation", async ({ page, request, baseURL }) => {
   await api.reset();
 });
 
+/**
+ * 今天頁「今天的日常」切到習慣欄（DEV-180）：放得下三欄時三欄都看得到；放不下（右欄窄、手機）上面有切換鈕，按「習慣」。
+ * 習慣欄要等頁面清單讀到才知道有沒有，先等它出現。
+ */
+async function showHabits(page: Page) {
+  await expect(page.getByTestId("daily-col-habits")).toHaveCount(1);
+  const seg = page.getByRole("group", { name: "日常的種類" });
+  // 切換鈕可能在資料到了、版面變窄之後才出現：重試到看得到習慣欄。
+  await expect(async () => {
+    if (await seg.isVisible()) await seg.getByRole("button", { name: /^習慣/ }).click();
+    await expect(page.getByTestId("habits-daily")).toBeVisible({ timeout: 1_000 });
+  }).toPass();
+}
+
+// 「習慣｜每日｜待辦」的習慣欄（DEV-180，取代 HAB-15 的「今天只有一件事」卡）：列全部進行中的習慣、標題今天幾個、
+// 秘書在聊天裡打卡（寫 checkin）程式算完後自己更新、不用重新整理（PKG-49）；欄底「全部」到待辦頁的習慣欄。
 // Guards: REQ-114, REQ-124
-test("TestHabitsTodayCard", async ({ page, request, baseURL }) => {
+test("TestHabitsDailyColumn", async ({ page, request, baseURL }) => {
   const api = client(request, baseURL ?? "");
   await api.reset();
   await page.goto("/");
-  await expect(page.getByTestId("habits-today")).toContainText("還沒有約定習慣");
+  await showHabits(page);
+  await expect(page.getByTestId("habits-daily-empty")).toContainText("還沒有約定習慣");
 
   const a = await api.add("habits.habit", weeklyHabit());
   await api.add("habits.habit", weeklyHabit({ name: "拉筋", target: 1 }));
   await api.add("habits.habit", weeklyHabit({ name: "舊習慣", status: "ended" }));
   await page.goto("/");
-  const card = page.getByTestId("habits-today");
-  await expect(card).toBeVisible();
-  // 標題固定「今天的習慣」；「今天只有一件事」是內文（DEV-156 U-13）。
-  await expect(card.getByRole("heading", { level: 2 })).toHaveText("今天的習慣");
-  await expect(card.getByTestId("today-one")).toContainText("今天只有一件事");
-  await expect(card.getByTestId("today-one")).toHaveAttribute("data-habit", a);
-  await expect(card.getByTestId("today-points")).toBeVisible();
+  await showHabits(page);
+  const col = page.getByTestId("habits-daily");
+  await expect(col.getByRole("heading", { level: 3 })).toContainText("習慣");
+  // 已結束的不列；每列一行小字（每週型寫本週進度）。
+  await expect(col.getByTestId("habit-row")).toHaveCount(2);
+  await expect(col.getByText("舊習慣")).toHaveCount(0);
+  const row = col.locator(`[data-testid="habit-row"][data-habit="${a}"]`);
+  await expect(row.getByTestId("habit-meta")).toHaveText("每週 3 次 · 本週 0 / 3", {
+    timeout: 20_000,
+  });
+  await expect(col).toContainText("今天 0 / 2");
 
-  // 打一個卡（寫 checkin，像秘書在聊天裡幫你打），程式算完之後今天就夠了；卡片自己更新、不用重新整理（PKG-49）。
+  // 打一個卡（寫 checkin，像秘書在聊天裡幫你打），程式算完之後那一格打勾、標題變 1 / 2。
   await api.add("habits.checkin", {
     habit: a,
     date: dayOf(new Date()),
     source: "manual",
     key: `manual:${a}:${dayOf(new Date())}:`,
   });
-  await expect(card.getByTestId("today-enough")).toBeVisible({ timeout: 20_000 });
-  // 別的頁面沒有這個 slot，不會冒出卡片。
+  await expect(row).toHaveAttribute("data-done", "true", { timeout: 20_000 });
+  await expect(row.getByTestId("habit-box")).toHaveAttribute("aria-pressed", "true");
+  await expect(col).toContainText("今天 1 / 2");
+  await expect(row.getByTestId("habit-meta")).toHaveText("每週 3 次 · 本週 1 / 3");
+  // 跟每日、待辦欄同一套（主人 2026-12-17）：「＋ 新增」在欄頂；點列的本體進習慣詳情。
+  await expect(col.getByRole("button", { name: "約一個新習慣" })).toHaveText("＋ 新增");
+  await row.getByRole("link").click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/p/habits/detail");
+  expect(new URL(page.url()).searchParams.get("id")).toBe(a);
+  // 別的頁面沒有這個 slot，不會冒出這一欄。
   await page.goto("/messages");
-  await expect(page.getByTestId("habits-today")).toHaveCount(0);
+  await expect(page.getByTestId("habits-daily")).toHaveCount(0);
   await page.goto("/");
-  await page.getByTestId("today-all").click();
-  await expect.poll(() => new URL(page.url()).pathname).toBe("/p/habits/list");
-  await expect(page.getByTestId("habits-list")).toBeVisible();
+  await showHabits(page);
+  await page.getByRole("link", { name: "看全部習慣" }).click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/reminders");
+  expect(new URL(page.url()).searchParams.get("col")).toBe("habits");
+  await expect(page.getByTestId("habits-daily")).toContainText(
+    "沒有截止日，打卡累積，連續幾週拿點數",
+  );
   await api.reset();
 });
 
-// 月曆打卡（HAB-14）：點一下打卡、再點撤銷，未來的日子不能點；今天頁一鍵「做了」（HAB-15）。
-test("月曆打卡與今天只有一件事", async ({ page, request, baseURL }) => {
+// 月曆打卡（HAB-14）：點一下打卡、再點撤銷，未來的日子不能點；習慣欄那一格一鍵打卡、再按撤銷（DEV-180）。
+test("月曆打卡與習慣欄一鍵打卡", async ({ page, request, baseURL }) => {
   const api = client(request, baseURL ?? "");
   await api.reset();
   const today = dayOf(new Date());
@@ -236,39 +269,36 @@ test("月曆打卡與今天只有一件事", async ({ page, request, baseURL }) 
   await cell.click();
   await expect(cell).toHaveAttribute("data-state", "open", { timeout: 20_000 });
   await page.goto("/");
-  const one = page.getByTestId("today-one");
-  await expect(one).toContainText("散步");
-  await expect(one).toContainText("換上鞋子");
-  await page.getByTestId("today-one-done").click();
-  await expect(page.getByTestId("today-enough")).toBeVisible();
+  await showHabits(page);
+  const row = page.getByTestId("habits-daily").locator(`[data-habit="${id}"]`);
+  await expect(row).toContainText("散步");
+  await expect(row.getByTestId("habit-meta")).toHaveText("每天");
+  const box = row.getByRole("button", { name: "今天打卡：散步" });
+  await box.click();
+  // 按下去立刻打勾（程式還沒算好也先改畫面）；再按一下撤銷。
+  await expect(row.getByTestId("habit-box")).toHaveAttribute("aria-pressed", "true");
+  await row.getByRole("button", { name: "今天打卡：散步", pressed: true }).click();
+  await expect(row.getByTestId("habit-box")).toHaveAttribute("aria-pressed", "false");
+  await expect
+    .poll(
+      // 撤銷是再寫一筆 undo（HAB-5）：打卡數減掉撤銷數＝還有效的。
+      async () =>
+        (await api.list("habits.checkin"))
+          .filter((r) => r.fields.habit === id)
+          .reduce((n, r) => n + (r.fields.undo ? -1 : 1), 0),
+      {
+        timeout: 20_000,
+      },
+    )
+    .toBe(0);
+  await row.getByRole("button", { name: "今天打卡：散步" }).click();
+  await expect(row.getByTestId("habit-box")).toHaveAttribute("aria-pressed", "true");
   // 清單卡片的本週七格跟著打勾（HAB-17）
   await page.goto("/p/habits/list");
   const day = page.locator(`[data-testid="habit-week-day"][data-date="${today}"]`);
   await expect(page.getByTestId("habit-week-day")).toHaveCount(7);
   await expect(day).toHaveAttribute("data-state", "done", { timeout: 20_000 });
   await expect(day).toContainText("✓");
-  await api.reset();
-});
-
-// 今天不做：沒做也能把卡片收起來到明天，不記紀錄（那天照規則自動算跳過或斷了）；重新整理也不再冒出來。
-test("今天不做把卡片收到明天", async ({ page, request, baseURL }) => {
-  const api = client(request, baseURL ?? "");
-  await api.reset();
-  const id = await api.add("habits.habit", { ...weeklyHabit({ name: "早睡" }), cadence: "daily" });
-  await page.goto("/");
-  const one = page.getByTestId("today-one");
-  await expect(one).toHaveAttribute("data-habit", id);
-  await expect(one).toContainText("不按也沒關係");
-  await page.getByTestId("today-one-off").click();
-  await expect(page.getByTestId("today-off")).toBeVisible();
-  await expect(page.getByTestId("today-one")).toHaveCount(0);
-  await page.reload();
-  await expect(page.getByTestId("today-off")).toBeVisible();
-  await expect(page.getByTestId("today-one")).toHaveCount(0);
-  // 沒有寫任何打卡
-  await page.goto(`/p/habits/detail?id=${id}`);
-  const cell = page.locator(`[data-testid="calendar-day"][data-date="${dayOf(new Date())}"]`);
-  await expect(cell).toHaveAttribute("data-state", "open");
   await api.reset();
 });
 
@@ -328,13 +358,14 @@ test("約一個新習慣：選秘書後開聊天並起好頭（DEV-142）", asyn
   await expect(page.getByTestId("habits-list")).toBeVisible();
 });
 
-// 第一天（DEV-157）：還沒有習慣時，今天頁的習慣卡就有「約一個新習慣」，跟習慣頁同一顆（選秘書、起好頭、開聊天）。
+// 第一天（DEV-157）：還沒有習慣時，今天頁的習慣欄就有「約一個新習慣」，跟習慣頁同一顆（選秘書、起好頭、開聊天）。
 test("今天頁還沒有習慣時按得到「約一個新習慣」", async ({ page, request, baseURL }) => {
   await client(request, baseURL ?? "").reset();
   await page.goto("/");
-  const card = page.getByTestId("habits-today");
-  await expect(card).toContainText("還沒有約定習慣");
-  await card.getByTestId("habit-new").click();
+  await showHabits(page);
+  const col = page.getByTestId("habits-daily");
+  await expect(col).toContainText("還沒有約定習慣");
+  await col.getByTestId("habits-daily-empty").getByRole("button", { name: "約一個新習慣" }).click();
   const pick = page.getByTestId("habit-new-agent").first();
   await expect(pick).toBeVisible();
   const agent = await pick.getAttribute("data-agent");
