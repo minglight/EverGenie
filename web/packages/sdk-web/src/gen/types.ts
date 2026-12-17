@@ -2343,6 +2343,8 @@ export interface Reminder {
   priority_rank: number;
   priority_tier?: PriorityTier;
   stale_days: number;
+  due_today?: boolean;
+  done_today?: boolean;
 }
 
 export type ReminderQuery = "today" | "overdue" | "this_week" | "waiting" | "no_time" | "done_yesterday" | "upcoming";

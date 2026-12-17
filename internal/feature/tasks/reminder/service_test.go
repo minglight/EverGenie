@@ -509,3 +509,83 @@ func TestQueryUpcoming(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// 每日欄的 due_today、done_today 照家的時區（台北）算（RMD-28）：今天做完＝今天做過而且下一次在明天以後；
+// 補做昨天漏的、下一次還在今天的不算做完；一次性、結束的都是 false。
+func TestDailyTodayFieldsUseHomeTimezone(t *testing.T) {
+	m, h, _ := fixture(t)
+	ctx := context.Background()
+	loc := h.Clock.Now().Location()
+	at := func(d, hh, mm int) time.Time { return time.Date(2026, 10, d, hh, mm, 0, 0, loc) }
+	get := func(id string) Reminder {
+		t.Helper()
+		r, err := m.Get(ctx, id)
+		must(t, err)
+		return r
+	}
+	check := func(name string, r Reminder, due, done bool) {
+		t.Helper()
+		if r.DueToday != due || r.DoneToday != done {
+			t.Fatalf("%s：due_today=%v done_today=%v，要 %v %v（at %s、done_at %s）", name, r.DueToday, r.DoneToday, due, done, r.At, r.DoneAt)
+		}
+	}
+
+	// 10/24 07:00 台北（UTC 還是 10/23 23:00）。
+	h.Clock.Set(at(24, 7, 0))
+	tonight := create(t, m, &sdk.RemindersCreateRequest{Cycle: sdk.CycleDaily, At: at(24, 23, 30)})
+	check("今晚 23:30 那次今天該做", get(tonight.ID), true, false)
+	afterMidnight := create(t, m, &sdk.RemindersCreateRequest{Cycle: sdk.CycleDaily, At: at(25, 0, 30)})
+	check("台北明天 00:30（UTC 還是今天）不是今天", get(afterMidnight.ID), false, false)
+
+	// 今天 06:00 那次 07:00 做了：下一次明天 06:00 → 今天做完。
+	early := create(t, m, &sdk.RemindersCreateRequest{Cycle: sdk.CycleDaily, At: at(24, 6, 0)})
+	_, err := m.Done(ctx, early.ID, "owner(web)")
+	must(t, err)
+	check("做了、下一次在明天", get(early.ID), false, true)
+
+	// 昨天 09:00 那次今天 08:00 才補做：下一次是今天 09:00，還要做，不算今天做完。
+	h.Clock.Set(at(24, 8, 0))
+	missed := create(t, m, &sdk.RemindersCreateRequest{Cycle: sdk.CycleDaily, At: at(23, 9, 0)})
+	got, err := m.Done(ctx, missed.ID, "owner(web)")
+	must(t, err)
+	if !got.At.Equal(at(24, 9, 0)) {
+		t.Fatalf("補做昨天的，下一次是今天 09:00：%s", got.At)
+	}
+	check("補做昨天的、下一次還在今天", got, true, false)
+
+	// 過了台北午夜：昨天做完的不再算今天做完，下一次在今天就是今天該做。
+	h.Clock.Set(at(25, 0, 30))
+	check("過了午夜", get(early.ID), true, false)
+
+	once := create(t, m, &sdk.RemindersCreateRequest{At: at(25, 9, 0)})
+	check("一次性的不算", get(once.ID), false, false)
+	_, err = m.Cancel(ctx, tonight.ID, "owner(web)")
+	must(t, err)
+	check("結束的不算", get(tonight.ID), false, false)
+
+	// 擱置的照舊算（跟首頁的今天的待辦一樣，RMD-28）；封存的不算。
+	shelved := create(t, m, &sdk.RemindersCreateRequest{Cycle: sdk.CycleDaily, At: at(25, 9, 0)})
+	rec, err := h.Vault.Get(ctx, "reminder", shelved.ID)
+	must(t, err)
+	rec.Fields["status"] = "shelved"
+	_, err = h.Vault.Put(ctx, rec, "owner(test)", rec.Revision)
+	must(t, err)
+	check("擱置的照舊算", get(shelved.ID), true, false)
+	must(t, h.Vault.Archive(ctx, "reminder", shelved.ID, "owner(test)"))
+	rows, err := m.List(ctx, &sdk.RemindersListRequest{IncludeArchived: true})
+	must(t, err)
+	found := 0
+	for _, r := range rows {
+		switch r.ID {
+		case shelved.ID:
+			found++
+			check("封存的不算", r, false, false)
+		case early.ID:
+			found++
+			check("List 回的也帶", r, true, false)
+		}
+	}
+	if found != 2 {
+		t.Fatalf("List 要有封存的與 early 兩筆，找到 %d 筆", found)
+	}
+}

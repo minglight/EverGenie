@@ -93,8 +93,8 @@ test("TestReminderOpenGroupedByTime", async ({ page, seed }) => {
   const nextWeek = new Date();
   nextWeek.setDate(nextWeek.getDate() + 8);
   nextWeek.setHours(10, 0, 0, 0);
-  const tonight = new Date();
-  tonight.setHours(23, 59, 0, 0);
+  // 「今天」是伺服器照家的時區算的（RMD-28）：用「一分鐘後」，不管跑測試的電腦在哪個時區都是家的今天。
+  const tonight = new Date(Date.now() + 60_000);
   await seed.reminder(later, nextWeek);
   await seed.reminder(today, tonight);
   await page.goto("/reminders");
@@ -114,8 +114,8 @@ test("TestReminderOpenGroupedByTime", async ({ page, seed }) => {
 test("TestReminderRoutinesInOwnSection", async ({ page, seed }) => {
   const routine = `每天的事 ${rand()}`;
   const once = `只做一次 ${rand()}`;
-  const tonight = new Date();
-  tonight.setHours(23, 59, 0, 0);
+  // 「今天」是伺服器照家的時區算的（RMD-28）：用「一分鐘後」，不管跑測試的電腦在哪個時區都是家的今天。
+  const tonight = new Date(Date.now() + 60_000);
   await seed.reminder(routine, tonight, "daily");
   await seed.reminder(once, tonight);
   await page.goto("/reminders");
@@ -145,8 +145,8 @@ test("TestReminderRoutinesInOwnSection", async ({ page, seed }) => {
 test("TestReminderDailyTabs", async ({ page, seed }) => {
   const today = `今天的每日 ${rand()}`;
   const later = `下週的每週 ${rand()}`;
-  const tonight = new Date();
-  tonight.setHours(23, 59, 0, 0);
+  // 「今天」是伺服器照家的時區算的（RMD-28）：用「一分鐘後」，不管跑測試的電腦在哪個時區都是家的今天。
+  const tonight = new Date(Date.now() + 60_000);
   const nextWeek = new Date();
   nextWeek.setDate(nextWeek.getDate() + 3);
   const todayId = await seed.reminder(today, tonight, "daily");
@@ -432,8 +432,8 @@ test("TestReminderChatWithOwner", async ({ page, seed }) => {
 
   // 清單的「⋯」：每日欄的重複待辦也有。
   const routine = `每天要討論的 ${rand()}`;
-  const tonight = new Date();
-  tonight.setHours(23, 59, 0, 0);
+  // 「今天」是伺服器照家的時區算的（RMD-28）：用「一分鐘後」，不管跑測試的電腦在哪個時區都是家的今天。
+  const tonight = new Date(Date.now() + 60_000);
   const rid = await seed.reminder(routine, tonight, "daily");
   await page.goto("/reminders?col=daily");
   await rowOf(page.getByTestId("reminders-col-daily"), routine)

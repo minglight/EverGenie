@@ -171,6 +171,8 @@ test("TestTodayRemindersShowOverdueAndMarkDone", async ({ page, seed }) => {
   const row = col.locator("li").filter({ hasText: word });
   await expect(row).toBeVisible();
   await expect(row.locator("[data-overdue]")).toBeVisible();
+  // 灰字寫負責的秘書（seed 的待辦給 life，名字是 Helper）。
+  await expect(row).toContainText("Helper");
   // 一次性的只在待辦欄，不在每日欄。
   await expect(page.getByTestId("today-daily").getByText(word)).toHaveCount(0);
   await row.getByRole("button", { name: "標成做完" }).click();
@@ -189,6 +191,7 @@ test("TestTodayDailyKeepsDoneRoutine", async ({ page, seed, isMobile }) => {
   const row = col.locator("li").filter({ hasText: word });
   await expect(row).toBeVisible();
   await expect(page.getByTestId("today-todo").getByText(word)).toHaveCount(0);
+  await expect(row).toContainText("Helper");
   await row.getByRole("button", { name: `把〈${word}〉標成做完` }).click();
   // 剛按就打勾（5 秒內可以復原）；5 秒後真的做完，伺服器把時間推到明天，還是打勾留在這欄。
   await expect(row).toHaveAttribute("data-done", "true");
@@ -260,8 +263,8 @@ test("TestTodayHeroOpensPersonasOnPhone", async ({ page, isMobile }) => {
   await expect(page).toHaveURL(/\/personas$/);
 });
 
-// 手機今天頁的順序（DEV-156 U-04，作者 2026-11-14；DEV-180 主人 2026-12-17 改）：
-// 等你處理 → 快速輸入 → 今天的日常（習慣｜每日｜待辦，一次一欄）→ 新訊息 → 未讀 → 套件卡片；
+// 手機今天頁的順序（DEV-156 U-04，作者 2026-11-14；DEV-180 主人 2026-12-17 改，設計稿主人看過）：
+// 今天三件 → 等你處理 → 快速輸入 → 今天的日常（習慣｜每日｜待辦，一次一欄）→ 新訊息 → 未讀 → 套件卡片；
 // 沒有等你處理的事時那一塊不佔位置；宣告自己是空的套件卡片（EmptyLine）縮成一行，有資料就是整張卡。
 // 習慣不再是套件卡片（HAB-15 的一件事卡退休），在今天的日常的習慣欄。
 // Guards: WEB-177, WEB-198, FEN-8, UXC-5
@@ -350,14 +353,36 @@ test("TestPhoneTodayOrderAndEmptyCards", async ({ page, request, baseURL, seed, 
   const title = `手機順序 ${Date.now()}`;
   await seed.approve(title);
   none = false;
+  // 有一串秘書說了、主人還沒看的對話：「新訊息」排在今天的日常後面、套件卡片前面。
+  await page.route("**/api/session/list_threads", async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { threads?: Record<string, unknown>[] };
+    const fake = {
+      name: "e2e-phone-fresh",
+      title: "手機順序的新訊息",
+      unread: 1,
+      queued: 0,
+      background_tasks: 0,
+      last_preview: "早安",
+    };
+    await route.fulfill({
+      response: res,
+      json: { ...body, threads: [...(body.threads ?? []), fake] },
+    });
+  });
   await page.goto("/");
   await expect(page.getByTestId("body-today")).toContainText("體重 70");
   await expect(page.getByTestId("body-today-empty")).toHaveCount(0);
   await expect(waiting.getByText(title).first()).toBeVisible();
   await expect(waiting.getByRole("heading", { name: /^等你處理/ })).toBeVisible();
+  const focus = page.getByTestId("today-focus");
+  const fresh = page.getByTestId("today-new-messages");
+  await expect(fresh).toContainText("手機順序的新訊息");
+  expect(await top(focus)).toBeLessThan(await top(waiting));
   expect(await top(waiting)).toBeLessThan(await top(quick));
   expect(await top(quick)).toBeLessThan(await top(todos));
-  expect(await top(todos)).toBeLessThan(await top(cards));
+  expect(await top(todos)).toBeLessThan(await top(fresh));
+  expect(await top(fresh)).toBeLessThan(await top(cards));
   await clear();
 });
 

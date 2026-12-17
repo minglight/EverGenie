@@ -83,7 +83,23 @@ func (m *Module) view(r vault.Record, pc viewCtx) (Reminder, error) {
 		Open: !ended(st) && st != "shelved" && !out.Archived, StaleStatus: st == "todo" || st == "doing",
 		UpdatedAt: out.UpdatedAt, CurrentGoal: onGoal && out.Goal != "",
 	}, pc.now, pc.stale))
+	dailyToday(out, pc.now)
 	return out, nil
+}
+
+// dailyToday 算每日欄的「今天該做」「今天做完」（RMD-28，DEV-180；家的時區的今天，看板照這兩個欄位畫、不自己算日期）。
+// 只有會重複、還沒結束、沒封存的才可能是 true：
+//   - due_today：下一次（at）在明天 00:00 以前（今天的，或之前就到了還沒做的）。
+//   - done_today：今天做過（done_at 是今天）而且下一次在明天以後。補做昨天漏的、下一次還在今天的
+//     （例：昨天 09:00 那次今天 08:00 才做，下一次是今天 09:00）今天還沒做完，只算 due_today。
+func dailyToday(out *sdk.Reminder, now time.Time) {
+	if !priority.Recurring(out) || ended(string(out.Status)) || out.Archived {
+		return
+	}
+	tomorrow := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
+	out.DueToday = !out.At.IsZero() && out.At.Before(tomorrow)
+	out.DoneToday = !out.DueToday && !out.DoneAt.IsZero() &&
+		out.DoneAt.In(now.Location()).Format(time.DateOnly) == now.Format(time.DateOnly)
 }
 
 // Snooze 的 until 除了 Go duration、RFC3339、tomorrow、tomorrow-same，還收這兩個（提醒的一鍵回覆，RMD-5）。

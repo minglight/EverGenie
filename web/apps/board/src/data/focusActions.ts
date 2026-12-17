@@ -3,11 +3,20 @@ import { showToast } from "@evergenie/ui";
 import type { QueryClient } from "@tanstack/react-query";
 import { t } from "../i18n/zh-TW";
 import { refreshAll } from "./live";
-import { apiFor, PRIMARY, type SiteRef } from "./sites";
+import { apiFor, type Site, siteUsable } from "./sites";
 
 // 今天三件的動作（DEV-180，規則在 modules/tasks.md 的 TSK-35）：名單是伺服器當天固定的，
 // 看板只送「放進來」「拿掉／換一件」「再挑一件」，送完重抓那台的總覽（focus 跟著更新）。
-// 看板的身分由伺服器補成主人（前端不送 by）；每個動作送到那筆所在的台。
+// 看板的身分由伺服器補成主人（前端不送 by）；每個動作送到那筆所在的台，送之前先看那台能不能用
+// （`siteUsable`：主伺服器或 ok 的別台，FEN-28；不能用的不送、不退回主伺服器）。
+
+/** 動作要的台：`useSites()`、總覽的 parts 來的 `Site`（要知道能不能用）。 */
+export type FocusSite = Pick<Site, "key" | "base" | "primary" | "state" | "label">;
+
+/** 那台現在不能用：不送，跟別的寫入一樣說「〈台〉現在連不上，沒有送出」。 */
+function unusable(site: FocusSite) {
+  showToast(t("sitePart.unavailable", { site: site.label || site.key }));
+}
 
 /** 伺服器的錯誤說給主人聽：狀態不允許（滿了、會重複的…）伺服器的話本身就是說明，其他的照「沒送出去」。 */
 function failed(err: unknown) {
@@ -22,8 +31,12 @@ function failed(err: unknown) {
 export async function swapFocus(
   client: QueryClient,
   item: FocusItem,
-  site: SiteRef = PRIMARY,
+  site: FocusSite,
 ): Promise<boolean> {
+  if (!siteUsable(site)) {
+    unusable(site);
+    return false;
+  }
   try {
     const res = await apiFor(site).focus.remove({ kind: item.kind, id: item.id ?? "" });
     showToast(
@@ -38,14 +51,17 @@ export async function swapFocus(
 }
 
 /**
- * 再挑一件：三件都做完之後，照排序補一件不在名單上的。幾台時照畫面上的順序一台一台問，第一台補到就停
- * （那台還有沒做完的〔conflict〕就跳過、問下一台）；都沒得挑就說一聲（不算錯）。
+ * 再挑一件：今天三件沒有沒做完的（全部做完，或名單是空的）時，照排序補一件不在名單上的。幾台時照給的順序
+ * 一台一台問，第一台補到就停；不能用的台跳過、那台還有沒做完的（conflict）或那台出錯都問下一台。
+ * 都沒得挑就說一聲（不算錯）；有台出錯而且沒有一台補到，才說沒送出去（講第一個錯）。
  */
 export async function moreFocus(
   client: QueryClient,
-  sites: readonly SiteRef[] = [PRIMARY],
+  sites: readonly FocusSite[],
 ): Promise<boolean> {
+  let firstErr: unknown;
   for (const site of sites) {
+    if (!siteUsable(site)) continue;
     try {
       const res = await apiFor(site).focus.more({});
       if (!res.added) continue;
@@ -54,11 +70,11 @@ export async function moreFocus(
       return true;
     } catch (err) {
       if (err instanceof ApiError && err.code === "conflict") continue;
-      failed(err);
-      return false;
+      firstErr ??= err;
     }
   }
-  showToast(t("focus.more.none"));
+  if (firstErr !== undefined) failed(firstErr);
+  else showToast(t("focus.more.none"));
   return false;
 }
 
@@ -68,8 +84,12 @@ export async function toggleFocus(
   kind: FocusKind,
   id: string,
   inList: boolean,
-  site: SiteRef = PRIMARY,
+  site: FocusSite,
 ): Promise<boolean> {
+  if (!siteUsable(site)) {
+    unusable(site);
+    return false;
+  }
   try {
     if (inList) {
       // 拿掉之後沒做完的不到 3 件，伺服器會補下一件：說補上了哪件。

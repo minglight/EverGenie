@@ -116,6 +116,11 @@ type Reminder struct {
 	PriorityRank        int32         `json:"priority_rank"`
 	PriorityTier        PriorityTier  `json:"priority_tier,omitempty"`
 	StaleDays           int32         `json:"stale_days"`
+	// 每日欄（RMD-28，伺服器照家的時區算、不存）：只有會重複、還沒結束、沒封存的才可能是 true。
+	// DueToday：下一次（at）在明天 00:00 以前（今天的，或之前就到了還沒做的）。
+	// DoneToday：今天做過（done_at 是今天）而且下一次在明天以後；補做昨天漏的、下一次還在今天的不算（還是 DueToday）。
+	DueToday  bool `json:"due_today,omitempty"`
+	DoneToday bool `json:"done_today,omitempty"`
 }
 
 type RemindersCreateRequest struct {

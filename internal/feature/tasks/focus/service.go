@@ -16,7 +16,7 @@ import (
 // 名單存在 runtime/focus/today.json（D-8：執行期的狀態、只留今天一份、不進 vault；刪掉也只是今天重挑一次）。
 func statePath(home string) string { return platform.RuntimeDir(home, "focus", "today.json") }
 
-// Today 回今天的名單（今天還沒挑就先挑、存起來）。存不下來只記 WARN、照樣回（下次讀會再挑一次）。
+// Today 回今天的名單（今天還沒挑就先挑、存起來）。存不下來記 WARN（一天一次）、照樣回，今天之後的讀照這份（留在記憶體）。
 func (m *Module) Today(ctx context.Context) ([]sdk.FocusItem, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -83,15 +83,28 @@ func (m *Module) More(ctx context.Context) ([]sdk.FocusItem, *sdk.FocusItem, err
 }
 
 // open 讀現在的任務單、待辦、期間目標與存著的名單；換日了就重挑並存檔。呼叫者拿著 mu。
+// 挑好的存不下來：留在記憶體（fallback）當今天的名單，這一天之後的讀都照它、不重挑；WARN 一天只記一次。
 func (m *Module) open(ctx context.Context) (*day, world, error) {
 	w, err := m.world(ctx)
 	if err != nil {
 		return nil, world{}, err
 	}
-	d := m.load()
-	if d.ensure(m.d.Clock.Now().In(m.loc).Format("2006-01-02"), w) {
-		// 存不下來（save 已記 WARN）：這次照樣回挑好的，下次讀再挑一次。
-		_ = m.save(d)
+	date := m.d.Clock.Now().In(m.loc).Format("2006-01-02")
+	var d *day
+	if m.fallback != nil && m.fallback.Date == date {
+		d = m.fallback.clone()
+	} else {
+		m.fallback = nil
+		d = m.load()
+	}
+	if d.ensure(date, w) {
+		if err := m.write(d); err != nil {
+			m.fallback = d.clone()
+			if m.warned != date {
+				m.warned = date
+				m.log.Warn("寫今天三件失敗，今天的名單先留在記憶體（重開服務會重挑）", "path", statePath(m.home), "error", err)
+			}
+		}
 	}
 	return d, w, nil
 }
@@ -137,16 +150,13 @@ func (m *Module) world(ctx context.Context) (world, error) {
 
 // load 讀存著的名單；沒有檔、讀壞了都從空的開始（日期對不上，會重挑；壞檔記 WARN）。
 func (m *Module) load() *day {
-	d := &day{}
 	if m.home == "" {
 		if m.mem != nil {
-			c := *m.mem
-			c.Items = append([]entry(nil), m.mem.Items...)
-			c.Skipped = append([]string(nil), m.mem.Skipped...)
-			return &c
+			return m.mem.clone()
 		}
-		return d
+		return &day{}
 	}
+	d := &day{}
 	data, err := os.ReadFile(statePath(m.home))
 	if errors.Is(err, os.ErrNotExist) {
 		return d
@@ -161,13 +171,19 @@ func (m *Module) load() *day {
 	return d
 }
 
-// save 整份寫回（暫存檔＋rename）。沒有家（測試）就留在記憶體。
+// save 是改名單（add、remove、more）的存檔：存不下來記 WARN、回 UNAVAILABLE（這次的改動不算數）。
 func (m *Module) save(d *day) error {
+	if err := m.write(d); err != nil {
+		m.log.Warn("寫今天三件失敗", "path", statePath(m.home), "error", err)
+		return platform.Unavailable("今天三件存不下來，請稍後再試")
+	}
+	return nil
+}
+
+// write 整份寫回（暫存檔＋rename），存成功就不用記憶體裡的備份了。沒有家（測試）就留在記憶體。
+func (m *Module) write(d *day) error {
 	if m.home == "" {
-		c := *d
-		c.Items = append([]entry(nil), d.Items...)
-		c.Skipped = append([]string(nil), d.Skipped...)
-		m.mem = &c
+		m.mem = d.clone()
 		return nil
 	}
 	data, err := json.MarshalIndent(d, "", "  ")
@@ -178,8 +194,8 @@ func (m *Module) save(d *day) error {
 		}
 	}
 	if err != nil {
-		m.log.Warn("寫今天三件失敗", "path", statePath(m.home), "error", err)
-		return platform.Unavailable("今天三件存不下來，請稍後再試")
+		return err
 	}
+	m.fallback = nil
 	return nil
 }

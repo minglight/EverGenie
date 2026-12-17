@@ -51,7 +51,6 @@ import {
   dailyTabOf,
   dailyTabs,
   inDailyTab,
-  routineDoneToday,
   shownColumn,
 } from "../../lib/daily";
 import { isOverdue, reminderDue } from "../../lib/due";
@@ -354,12 +353,10 @@ export function RemindersPage() {
     () => flattenParts(openParts).filter((r) => isRoutine(r.item)),
     [openParts],
   );
-  const doneNow = useCallback(
-    (r: Row) => pending(r) || routineDoneToday(r.item, now),
-    [pending, now],
-  );
+  // 今天該做、今天做完都是伺服器照家的時區算的（RMD-28）。
+  const doneNow = useCallback((r: Row) => pending(r) || !!r.item.done_today, [pending]);
   const dailyRows = useMemo(() => {
-    const rows = routines.filter((r) => shown(r) && (pending(r) || inDailyTab(r.item, tab, now)));
+    const rows = routines.filter((r) => shown(r) && (pending(r) || inDailyTab(r.item, tab)));
     const byTime = (a: Row, b: Row) => stamp(a.item.at) - stamp(b.item.at);
     // 今天要做：還沒做的在上面、做完的沉到下面。
     return [
@@ -370,11 +367,10 @@ export function RemindersPage() {
       ),
       ...rows.filter(doneNow),
     ];
-  }, [routines, shown, pending, tab, now, sort, doneNow]);
+  }, [routines, shown, pending, tab, sort, doneNow]);
   const todayRoutines = routines.filter(
     (r) =>
-      matchAgent(picked, r.item.owner, r.site.key) &&
-      (pending(r) || inDailyTab(r.item, "today", now)),
+      matchAgent(picked, r.item.owner, r.site.key) && (pending(r) || inDailyTab(r.item, "today")),
   );
   const todayDone = todayRoutines.filter(doneNow).length;
 

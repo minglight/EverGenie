@@ -45,6 +45,10 @@ type Module struct {
 	loc  *time.Location
 	log  *slog.Logger
 	mem  *day // 沒有家（單元測試）時名單放記憶體
+	// fallback：有家但今天挑好的名單存不下來時，先留在記憶體當今天的名單（整天固定，不每次讀都重挑），
+	// 存成功或換日就不用了。warned 是記過「存不下來」WARN 的那天（一天只記一次）。
+	fallback *day
+	warned   string
 }
 
 // New 只存欄位（MOD-N4）。

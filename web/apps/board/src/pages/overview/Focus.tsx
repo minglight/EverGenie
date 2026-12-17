@@ -12,7 +12,7 @@ import { useDeferredIds } from "../../data/deferred";
 import { moreFocus, swapFocus } from "../../data/focusActions";
 import { markDone } from "../../data/reminderActions";
 import { canLinkDetail } from "../../data/siteLinks";
-import { homeSearch, type SiteRef } from "../../data/sites";
+import { homeSearch, type Site, type SiteRef, useSites } from "../../data/sites";
 import { itemKey } from "../../data/waiting";
 import { t } from "../../i18n/zh-TW";
 import { dueLabel, isOverdue } from "../../lib/due";
@@ -21,7 +21,7 @@ import { SectionHeading } from "./Sections";
 
 // 今天頁最上面（DEV-179、DEV-180）：現在這一期的目標（月是主線，季、年小字）＋「今天三件」。
 // 今天三件是伺服器每天固定的名單（TSK-35）：做完的留在原位打勾、劃掉、變淡，不自動補；
-// 沒做完的可以「換一件」（伺服器補下一件）；三件都做完才出現「再挑一件」。
+// 沒做完的可以「換一件」（伺服器補下一件）；沒有沒做完的（都做完了，或名單是空的）才出現「再挑一件」。
 // 挑哪幾件、分級、放了幾天都是伺服器算的（FEN-N3）；幾台時各台的名單照 rank 合起來（merged.ts 的 mergeFocus）。
 
 const kindWord = { task: "focus.kind.task", reminder: "focus.kind.reminder" } as const;
@@ -43,9 +43,11 @@ export function FocusSection({ items, now }: { items: SitedFocus[]; now: Date })
   const doneOf = ({ site, item }: SitedFocus) =>
     item.done || (item.kind === "reminder" && deferred.has(itemKey(site, item.id ?? "")));
   const done = items.filter(doneOf).length;
-  // 「再挑一件」只看伺服器說的做完（復原期內伺服器還沒收到，按了會被擋）；篩選秘書時不畫
-  // （畫面上看不到別位的，那台可能還有沒做完的，補上的也可能不是這位的）。
-  const allDone = picked.length === 0 && items.length > 0 && items.every(({ item }) => item.done);
+  // 「再挑一件」：沒有沒做完的就給（全部做完，或名單是空的——空的也要能補一件進來）。只看伺服器說的做完
+  // （復原期內伺服器還沒收到，按了會被擋）；篩選秘書時不畫（畫面上看不到別位的，那台可能還有沒做完的，
+  // 補上的也可能不是這位的）。
+  const canMore = picked.length === 0 && items.every(({ item }) => item.done);
+  const allSites = useSites();
   if (items.length === 0 && picked.length > 0) return null;
   const run = async (key: string, act: () => Promise<unknown>) => {
     setBusy(key);
@@ -55,8 +57,20 @@ export function FocusSection({ items, now }: { items: SitedFocus[]; now: Date })
       setBusy("");
     }
   };
-  const sites: SiteRef[] = [];
-  for (const { site } of items) if (!sites.some((s) => s.key === site.key)) sites.push(site);
+  // 問哪幾台：先照畫面上名單的順序，再補名單上沒有東西的台（台清單的順序）；不能用的台 moreFocus 會跳過。
+  const sites: Site[] = [];
+  for (const site of [...items.map((i) => i.site), ...allSites])
+    if (!sites.some((s) => s.key === site.key)) sites.push(site);
+  const more = (
+    <ActionButton
+      size="pane"
+      tone="secondary"
+      busy={busy === "more"}
+      onClick={() => void run("more", () => moreFocus(client, sites))}
+    >
+      {t("focus.more")}
+    </ActionButton>
+  );
   return (
     <section data-testid="today-focus" className="flex flex-col gap-2.5">
       <SectionHeading
@@ -70,9 +84,10 @@ export function FocusSection({ items, now }: { items: SitedFocus[]; now: Date })
         }
       />
       {items.length === 0 ? (
-        <div data-testid="focus-empty" className="flex flex-col gap-1 px-1">
+        <div data-testid="focus-empty" className="flex flex-col items-start gap-1 px-1">
           <p className="text-[15px] text-muted">{t("focus.empty")}</p>
           <p className="text-[13px] text-muted">{t("focus.empty.hint")}</p>
+          {canMore ? <div className="mt-1">{more}</div> : null}
         </div>
       ) : (
         <Card className="divide-y divide-border overflow-hidden">
@@ -89,20 +104,13 @@ export function FocusSection({ items, now }: { items: SitedFocus[]; now: Date })
               onSwap={() => void run(row.key, () => swapFocus(client, row.item, row.site))}
             />
           ))}
-          {allDone ? (
+          {canMore ? (
             <div
               data-testid="focus-all-done"
               className="flex min-h-[60px] flex-wrap items-center justify-between gap-2 px-4 py-2.5"
             >
               <span className="text-[15px] font-semibold text-ok">{t("focus.allDone")}</span>
-              <ActionButton
-                size="pane"
-                tone="secondary"
-                busy={busy === "more"}
-                onClick={() => void run("more", () => moreFocus(client, sites))}
-              >
-                {t("focus.more")}
-              </ActionButton>
+              {more}
             </div>
           ) : null}
         </Card>

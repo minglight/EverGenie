@@ -3,13 +3,29 @@ import { showToast } from "@evergenie/ui";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { inFocus, moreFocus, swapFocus, toggleFocus } from "./focusActions";
-import { apiFor, PRIMARY, type SiteRef } from "./sites";
+import { apiFor, type Site } from "./sites";
 
 vi.mock("@evergenie/ui", () => ({ showToast: vi.fn() }));
 vi.mock("./live", () => ({ refreshAll: vi.fn(async () => {}) }));
 
 // 今天三件的動作（DEV-180）：送到那筆所在的台；伺服器的說明（滿了…）原樣講給主人聽。
-const B: SiteRef = { key: "amy-e2e-b", base: "https://b.example.ts.net" };
+const site = (key: string, state: Site["state"] = "ok"): Site => ({
+  key,
+  base: key ? `https://${key}.example.ts.net` : "",
+  primary: key === "",
+  label: key || "amy-mini",
+  machine: "",
+  env: "prod",
+  version: "",
+  boardApi: 1,
+  publicUrl: "",
+  color: "",
+  state,
+  reason: "",
+});
+const PRIMARY = site("");
+const B = site("amy-e2e-b");
+const C = site("amy-e2e-c");
 const toasts = () => vi.mocked(showToast).mock.calls.map((c) => c[0]);
 
 afterEach(() => {
@@ -52,23 +68,59 @@ describe("今天三件的動作", () => {
     expect(toasts()).toEqual(["沒有其他標重要的事了"]);
   });
 
+  test("TestMoreFocusSkipsUnusableAndErrors：不能用的台不送；一台出錯照樣問下一台，都沒補到才說沒送出去", async () => {
+    const down = site("amy-e2e-down", "down");
+    const old = vi.spyOn(apiFor(down).focus, "more");
+    const a = vi
+      .spyOn(apiFor(PRIMARY).focus, "more")
+      .mockRejectedValue(new ApiError("unavailable", "存不下來"));
+    const c = vi
+      .spyOn(apiFor(C).focus, "more")
+      .mockResolvedValue({ items: [], added: { id: "R-5", title: "回信" } } as never);
+    expect(await moreFocus(new QueryClient(), [down, PRIMARY, C])).toBe(true);
+    expect(old).not.toHaveBeenCalled();
+    expect(a).toHaveBeenCalled();
+    expect(toasts()).toEqual(["加上「回信」"]);
+
+    vi.mocked(showToast).mockClear();
+    c.mockResolvedValue({ items: [] } as never);
+    expect(await moreFocus(new QueryClient(), [down, PRIMARY, C])).toBe(false);
+    expect(toasts()).toEqual(["沒送出去：存不下來"]);
+  });
+
+  test("TestFocusActionsSkipUnusableSite：那台不能用就不送，說連不上", async () => {
+    const down = site("amy-e2e-down2", "old");
+    const remove = vi.spyOn(apiFor(down).focus, "remove");
+    const add = vi.spyOn(apiFor(down).focus, "add");
+    expect(await swapFocus(new QueryClient(), { kind: "task", id: "SEC-1" } as never, down)).toBe(
+      false,
+    );
+    expect(await toggleFocus(new QueryClient(), "task", "SEC-1", false, down)).toBe(false);
+    expect(remove).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+    expect(toasts()).toEqual([
+      "amy-e2e-down2 現在連不上，沒有送出",
+      "amy-e2e-down2 現在連不上，沒有送出",
+    ]);
+  });
+
   test("TestToggleFocusFullShowsServerReason：滿了照伺服器的話說，不寫成「沒送出去」", async () => {
     vi.spyOn(api.focus, "add").mockRejectedValue(
       new ApiError("conflict", "今天三件已經滿了，先換掉一件"),
     );
-    expect(await toggleFocus(new QueryClient(), "reminder", "R-7", false)).toBe(false);
+    expect(await toggleFocus(new QueryClient(), "reminder", "R-7", false, PRIMARY)).toBe(false);
     expect(toasts()).toEqual(["今天三件已經滿了，先換掉一件"]);
 
     vi.mocked(showToast).mockClear();
     const remove = vi.spyOn(api.focus, "remove").mockResolvedValue({ items: [] } as never);
-    expect(await toggleFocus(new QueryClient(), "task", "SEC-1", true)).toBe(true);
+    expect(await toggleFocus(new QueryClient(), "task", "SEC-1", true, PRIMARY)).toBe(true);
     expect(remove).toHaveBeenCalledWith({ kind: "task", id: "SEC-1" });
     expect(toasts()).toEqual(["從今天三件拿掉了"]);
 
     // 拿掉之後伺服器補了一件：說補上了哪件。
     vi.mocked(showToast).mockClear();
     remove.mockResolvedValue({ items: [], added: { id: "SEC-4", title: "報稅" } } as never);
-    await toggleFocus(new QueryClient(), "task", "SEC-1", true);
+    await toggleFocus(new QueryClient(), "task", "SEC-1", true, PRIMARY);
     expect(toasts()).toEqual(["從今天三件拿掉了，補上「報稅」"]);
   });
 

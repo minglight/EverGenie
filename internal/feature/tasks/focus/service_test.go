@@ -3,6 +3,7 @@ package focus
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -391,6 +392,59 @@ func TestSaveFailureReadsButChangesFail(t *testing.T) {
 	}
 	if _, _, err := m.Remove(context.Background(), "", "SEC-1", "owner(test)"); platform.CodeOf(err) != sdk.ErrorCodeUnavailable {
 		t.Fatalf("改的存不下來回 UNAVAILABLE：%v", err)
+	}
+}
+
+// 存不下來的那天：挑好的名單留在記憶體，整天照它回（排序變了也不重挑）、WARN 只記一次；隔天重挑、再記一次。
+func TestSaveFailureKeepsTodayInMemoryAndWarnsOnce(t *testing.T) {
+	home := t.TempDir()
+	src := &source{tasks: []*sdk.Task{important("SEC-1", 1), important("SEC-2", 2), important("SEC-3", 3), important("SEC-4", 4)}}
+	m, c := newModule(t, home, src)
+	var logs strings.Builder
+	m.log = slog.New(slog.NewTextHandler(&logs, nil))
+	dir := platform.RuntimeDir(home, "focus")
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(mustToday(t, m)); got != "SEC-1,SEC-2,SEC-3" {
+		t.Fatalf("第一次讀照排序挑：%s", got)
+	}
+	src.setTask("SEC-4", func(t *sdk.Task) { t.PriorityRank = 0 })
+	for range 3 {
+		if got := ids(mustToday(t, m)); got != "SEC-1,SEC-2,SEC-3" {
+			t.Fatalf("存不下來也整天固定、不重挑：%s", got)
+		}
+	}
+	if n := strings.Count(logs.String(), "寫今天三件失敗"); n != 1 {
+		t.Fatalf("同一天只記一次 WARN，記了 %d 次：%s", n, logs.String())
+	}
+	c.set(time.Date(2027, 1, 11, 9, 0, 0, 0, taipei))
+	if got := ids(mustToday(t, m)); got != "SEC-4,SEC-1,SEC-2" {
+		t.Fatalf("隔天重挑：%s", got)
+	}
+	if n := strings.Count(logs.String(), "寫今天三件失敗"); n != 2 {
+		t.Fatalf("隔天再記一次，記了 %d 次", n)
+	}
+	// 修好了：存得下來就寫進檔案，不再用記憶體裡的。
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.More(context.Background()); err == nil || platform.CodeOf(err) != sdk.ErrorCodeConflict {
+		t.Fatalf("三件沒做完時再挑一件照舊擋：%v", err)
+	}
+	if _, _, err := m.Remove(context.Background(), "", "SEC-2", "owner(test)"); err != nil {
+		t.Fatal(err)
+	}
+	if m.fallback != nil {
+		t.Fatal("存成功就不用記憶體裡的名單")
+	}
+	again, _ := newModule(t, home, src)
+	again.d.Clock = c
+	if got := ids(mustToday(t, again)); got != "SEC-4,SEC-1,SEC-3" {
+		t.Fatalf("存進檔案的是記憶體那份改過的：%s", got)
 	}
 }
 

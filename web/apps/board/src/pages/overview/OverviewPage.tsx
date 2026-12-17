@@ -69,7 +69,7 @@ export function OverviewPage() {
   );
   const waitingTotal = mergedWaitingTotal(parts, picked);
   const unreadCount = useFilteredUnread(parts, picked);
-  // 秘書說了、你還沒看的對話（DEV-153，例：新家第一位秘書上班後的招呼）；排在「要你回答的討論串」後面。
+  // 秘書說了、你還沒看的對話（DEV-153，例：新家第一位秘書上班後的招呼）；各畫面排在哪裡見 board WEB-194。
   const fresh = useUnreadThreads(threads, picked);
   // 上一次更新沒成功的結果與下一步（WEB-173）擺在別台的狀況前面：這台自己的事。
   const notice = (

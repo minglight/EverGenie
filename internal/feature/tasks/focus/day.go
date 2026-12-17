@@ -68,6 +68,14 @@ func (d *day) pick(w world) bool {
 	return false
 }
 
+// clone 是一份不共用 slice 的複本（記憶體裡的名單不會被呼叫端改到）。
+func (d *day) clone() *day {
+	c := *d
+	c.Items = append([]entry(nil), d.Items...)
+	c.Skipped = append([]string(nil), d.Skipped...)
+	return &c
+}
+
 func (d *day) has(k string) bool { return d.index(k) >= 0 }
 
 func (d *day) index(k string) int {

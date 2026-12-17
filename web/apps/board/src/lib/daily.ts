@@ -1,6 +1,3 @@
-import { isRoutine } from "./cycle";
-import { parseIso } from "./format";
-
 // 「習慣｜每日｜待辦」三欄（DEV-180，主人 2026-12-17：要跟 Habitica 一樣完全分開、平行放）。
 // 每日＝會重複的待辦（cycle 不是 once）；待辦＝一次性的；習慣由習慣套件畫（slot core.daily.habits）。
 // 今天頁的「今天的日常」與待辦頁共用這裡的分欄、「今天要做」的判斷與欄位記憶（純函式，FEN-27：兩個頁面資料夾都用所以放 lib/）。
@@ -46,39 +43,14 @@ export function writeTodayColumn(col: DailyColumnKey) {
   }
 }
 
-function startOfTomorrow(now: Date): number {
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
-}
-
-function sameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
-}
-
-interface RoutineLike {
-  cycle?: string;
-  at?: string;
-  done_at?: string;
-}
-
 /**
- * 這筆重複的待辦今天做過了：伺服器在「做了」時寫 `done_at`（最近一次完成的時間）、把 `at` 推到下一次，
- * 所以看 `done_at` 是不是今天（瀏覽器的日曆，跟 DEV-179 的取捨一樣）。一次性的不算。
+ * 每日欄的「今天」是伺服器照家的時區算好的（RMD-28，FEN-N3；不用瀏覽器的日曆）：
+ * `due_today`＝下一次在明天以前（今天的、或之前就到了還沒做的）；`done_today`＝今天做過而且下一次在明天以後
+ * （補做昨天漏的、下一次還在今天的不算做完）。一次性的兩個都沒有。
  */
-export function routineDoneToday(r: RoutineLike, now: Date): boolean {
-  if (!isRoutine(r)) return false;
-  const done = parseIso(r.done_at);
-  return done !== null && sameDay(done, now);
-}
-
-/** 這筆重複的待辦今天該做：下一次的時間在明天以前（今天的、或之前就到了還沒做的）。 */
-export function routineDueToday(r: RoutineLike, now: Date): boolean {
-  if (!isRoutine(r)) return false;
-  const at = parseIso(r.at);
-  return at !== null && at.getTime() < startOfTomorrow(now);
+interface RoutineLike {
+  due_today?: boolean;
+  done_today?: boolean;
 }
 
 /** 待辦頁每日欄的小分頁：今天要做（預設）／全部／不是今天。 */
@@ -89,17 +61,17 @@ export function dailyTabOf(v: unknown): DailyTab {
   return dailyTabs.includes(v as DailyTab) ? (v as DailyTab) : "today";
 }
 
-/** 這筆重複的待辦在哪個小分頁：今天要做＝今天該做或今天做過了；不是今天＝其他。全部都在「全部」。 */
-export function inDailyTab(r: RoutineLike, tab: DailyTab, now: Date): boolean {
-  const today = routineDueToday(r, now) || routineDoneToday(r, now);
+/** 這筆重複的待辦在哪個小分頁：今天要做＝今天該做或今天做完了；不是今天＝其他。全部都在「全部」。 */
+export function inDailyTab(r: RoutineLike, tab: DailyTab): boolean {
+  const today = !!r.due_today || !!r.done_today;
   return tab === "all" ? true : tab === "today" ? today : !today;
 }
 
 /**
  * 今天頁的每日欄：`due` 是總覽給的今天該做（含過期）的重複待辦（伺服器排好的順序），`open` 是全部還沒結束的待辦。
  * - 還沒做（todo）：`due` 裡今天還沒做過、也不是剛按做完（5 秒內還能復原，`pending`）的。
- * - 今天做完了（done，打勾留著，像 Habitica）：剛按做完的與今天做過的，加上 `open` 裡今天做過、已經不在 `due` 的。
- *   補做昨天漏的、下一次還在今天的（例：半夜做了昨晚 23:30 那次），今天也算做完，不再列成要做。
+ * - 今天做完了（done，打勾留著，像 Habitica）：剛按做完的與今天做完的（伺服器的 `done_today`），
+ *   加上 `open` 裡今天做完、已經不在 `due` 的。補做昨天漏的、下一次還在今天的伺服器不算做完，照樣列在要做。
  * 計數「今天 做完/全部」＝done ／ todo＋done。
  */
 export function splitDaily<T>(

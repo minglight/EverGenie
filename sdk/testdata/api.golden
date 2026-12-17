@@ -1646,7 +1646,9 @@ Reminder.Cycle sdk.Cycle cycle,omitempty
 Reminder.Difficulty sdk.Difficulty difficulty,omitempty
 Reminder.DoneAt time.Time done_at,omitempty
 Reminder.DonePoints int32 done_points
+Reminder.DoneToday bool done_today,omitempty
 Reminder.DueAt time.Time due_at,omitempty
+Reminder.DueToday bool due_today,omitempty
 Reminder.Follow sdk.Follow follow,omitempty
 Reminder.Goal string goal,omitempty
 Reminder.ID string id,omitempty

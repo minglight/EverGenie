@@ -29,14 +29,13 @@ import { cycleText, isRoutine } from "../../lib/cycle";
 import {
   type DailyColumnKey,
   readTodayColumn,
-  routineDoneToday,
   shownColumn,
   splitDaily,
   writeTodayColumn,
 } from "../../lib/daily";
 import { isOverdue, reminderDue } from "../../lib/due";
 import { clockText, parseIso, timeLabel } from "../../lib/format";
-import type { SitedReminder } from "./merged";
+import { type SitedReminder, useSiteViews } from "./merged";
 import { SectionHeading } from "./Sections";
 
 const followKeys = {
@@ -49,7 +48,8 @@ const followKeys = {
 
 // 今天頁的「今天的日常」（DEV-180，主人 2026-12-17：像 Habitica 一樣「習慣｜每日｜待辦」平行三欄）：
 // - 習慣：習慣套件掛在 core.daily.habits 畫整欄；沒裝或停用就只有兩欄。
-// - 每日：會重複的待辦，今天該做（含過期）的，加上今天已經做完的（打勾、劃線留著，做完明天重來）。
+// - 每日：會重複的待辦，今天該做（含過期）的，加上今天已經做完的（打勾、劃線留著，做完明天重來；
+//   「今天做完」是伺服器照家的時區算的 done_today，RMD-28）。
 // - 待辦：一次性的，今天與過期的；做完就不見。
 // 打勾用跟待辦頁同一個「做了」（5 秒內可以復原）。放得下就三欄並排，放不下（手機、桌機右欄窄）一次一欄、上面三顆切換鈕，記住上次看哪欄。
 // `reminders` 是總覽給的今天的待辦（已經照秘書篩選過）；今天做完的每日從「未完成」清單找（伺服器做完就把時間推到下一次）。
@@ -67,6 +67,7 @@ export function TodayDaily({
   className?: string;
 }) {
   const hidden = useDeferredIds();
+  const viewOf = useSiteViews();
   const openParts = useAcrossSites((site) => remindersQuery("open", site));
   const pending = (r: SitedReminder) => hidden.has(r.key);
   const { todo: dailyTodo, done: dailyDone } = useMemo(() => {
@@ -78,9 +79,10 @@ export function TodayDaily({
       open,
       (r) => r.key,
       (r) => hidden.has(r.key),
-      (r) => routineDoneToday(r.reminder, now),
+      // 今天做完是伺服器照家的時區算的（RMD-28）：補做昨天漏的、下一次還在今天的不算，照樣列在要做。
+      (r) => !!r.reminder.done_today,
     );
-  }, [openParts, reminders, picked, hidden, now]);
+  }, [openParts, reminders, picked, hidden]);
   const todos = reminders.filter((r) => !isRoutine(r.reminder) && !pending(r));
   const dailyAll = dailyTodo.length + dailyDone.length;
 
@@ -118,10 +120,10 @@ export function TodayDaily({
           ) : (
             <ul className="m-0 list-none divide-y divide-border p-0">
               {dailyTodo.map((r) => (
-                <TodayRow key={r.key} row={r} done={false} now={now} />
+                <TodayRow key={r.key} row={r} done={false} now={now} viewOf={viewOf} />
               ))}
               {dailyDone.map((r) => (
-                <TodayRow key={r.key} row={r} done now={now} />
+                <TodayRow key={r.key} row={r} done now={now} viewOf={viewOf} />
               ))}
             </ul>
           )}
@@ -144,7 +146,7 @@ export function TodayDaily({
           ) : (
             <ul className="m-0 list-none divide-y divide-border p-0">
               {todos.map((r) => (
-                <TodayRow key={r.key} row={r} done={false} now={now} />
+                <TodayRow key={r.key} row={r} done={false} now={now} viewOf={viewOf} />
               ))}
             </ul>
           )}
@@ -196,12 +198,25 @@ function AllLink({ col, label }: { col: DailyColumnKey; label: string }) {
   );
 }
 
-// 一列（DailyItem，三欄同一個樣子）：左邊一格（做了）、內容、一行灰字（時間、重要緊急、跟進方式、台名）。
-// 今天做完的每日：綠勾、劃線，那一格不能再按（明天重來），灰字寫多久一次。
-function TodayRow({ row, done, now }: { row: SitedReminder; done: boolean; now: Date }) {
+// 一列（DailyItem，三欄同一個樣子）：左邊一格（做了）、內容、一行灰字（時間、重要緊急、負責的秘書 · 跟進方式、台名）。
+// 今天做完的每日：綠勾、劃線，那一格不能再按（明天重來），灰字寫多久一次與負責的秘書。
+function TodayRow({
+  row,
+  done,
+  now,
+  viewOf,
+}: {
+  row: SitedReminder;
+  done: boolean;
+  now: Date;
+  viewOf: ReturnType<typeof useSiteViews>;
+}) {
   const client = useQueryClient();
   const { site, reminder: r } = row;
+  // 秘書的名字照那一台的名冊（兩台的職位 id 會撞，DEV-180 前的「今天的待辦」也是這樣寫）。
+  const owner = r.owner ? viewOf(site, r.owner).name : "";
   const follow = r.follow ? t(followKeys[r.follow]) : "";
+  const who = [owner, follow].filter(Boolean).join(" · ");
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   // 前幾天就到期還沒做的（RMD-18）：寫日期、標紅；今天的只寫時間。
   const at = parseIso(r.at);
@@ -217,14 +232,18 @@ function TodayRow({ row, done, now }: { row: SitedReminder; done: boolean; now: 
       >
         {time}
       </span>
-      {done ? null : (
+      {done ? (
+        owner ? (
+          <span className="truncate">{owner}</span>
+        ) : null
+      ) : (
         <>
           <PriorityBadge
             tier={r.priority_tier}
             staleDays={r.stale_days}
             overdue={isOverdue(reminderDue(r), now, "reminder")}
           />
-          {follow ? <span className="truncate">{follow}</span> : null}
+          {who ? <span className="truncate">{who}</span> : null}
           <SiteRefTag site={site} />
         </>
       )}

@@ -82,7 +82,8 @@ export function mergeWork(parts: readonly SiteOverview[], picked: readonly strin
 
 /** 今天三件的一筆，帶著它在哪一台。 */
 export interface SitedFocus {
-  site: SiteRef;
+  /** 那台（`Site`：「換一件」「再挑一件」送之前要看它能不能用）。 */
+  site: Site;
   key: string;
   item: FocusItem;
 }

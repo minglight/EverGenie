@@ -2,12 +2,33 @@ import type { FocusItem } from "@evergenie/sdk-web";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, test, vi } from "vitest";
-import { PRIMARY } from "../../data/sites";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { Site } from "../../data/sites";
 import { FocusSection } from "./Focus";
 import type { SitedFocus } from "./merged";
 
-// 今天三件的畫法（DEV-180，WEB-201）：空的、做完的留在原位、全部做完才有「再挑一件」、篩選秘書時不畫。
+// 今天三件的畫法（DEV-180，WEB-201）：空的、做完的留在原位、沒有沒做完的（全部做完或空的）才有「再挑一件」、篩選秘書時不畫。
+const site = (key: string): Site => ({
+  key,
+  base: key ? `https://${key}.example.ts.net` : "",
+  primary: key === "",
+  label: key || "amy-mini",
+  machine: "",
+  env: "prod",
+  version: "",
+  boardApi: 1,
+  publicUrl: "",
+  color: "",
+  state: "ok",
+  reason: "",
+});
+const HERE = site("");
+const OFFICE = site("amy-office");
+const sites = vi.hoisted(() => ({ list: [] as unknown[] }));
+vi.mock("../../data/sites", async (orig) => ({
+  ...(await orig<typeof import("../../data/sites")>()),
+  useSites: () => sites.list,
+}));
 const filter = vi.hoisted(() => ({ picked: [] as string[] }));
 vi.mock("../../data/agentFilter", () => ({
   useAgentFilter: () => ({ picked: filter.picked, one: "" }),
@@ -41,7 +62,7 @@ const row = (id: string, done = false, status = "todo"): SitedFocus => {
     stale_days: 0,
     done,
   };
-  return { site: PRIMARY, key: `reminder:${id}`, item };
+  return { site: HERE, key: `reminder:${id}`, item };
 };
 
 function show(items: SitedFocus[]) {
@@ -52,6 +73,9 @@ function show(items: SitedFocus[]) {
   );
 }
 
+beforeEach(() => {
+  sites.list = [HERE];
+});
 afterEach(() => {
   cleanup();
   filter.picked = [];
@@ -83,7 +107,32 @@ describe("FocusSection", () => {
     const box = screen.getByTestId("focus-all-done");
     expect(box.textContent).toContain("今天三件都做完了");
     fireEvent.click(screen.getByRole("button", { name: "再挑一件" }));
-    expect(actions.moreFocus).toHaveBeenCalledWith(expect.anything(), [PRIMARY]);
+    expect(actions.moreFocus).toHaveBeenCalledWith(expect.anything(), [HERE]);
+  });
+
+  test("TestFocusEmptyOffersMore：名單是空的也給「再挑一件」，問看板的每一台；篩選秘書時不給", () => {
+    sites.list = [HERE, OFFICE];
+    show([]);
+    const empty = screen.getByTestId("focus-empty");
+    fireEvent.click(screen.getByRole("button", { name: "再挑一件" }));
+    expect(empty.contains(screen.getByRole("button", { name: "再挑一件" }))).toBe(true);
+    expect(actions.moreFocus).toHaveBeenCalledWith(expect.anything(), [HERE, OFFICE]);
+    cleanup();
+    filter.picked = ["code"];
+    show([]);
+    expect(screen.queryByRole("button", { name: "再挑一件" })).toBeNull();
+  });
+
+  test("TestFocusMoreAsksListedSitesFirst：先問名單上有的台，再問其他台", () => {
+    sites.list = [HERE, OFFICE];
+    show([{ ...row("R-1", true), site: OFFICE, key: "amy-office/reminder:R-1" }]);
+    fireEvent.click(screen.getByRole("button", { name: "再挑一件" }));
+    expect(actions.moreFocus).toHaveBeenCalledWith(expect.anything(), [OFFICE, HERE]);
+  });
+
+  test("TestFocusNoMoreWhileUndone：還有沒做完的不給「再挑一件」", () => {
+    show([row("R-1", true), row("R-2")]);
+    expect(screen.queryByRole("button", { name: "再挑一件" })).toBeNull();
   });
 
   test("TestFocusNoMoreWhenFiltered：篩選秘書時不畫「再挑一件」", () => {
