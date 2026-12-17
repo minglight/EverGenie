@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { remindersQuery, reminderViews } from "./queries";
+import { remindersQuery, reminderViews } from "./reminders";
 
 describe("待辦的清單不輪詢、改推送（S8）", () => {
   // 沒有超過 3 秒的輪詢：待辦一變 vault.changed 就重抓（data/live.ts）。

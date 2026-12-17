@@ -91,13 +91,14 @@ title = "習慣詳情"
 route = "/habit"
 component = "pages/detail.tsx"
 
+# 「習慣｜每日｜待辦」三欄的習慣欄（DEV-180）：今天頁的「今天的日常」與待辦頁都畫它。
+# 取代 HAB-15「今天的習慣」一件事卡（原本掛在 core.overview.cards，主人 2026-12-17 退休）。
 [[contributes.page]]
-id = "today"
-title = "今天的習慣"
-route = "/habits-today"
-component = "pages/today.tsx"
-slot = "core.overview.cards"
-slot_front = true
+id = "daily"
+title = "習慣"
+route = "/habits-daily"
+component = "pages/daily.tsx"
+slot = "core.daily.habits"
 
 [[contributes.page]]
 id = "todo-points"

@@ -145,19 +145,80 @@ test("TestOverviewWaitingTaskShownOnce", async ({ page, seed, isMobile }, info) 
   );
 });
 
-// 今天的待辦：前幾天到期還沒做的排在最前面、日期標紅；圓圈直接按做完（RMD-18，2026-11-02 稽核補回舊看板的做法）。
+/**
+ * 今天頁「今天的日常」切到某一欄（DEV-180）：放得下三欄時三欄都看得到；放不下（手機、桌機右欄窄）上面有切換鈕。
+ */
+async function showColumn(page: Page, name: "習慣" | "每日" | "待辦", testId: string) {
+  await expect(page.getByTestId("daily-columns")).toBeVisible();
+  const seg = page.getByRole("group", { name: "日常的種類" });
+  // 版面會在資料到了之後才變窄（等你處理的清單到了、右欄變窄）：切換鈕可能晚一步才出現，重試到看得到那一欄。
+  await expect(async () => {
+    if (await seg.isVisible())
+      await seg.getByRole("button", { name: new RegExp(`^${name}`) }).click();
+    await expect(page.getByTestId(testId)).toBeVisible({ timeout: 1_000 });
+  }).toPass();
+}
+
+// 今天的日常的待辦欄：前幾天到期還沒做的排在最前面、日期標紅；圓圈直接按做完（RMD-18，2026-11-02 稽核補回舊看板的做法）。
+// Guards: WEB-198
 test("TestTodayRemindersShowOverdueAndMarkDone", async ({ page, seed }) => {
   const word = `逾期 ${Date.now()}`;
   await seed.reminder(word, new Date(Date.now() - 2 * 24 * 3600_000));
   await page.goto("/");
-  const section = page
-    .locator("section")
-    .filter({ has: page.getByRole("heading", { name: "今天的待辦" }) });
-  const row = section.locator("div").filter({ hasText: word }).last();
+  await showColumn(page, "待辦", "today-todo");
+  const col = page.getByTestId("today-todo");
+  await expect(col).toContainText("今天與過期");
+  const row = col.locator("li").filter({ hasText: word });
   await expect(row).toBeVisible();
   await expect(row.locator("[data-overdue]")).toBeVisible();
+  // 一次性的只在待辦欄，不在每日欄。
+  await expect(page.getByTestId("today-daily").getByText(word)).toHaveCount(0);
   await row.getByRole("button", { name: "標成做完" }).click();
-  await expect(section.getByText(word)).toHaveCount(0);
+  await expect(col.getByText(word)).toHaveCount(0);
+});
+
+// 每日欄（DEV-180，像 Habitica）：今天該做的重複待辦；做完打勾、劃線留著（伺服器把時間推到明天、done_at 是今天），
+// 重新整理也還在；一次性的不在這欄。手機記住上次看哪一欄。
+// Guards: WEB-198
+test("TestTodayDailyKeepsDoneRoutine", async ({ page, seed, isMobile }) => {
+  const word = `每日留著 ${Date.now()}`;
+  const id = await seed.reminder(word, new Date(Date.now() - 60_000), "daily");
+  await page.goto("/");
+  await showColumn(page, "每日", "today-daily");
+  const col = page.getByTestId("today-daily");
+  const row = col.locator("li").filter({ hasText: word });
+  await expect(row).toBeVisible();
+  await expect(page.getByTestId("today-todo").getByText(word)).toHaveCount(0);
+  await row.getByRole("button", { name: `把〈${word}〉標成做完` }).click();
+  // 剛按就打勾（5 秒內可以復原）；5 秒後真的做完，伺服器把時間推到明天，還是打勾留在這欄。
+  await expect(row).toHaveAttribute("data-done", "true");
+  await expect(row.getByRole("button", { name: `今天做完了：${word}` })).toBeDisabled();
+  await expect
+    .poll(
+      async () =>
+        (await seed.api<{ reminder: { done_at?: string } }>("/api/reminders/get", { id })).reminder
+          .done_at ?? "",
+      { timeout: 15_000 },
+    )
+    .not.toBe("");
+  await page.reload();
+  await showColumn(page, "每日", "today-daily");
+  await expect(col.locator("li[data-done]").filter({ hasText: word })).toBeVisible();
+  await expect(
+    col.locator("li[data-done]").filter({ hasText: word }).locator("span.line-through"),
+  ).toHaveText(word);
+
+  if (!isMobile) return;
+  // 手機一次一欄：選了「待辦」，重新整理還是「待辦」。
+  await page
+    .getByRole("group", { name: "日常的種類" })
+    .getByRole("button", { name: /^待辦/ })
+    .click();
+  await expect(page.getByTestId("today-todo")).toBeVisible();
+  await expect(col).toBeHidden();
+  await page.reload();
+  await expect(page.getByTestId("today-todo")).toBeVisible();
+  await expect(page.getByTestId("today-daily")).toBeHidden();
 });
 
 // 手機選一位：今天頂端是她的首頁（照片、名字、跟她聊天），點「看全部秘書」回到全部（2026-11-02 稽核）。
@@ -199,9 +260,11 @@ test("TestTodayHeroOpensPersonasOnPhone", async ({ page, isMobile }) => {
   await expect(page).toHaveURL(/\/personas$/);
 });
 
-// 手機今天頁的順序（DEV-156 U-04，作者 2026-11-14）：等你處理 → 快速輸入 → 今天的待辦 → 套件卡片；
+// 手機今天頁的順序（DEV-156 U-04，作者 2026-11-14；DEV-180 主人 2026-12-17 改）：
+// 等你處理 → 快速輸入 → 今天的日常（習慣｜每日｜待辦，一次一欄）→ 新訊息 → 未讀 → 套件卡片；
 // 沒有等你處理的事時那一塊不佔位置；宣告自己是空的套件卡片（EmptyLine）縮成一行，有資料就是整張卡。
-// Guards: WEB-177, FEN-8, UXC-5
+// 習慣不再是套件卡片（HAB-15 的一件事卡退休），在今天的日常的習慣欄。
+// Guards: WEB-177, WEB-198, FEN-8, UXC-5
 test("TestPhoneTodayOrderAndEmptyCards", async ({ page, request, baseURL, seed, isMobile }) => {
   test.skip(!isMobile, "手機版面");
   const post = async (route: string, data: unknown) => {
@@ -235,13 +298,12 @@ test("TestPhoneTodayOrderAndEmptyCards", async ({ page, request, baseURL, seed, 
   });
   const top = async (loc: ReturnType<Page["locator"]>) => (await loc.boundingBox())?.y ?? -1;
   const quick = page.getByRole("textbox", { name: "快速輸入" });
-  const todos = page.getByRole("heading", { name: /^今天的待辦/ });
+  const todos = page.getByRole("heading", { name: /^今天的日常/ });
   const cards = page.locator('[data-slot="core.overview.cards"]');
   const waiting = page.getByTestId("today-waiting-section");
 
   await page.goto("/");
   const lines: [string, string, string][] = [
-    ["habits-today-empty", "今天的習慣：還沒約約一個", "habits-today"],
     ["body-today-empty", "體重：還沒記＋記一筆", "body-today"],
     ["nutrition-today-empty", "飲食：今天還沒記＋記一餐", "nutrition-today"],
     ["fitness-today-empty", "運動：這週還沒練＋記一筆", "fitness-today"],
@@ -261,12 +323,21 @@ test("TestPhoneTodayOrderAndEmptyCards", async ({ page, request, baseURL, seed, 
   expect(await top(quick)).toBeLessThan(await top(todos));
   expect(await top(todos)).toBeLessThan(await top(cards));
 
-  // 一行版的動作：「約一個」開「跟誰約？」；「＋記一筆」到身體頁。
-  await cards.getByRole("button", { name: "約一個" }).click();
+  // 習慣在今天的日常的習慣欄（不是套件卡片）：切到「習慣」、還沒約時「約一個新習慣」開「跟誰約？」。
+  await expect(cards.getByTestId("habits-daily")).toHaveCount(0);
+  await page
+    .getByRole("group", { name: "日常的種類" })
+    .getByRole("button", { name: /^習慣/ })
+    .click();
+  const habits = page.getByTestId("habits-daily");
+  await expect(habits).toContainText("還沒有約定習慣");
+  // 空的時候欄頂有「＋ 新增」、欄裡也有一顆「約一個新習慣」（第一天的入口，HAB-22）。
+  await habits.getByTestId("habits-daily-empty").getByTestId("habit-new").click();
   const sheet = page.getByRole("dialog", { name: "跟誰約？" });
   await expect(sheet.getByTestId("habit-new-agent").first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
+  // 「＋記一筆」到身體頁。
   await cards.getByTestId("body-today-empty").getByRole("link", { name: "＋記一筆" }).click();
   await expect.poll(() => new URL(page.url()).pathname).toBe("/p/body/log");
 

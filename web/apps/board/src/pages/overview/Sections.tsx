@@ -1,23 +1,14 @@
 import type { WaitingReason } from "@evergenie/sdk-web";
-import { Avatar, Card, cn, EmptyState } from "@evergenie/ui";
-import { useQueryClient } from "@tanstack/react-query";
+import { Avatar, Card, cn } from "@evergenie/ui";
 import { Link } from "@tanstack/react-router";
 import { Bell, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
-import { CycleTag } from "../../components/CycleTag";
-import { PriorityBadge } from "../../components/PriorityBadge";
 import { SiteRefTag } from "../../components/SiteTag";
-import { itemKey } from "../../data/acrossSites";
-import { useDeferredIds } from "../../data/deferred";
-import { markDone } from "../../data/reminderActions";
-import { canLinkDetail } from "../../data/siteLinks";
 import { homeSearch } from "../../data/sites";
 import { t } from "../../i18n/zh-TW";
-import { isOverdue, reminderDue } from "../../lib/due";
-import { clockText, parseIso, preview, timeLabel, waitedFor } from "../../lib/format";
-import { useNow } from "../../lib/now";
+import { preview, waitedFor } from "../../lib/format";
 import { toneBadge } from "../../lib/statusTone";
-import { type SitedReminder, type SitedThread, useSiteViews } from "./merged";
+import { type SitedThread, useSiteViews } from "./merged";
 
 export function SectionHeading({
   title,
@@ -153,111 +144,19 @@ export function NewMessageThreads({ threads }: { threads: SitedThread[] }) {
   );
 }
 
-const followKeys = {
-  none: "follow.none",
-  remind: "follow.remind",
-  confirm: "follow.confirm",
-  check: "follow.check",
-  discuss: "follow.discuss",
-} as const;
-
-// 今天的待辦：白卡、列之間 1px 分隔、右邊是等寬字的時間。
-export function TodayReminders({ reminders }: { reminders: SitedReminder[] }) {
-  const viewOf = useSiteViews();
-  const client = useQueryClient();
-  const now = useNow();
-  const hidden = useDeferredIds();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const rows = reminders.filter(({ site, reminder: r }) => !hidden.has(itemKey(site, r.id ?? "")));
+// 「等你處理」與「新訊息」（DEV-180）：放得下（容器寬 ≥ 48rem）就並排、等你處理在左；放不下上下疊。
+// 其中一邊是空的就不分欄，另一邊用滿整寬。
+export function SideBySide({ left, right }: { left: ReactNode; right: ReactNode }) {
+  if (!left || !right) return <>{left || right}</>;
   return (
-    <section className="flex flex-col gap-2.5">
-      <SectionHeading
-        title={t("today.todos")}
-        action={
-          <Link
-            to="/reminders"
-            className="flex h-11 items-center text-sm font-medium text-accent focus-visible:outline-2 focus-visible:outline-focus"
-          >
-            {t("today.todos.all")}
-          </Link>
-        }
-      />
-      {rows.length === 0 ? (
-        <EmptyState title={t("today.todos.empty")} hint={t("today.todos.emptyHint")} />
-      ) : (
-        <Card className="divide-y divide-border overflow-hidden">
-          {rows.map(({ site, key, reminder: r }) => {
-            const owner = viewOf(site, r.owner).name;
-            const follow = r.follow ? t(followKeys[r.follow]) : "";
-            // 前幾天就到期還沒做的（RMD-18）：寫日期、標紅；今天的只寫時間。
-            const at = parseIso(r.at);
-            const overdue = at !== null && at.getTime() < startOfToday;
-            const body = (
-              <>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px]">{r.content}</span>
-                  <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
-                    <PriorityBadge
-                      tier={r.priority_tier}
-                      staleDays={r.stale_days}
-                      overdue={isOverdue(reminderDue(r), now, "reminder")}
-                    />
-                    <CycleTag r={r} />
-                    <span className="truncate">{[owner, follow].filter(Boolean).join(" · ")}</span>
-                    <SiteRefTag site={site} />
-                  </span>
-                </span>
-                <span
-                  data-overdue={overdue || undefined}
-                  className={cn(
-                    "font-mono text-[13px] whitespace-nowrap",
-                    overdue ? "text-danger" : "text-muted",
-                  )}
-                >
-                  {(overdue ? timeLabel(r.at, now) : clockText(r.at)) || t("today.todo.noTime")}
-                </span>
-              </>
-            );
-            return (
-              <div key={key} className={REMINDER_ROW}>
-                {/* 圓圈就是「做完」：跟待辦頁同一個動作（可以復原的提示）。 */}
-                <button
-                  type="button"
-                  aria-label={
-                    r.content
-                      ? t("reminder.markDone.named", { content: r.content })
-                      : t("reminder.markDone")
-                  }
-                  onClick={() => markDone(client, r, site)}
-                  className="flex size-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-focus"
-                >
-                  <span className="box-border size-[22px] rounded-full border-2 border-border-strong" />
-                </button>
-                {/* 別台的待辦詳情頁還不認 ?home（S3-7b 前）：只顯示、不連，免得打開這台同編號的那筆。 */}
-                {canLinkDetail(site, "/reminders/$id") ? (
-                  <Link
-                    to="/reminders/$id"
-                    params={{ id: r.id ?? "" }}
-                    search={homeSearch(site)}
-                    className={REMINDER_LINK}
-                  >
-                    {body}
-                  </Link>
-                ) : (
-                  <div className={REMINDER_LINK}>{body}</div>
-                )}
-              </div>
-            );
-          })}
-        </Card>
-      )}
-    </section>
+    <div data-testid="today-side-by-side" className="@container">
+      <div className="grid items-start gap-[22px] @3xl:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-[22px]">{left}</div>
+        <div className="flex min-w-0 flex-col gap-[22px]">{right}</div>
+      </div>
+    </div>
   );
 }
-
-const REMINDER_ROW = "flex min-h-[60px] items-center gap-1 py-1 pr-3.5 pl-1";
-const REMINDER_LINK =
-  "flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg py-1 focus-visible:outline-2 focus-visible:outline-focus";
 
 // 未讀訊息 N 則：一列，連到 /messages。
 export function UnreadRow({ unread }: { unread: number }) {

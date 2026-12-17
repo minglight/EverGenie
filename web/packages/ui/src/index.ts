@@ -11,6 +11,15 @@ export {
   type UploadedFile,
 } from "./components/Composer";
 export {
+  DailyColumn,
+  type DailyColumnProps,
+  DailyItem,
+  type DailyItemProps,
+  DailyMark,
+  dailyAddClass,
+  dailyCheckClass,
+} from "./components/DailyColumn";
+export {
   CompactEmpty,
   EmptyLine,
   type EmptyLineAction,

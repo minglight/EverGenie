@@ -15,6 +15,8 @@ import (
 const (
 	slotOverviewCards = "core.overview.cards"
 	slotRemindersTop  = "core.reminders.top" // 待辦頁最上面（RMD-25）
+	// 「習慣｜每日｜待辦」三欄的習慣欄（DEV-180，board WEB-198）：今天頁的「今天的日常」與待辦頁都畫它，核心不知道習慣怎麼算。
+	slotDailyHabits = "core.daily.habits"
 	// 角色頁（DEV-143）：一位角色一頁的分頁（套件給標題、拿到角色代號），與角色清單「新增角色」裡的新增方式。
 	slotPersonaTab  = "core.persona.tab"
 	slotPersonasNew = "core.personas.new"
@@ -61,7 +63,7 @@ func hostPage(p sdk.Package) (sdk.PageDecl, bool) {
 
 // packageSlots 列出每個 slot 的 id → 它所在的頁面 id（核心的與套件 page_slot 擴充點的），以及各頁面自己的 Slots。
 func (m *Module) packageSlots(pkgs []sdk.Package) (hosts map[string]string, perPage map[string][]sdk.PageSlot) {
-	hosts = map[string]string{slotOverviewCards: idOverview, slotRemindersTop: idReminders, slotPersonaTab: idPersonas, slotPersonasNew: idPersonas}
+	hosts = map[string]string{slotOverviewCards: idOverview, slotRemindersTop: idReminders, slotDailyHabits: idReminders, slotPersonaTab: idPersonas, slotPersonasNew: idPersonas}
 	perPage = map[string][]sdk.PageSlot{}
 	for _, p := range pkgs {
 		host, hasHost := hostPage(p)

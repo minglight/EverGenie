@@ -109,6 +109,8 @@ test("TestReminderOpenGroupedByTime", async ({ page, seed }) => {
 });
 
 // 作者 2026-12-02：週期待辦跟一次性的分開放，每件只一列、掛「每天」這類小牌子；一次性的不掛。
+// DEV-180（主人 2026-12-17）：分成平行的三欄「習慣｜每日｜待辦」，週期的在每日欄、一次性的在待辦欄；每欄一行灰字說明。
+// Guards: WEB-199
 test("TestReminderRoutinesInOwnSection", async ({ page, seed }) => {
   const routine = `每天的事 ${rand()}`;
   const once = `只做一次 ${rand()}`;
@@ -117,13 +119,126 @@ test("TestReminderRoutinesInOwnSection", async ({ page, seed }) => {
   await seed.reminder(routine, tonight, "daily");
   await seed.reminder(once, tonight);
   await page.goto("/reminders");
-  const routines = page.getByTestId("reminders-group-routine");
-  await expect(rowOf(routines, routine)).toHaveCount(1);
-  await expect(rowOf(routines, routine).getByTestId("reminder-cycle")).toHaveText("每天");
-  await expect(rowOf(page.getByTestId("reminders-group-today"), routine)).toHaveCount(0);
-  await expect(rowOf(page.getByTestId("reminders-group-today"), once)).toBeVisible();
-  await expect(rowOf(routines, once)).toHaveCount(0);
+  const daily = page.getByTestId("reminders-col-daily");
+  const todo = page.getByTestId("reminders-col-todo");
+  // 桌機三欄並排、同一列；每欄標題下一行說明。
+  await expect(daily).toBeVisible();
+  await expect(todo).toBeVisible();
+  await expect(page.getByTestId("habits-daily")).toBeVisible();
+  const top = async (l: Locator) => Math.round((await l.boundingBox())?.y ?? -1);
+  expect(await top(daily)).toBe(await top(todo));
+  await expect(daily).toContainText("會重複的待辦，今天該做的才出現，做完明天重來");
+  await expect(todo).toContainText("做一次就結束");
+  await expect(page.getByTestId("habits-daily")).toContainText(
+    "沒有截止日，打卡累積，連續幾週拿點數",
+  );
+  await expect(rowOf(daily, routine)).toHaveCount(1);
+  await expect(rowOf(daily, routine).getByTestId("reminder-cycle")).toHaveText("每天");
+  await expect(rowOf(todo, routine)).toHaveCount(0);
+  await expect(rowOf(todo.getByTestId("reminders-group-today"), once)).toBeVisible();
+  await expect(rowOf(daily, once)).toHaveCount(0);
   await expect(rowOf(page, once).getByTestId("reminder-cycle")).toHaveCount(0);
+});
+
+// 每日欄的小分頁（DEV-180）：今天要做（預設）／全部／不是今天，記在網址 ?daily=；今天做完的打勾留在「今天要做」。
+// Guards: WEB-199
+test("TestReminderDailyTabs", async ({ page, seed }) => {
+  const today = `今天的每日 ${rand()}`;
+  const later = `下週的每週 ${rand()}`;
+  const tonight = new Date();
+  tonight.setHours(23, 59, 0, 0);
+  const nextWeek = new Date();
+  nextWeek.setDate(nextWeek.getDate() + 3);
+  const todayId = await seed.reminder(today, tonight, "daily");
+  await seed.reminder(later, nextWeek, "weekly");
+  await page.goto("/reminders");
+  const daily = page.getByTestId("reminders-col-daily");
+  const tabs = daily.getByRole("group", { name: "每日的篩選" });
+  await expect(tabs.getByRole("button", { name: "今天要做" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(rowOf(daily, today)).toBeVisible();
+  await expect(rowOf(daily, later)).toHaveCount(0);
+  await tabs.getByRole("button", { name: "不是今天" }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("daily")).toBe("later");
+  await expect(rowOf(daily, later)).toBeVisible();
+  await expect(rowOf(daily, today)).toHaveCount(0);
+  await tabs.getByRole("button", { name: "全部" }).click();
+  await expect(rowOf(daily, later)).toBeVisible();
+  await expect(rowOf(daily, today)).toBeVisible();
+  await tabs.getByRole("button", { name: "今天要做" }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("daily")).toBeNull();
+  // 做完：打勾劃線留在「今天要做」（伺服器把時間推到明天、done_at 是今天）。
+  await rowOf(daily, today)
+    .getByRole("button", { name: `把〈${today}〉標成做完` })
+    .click();
+  await expect(rowOf(daily, today)).toHaveAttribute("data-done-today", "true");
+  // 「做了」等 5 秒（可以復原）才送出：等伺服器真的記下今天做完（done_at）再重新整理。
+  await expect
+    .poll(
+      async () =>
+        (await seed.api<{ reminder: { done_at?: string } }>("/api/reminders/get", { id: todayId }))
+          .reminder.done_at ?? "",
+      { timeout: 20_000 },
+    )
+    .not.toBe("");
+  await page.reload();
+  await expect(rowOf(daily, today)).toHaveAttribute("data-done-today", "true");
+  await expect(
+    rowOf(daily, today).getByRole("button", { name: `今天做完了：${today}` }),
+  ).toBeDisabled();
+});
+
+// 欄位的「＋ 新增」（DEV-180）：每日欄帶「每天」、待辦欄帶「一次」，用同一個萬用輸入框；
+// 今天頁每一欄的「全部」帶 ?col= 過來。
+// Guards: WEB-199
+test("TestReminderColumnAdd", async ({ page, seed }) => {
+  await page.goto("/reminders");
+  await page.getByRole("button", { name: "新增每日" }).click();
+  const input = page.getByLabel("新增待辦");
+  await expect(input).toBeFocused();
+  const cycle = page.getByRole("group", { name: "週期" });
+  await expect(cycle.getByRole("button", { name: "每天" })).toHaveAttribute("aria-pressed", "true");
+  const what = `每天喝水 ${rand()}`;
+  await input.fill(`晚上 11 點 ${what}`);
+  await input.press("Enter");
+  await expect(page.getByText(/已新增：/)).toBeVisible();
+  await expect
+    .poll(async () => (await listAll(seed)).find((r) => r.content === what) !== undefined)
+    .toBe(true);
+  const made = (
+    await seed.api<{ reminders?: (ReminderRecord & { cycle?: string })[] }>("/api/reminders/list", {
+      include_archived: false,
+    })
+  ).reminders?.find((r) => r.content === what);
+  expect(made?.cycle).toBe("daily");
+  // 23 點以後跑的話這筆會落到明天（不在「今天要做」）：看「全部」。
+  await page
+    .getByTestId("reminders-col-daily")
+    .getByRole("button", { name: "全部", exact: true })
+    .click();
+  await expect(rowOf(page.getByTestId("reminders-col-daily"), what)).toBeVisible();
+
+  await page.getByRole("button", { name: "新增一次性的待辦" }).click();
+  await expect(input).toBeFocused();
+  await expect(cycle.getByRole("button", { name: "一次" })).toHaveAttribute("aria-pressed", "true");
+
+  // 今天頁的每日欄「＋ 新增」：到待辦頁、輸入框設好每天（?add 套用後拿掉）。
+  await page.goto("/");
+  const seg = page.getByRole("group", { name: "日常的種類" });
+  const add = page.getByTestId("today-daily").getByRole("link", { name: "新增每日" });
+  await expect(async () => {
+    if (await seg.isVisible()) await seg.getByRole("button", { name: /^每日/ }).click();
+    await expect(add).toBeVisible({ timeout: 1_000 });
+  }).toPass();
+  await add.click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("add")).toBeNull();
+  expect(new URL(page.url()).searchParams.get("col")).toBe("daily");
+  await expect(page.getByLabel("新增待辦")).toBeFocused();
+  await expect(
+    page.getByRole("group", { name: "週期" }).getByRole("button", { name: "每天" }),
+  ).toHaveAttribute("aria-pressed", "true");
 });
 
 // Guards: REQ-59
@@ -304,6 +419,42 @@ test("TestReminderDetailActions", async ({ page, seed }) => {
   await expect.poll(async () => (await reminderOf(seed, id)).status).toBe("done");
 });
 
+// 待辦「跟秘書討論」（DEV-180，主人 2026-12-17）：詳情頁頁首與清單的「⋯」都有，開負責那位的聊天、輸入框起好頭。
+// Guards: WEB-200
+test("TestReminderChatWithOwner", async ({ page, seed }) => {
+  const content = `想討論的待辦 ${rand()}`;
+  const id = await seed.reminder(content);
+  const draft = `我想聊一下待辦「${content}」（${id}）：`;
+  await page.goto(`/reminders/${id}`);
+  await page.getByTestId("reminder-chat").click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/chat/life");
+  await expect(page.getByRole("combobox", { name: /傳訊息給/ })).toHaveValue(draft);
+
+  // 清單的「⋯」：每日欄的重複待辦也有。
+  const routine = `每天要討論的 ${rand()}`;
+  const tonight = new Date();
+  tonight.setHours(23, 59, 0, 0);
+  const rid = await seed.reminder(routine, tonight, "daily");
+  await page.goto("/reminders?col=daily");
+  await rowOf(page.getByTestId("reminders-col-daily"), routine)
+    .getByRole("button", { name: "更多動作" })
+    .click();
+  await page.getByRole("link", { name: "跟Helper討論" }).click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/chat/life");
+  // 那串已經有草稿（上面那句）就不蓋掉（FEN-23）：清掉再從選單開一次，這次起的是這筆。
+  await page.evaluate(() => {
+    for (const k of Object.keys(localStorage)) if (k.includes("draft")) localStorage.removeItem(k);
+  });
+  await page.goto("/reminders?col=daily");
+  await rowOf(page.getByTestId("reminders-col-daily"), routine)
+    .getByRole("button", { name: "更多動作" })
+    .click();
+  await page.getByRole("link", { name: "跟Helper討論" }).click();
+  await expect(page.getByRole("combobox", { name: /傳訊息給/ })).toHaveValue(
+    `我想聊一下待辦「${routine}」（${rid}）：`,
+  );
+});
+
 // DEV-107：三個分頁（未完成、等回覆、已完成）＋搜尋；舊網址的 no_time 當成「未完成」。
 // Guards: REQ-107
 test("TestReminderViews", async ({ page, seed }) => {
@@ -324,7 +475,7 @@ test("TestReminderViews", async ({ page, seed }) => {
   await expect(rowOf(page, noTime)).toBeVisible();
   await expect(rowOf(page, other)).toHaveCount(0);
   await search.fill(`沒有這個字 ${rand()}`);
-  await expect(page.getByText("沒有符合")).toBeVisible();
+  await expect(page.getByTestId("reminders-col-todo").getByText("沒有符合")).toBeVisible();
   await search.fill("");
   // 分頁寫在網址，重新整理還在。
   await tabs.getByRole("button", { name: /^已完成/ }).click();

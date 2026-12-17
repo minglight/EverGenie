@@ -1,5 +1,5 @@
+import type { ReminderView } from "../../data/reminders";
 import { parseIso } from "../../lib/format";
-import type { ReminderView } from "./queries";
 
 /** 「未完成」依時間分的組：逾期（今天以前）→ 今天 → 這週（明天到週日）→ 之後 → 未定時間。 */
 export type ReminderGroupKey = "late" | "today" | "week" | "later" | "none";

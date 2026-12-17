@@ -118,7 +118,7 @@ type PageDecl struct {
 	Route     string `json:"route,omitempty"`      // 保留未用：頁面網址一律是 /p/<套件 id>/<頁面 id>；寫了也不會變成網址，第一段是核心路由的字會被拒（REQ-352）
 	Component string `json:"component,omitempty"`  // pages/*.tsx，核心內嵌 esbuild 編譯（D-11）
 	Slot      string `json:"slot,omitempty"`       // 掛在別的頁面的哪個 slot
-	SlotFront bool   `json:"slot_front,omitempty"` // 在 slot 裡排最前面（今天頁的習慣卡）
+	SlotFront bool   `json:"slot_front,omitempty"` // 在 slot 裡排最前面（例：角色頁的分頁）
 	// Chat：看板寬螢幕時在頁面旁邊放一欄聊天（REQ-235）；ChatAgent 是預設聊天的秘書（職位 id，沒有這位就讓主人選）。
 	Chat      bool   `json:"chat"`
 	ChatAgent string `json:"chat_agent,omitempty"`

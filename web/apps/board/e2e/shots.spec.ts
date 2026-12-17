@@ -1603,7 +1603,7 @@ for (const scheme of ["light", "dark"] as const) {
     await shot(page, `p6f5-fitness-plan-${d}-${scheme}`);
 
     await page.goto("/");
-    await centerOn(page, "habits-today");
+    await centerOn(page, "today-daily-section");
     await settled(page);
     await shot(page, `p6f5-today-cards-${d}-${scheme}`);
   });

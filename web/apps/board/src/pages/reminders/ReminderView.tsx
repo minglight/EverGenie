@@ -42,6 +42,7 @@ import { fullTime, parseIso, relativeAgo } from "../../lib/format";
 import { knownText } from "../../lib/knownText";
 import { useIsDesktop } from "../../lib/media";
 import { useNow } from "../../lib/now";
+import { ReminderChatLink } from "./ReminderChat";
 import { ReminderEdit } from "./ReminderEdit";
 import { canDoing, SnoozeButton } from "./ReminderMenu";
 import {
@@ -216,7 +217,11 @@ export function ReminderView({ id, site = PRIMARY }: { id: string; site?: SiteRe
               </>
             ) : null}
           </div>
-          {ended ? null : <ReminderEdit reminder={r} agents={agents} site={site} />}
+          <div className="flex shrink-0 flex-wrap justify-end gap-2">
+            {/* 跟負責的秘書聊這筆（DEV-180）：結束的也能聊。 */}
+            <ReminderChatLink reminder={r} site={site} />
+            {ended ? null : <ReminderEdit reminder={r} agents={agents} site={site} />}
+          </div>
         </div>
         <PageTitle className="sr-only">{r.content}</PageTitle>
         <div>
