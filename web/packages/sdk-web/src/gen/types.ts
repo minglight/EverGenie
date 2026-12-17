@@ -904,6 +904,22 @@ export interface ExtensionPoint {
   agent?: string;
 }
 
+export interface FocusItem {
+  kind?: FocusKind;
+  id?: string;
+  title?: string;
+  agent?: string;
+  status?: string;
+  priority_tier?: PriorityTier;
+  priority_rank: number;
+  stale_days: number;
+  due_at?: string;
+  goal?: string;
+  goal_title?: string;
+}
+
+export type FocusKind = "task" | "reminder";
+
 export type Follow = "none" | "remind" | "confirm" | "check" | "discuss";
 
 export interface ForkInfo {
@@ -930,6 +946,10 @@ export interface Goal {
   by?: string;
   created_at?: string;
   updated_at?: string;
+  period?: string;
+  period_kind?: PeriodKind;
+  period_current?: boolean;
+  period_over?: boolean;
 }
 
 export type GoalState = "draft" | "active" | "done" | "withdrawn";
@@ -939,6 +959,8 @@ export interface GoalsCreateRequest {
   text?: string;
   criteria?: string;
   agent?: string;
+  period?: string;
+  from_owner?: boolean;
   by?: Actor;
 }
 
@@ -970,6 +992,14 @@ export interface GoalsListRequest {
 
 export interface GoalsListResponse {
   goals?: Goal[];
+}
+
+export interface GoalsPeriodsRequest {
+}
+
+export interface GoalsPeriodsResponse {
+  current?: PeriodGoals;
+  overdue?: Goal[];
 }
 
 export interface GoalsProposeRequest {
@@ -1832,6 +1862,20 @@ export interface Pending {
 
 export type PendingKind = "permission" | "question";
 
+export interface PeriodGoal {
+  goal?: Goal;
+  open_tasks: number;
+  open_reminders: number;
+}
+
+export interface PeriodGoals {
+  year?: PeriodGoal;
+  quarter?: PeriodGoal;
+  month?: PeriodGoal;
+}
+
+export type PeriodKind = "year" | "quarter" | "month";
+
 export type PermissionLevel = "full" | "standard" | "readonly";
 
 export type PermissionMode = "ask" | "auto";
@@ -2203,6 +2247,10 @@ export interface PreflightCheck {
   login_hint?: string[];
 }
 
+export type PriorityLevel = "high" | "normal" | "low";
+
+export type PriorityTier = "first" | "important" | "urgent";
+
 export type Proposed = TaskStatus;
 
 export interface Question {
@@ -2244,6 +2292,16 @@ export interface Reminder {
   updated_at?: string;
   closed_at?: string;
   archived: boolean;
+  importance?: PriorityLevel;
+  urgency?: PriorityLevel;
+  priority_owner?: boolean;
+  importance_effective?: PriorityLevel;
+  importance_auto?: boolean;
+  urgency_effective?: PriorityLevel;
+  urgency_auto?: boolean;
+  priority_rank: number;
+  priority_tier?: PriorityTier;
+  stale_days: number;
 }
 
 export type ReminderQuery = "today" | "overdue" | "this_week" | "waiting" | "no_time" | "done_yesterday" | "upcoming";
@@ -2271,6 +2329,9 @@ export interface RemindersCreateRequest {
   body?: string;
   difficulty?: Difficulty;
   attachments?: string[];
+  importance?: PriorityLevel;
+  urgency?: PriorityLevel;
+  goal?: string;
   by?: Actor;
 }
 
@@ -2341,6 +2402,8 @@ export interface RemindersUpdateRequest {
   difficulty?: Difficulty;
   add_attachments?: string[];
   remove_attachments?: string[];
+  importance?: PriorityLevel;
+  urgency?: PriorityLevel;
   by?: Actor;
 }
 
@@ -3004,6 +3067,17 @@ export interface Task {
   updated_at?: string;
   closed_at?: string;
   archived: boolean;
+  importance?: PriorityLevel;
+  urgency?: PriorityLevel;
+  priority_owner?: boolean;
+  due_at?: string;
+  importance_effective?: PriorityLevel;
+  importance_auto?: boolean;
+  urgency_effective?: PriorityLevel;
+  urgency_auto?: boolean;
+  priority_rank: number;
+  priority_tier?: PriorityTier;
+  stale_days: number;
 }
 
 export interface TaskFollowPrefs {
@@ -3063,6 +3137,9 @@ export interface TasksCreateRequest {
   attachments?: string[];
   criteria?: string;
   criteria_from_owner?: boolean;
+  importance?: PriorityLevel;
+  urgency?: PriorityLevel;
+  due_at?: string;
   by?: Actor;
 }
 
@@ -3148,6 +3225,9 @@ export interface TasksUpdateRequest {
   remove_attachments?: string[];
   criteria?: string;
   criteria_from_owner?: boolean;
+  importance?: PriorityLevel;
+  urgency?: PriorityLevel;
+  due_at?: string;
   by?: Actor;
 }
 
@@ -3433,6 +3513,8 @@ export interface WebGetOverviewResponse {
   waiting_threads?: ThreadSummary[];
   unread: number;
   today_reminders?: Reminder[];
+  focus?: FocusItem[];
+  period_goals?: PeriodGoals;
 }
 
 export interface WebGetPagesRequest {

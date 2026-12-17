@@ -1,0 +1,186 @@
+package goal
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/minglight/evergenie/internal/base/platform"
+	"github.com/minglight/evergenie/sdk"
+)
+
+func TestParsePeriodFormats(t *testing.T) {
+	loc := time.FixedZone("Asia/Taipei", 8*3600)
+	cases := []struct {
+		in         string
+		kind       sdk.PeriodKind
+		start, end time.Time
+	}{
+		{"2027", sdk.PeriodKindYear, time.Date(2027, 1, 1, 0, 0, 0, 0, loc), time.Date(2028, 1, 1, 0, 0, 0, 0, loc)},
+		{"2027-Q4", sdk.PeriodKindQuarter, time.Date(2027, 10, 1, 0, 0, 0, 0, loc), time.Date(2028, 1, 1, 0, 0, 0, 0, loc)},
+		{"2027-02", sdk.PeriodKindMonth, time.Date(2027, 2, 1, 0, 0, 0, 0, loc), time.Date(2027, 3, 1, 0, 0, 0, 0, loc)},
+	}
+	for _, c := range cases {
+		kind, start, end, err := ParsePeriod(c.in, loc)
+		if err != nil || kind != c.kind || !start.Equal(c.start) || !end.Equal(c.end) {
+			t.Fatalf("%s：得到 %s %v %v %v", c.in, kind, start, end, err)
+		}
+	}
+	for _, bad := range []string{"", "27", "2027-Q5", "2027-13", "2027-1", "2027Q1", "2027-00", "1999"} {
+		if _, _, _, err := ParsePeriod(bad, loc); platform.CodeOf(err) != sdk.ErrorCodeInvalid {
+			t.Fatalf("%q 要回欄位錯誤，得到 %v", bad, err)
+		}
+	}
+}
+
+func TestPeriodsOfHandlesBoundaries(t *testing.T) {
+	loc := time.FixedZone("Asia/Taipei", 8*3600)
+	cases := []struct {
+		now     time.Time
+		y, q, m string
+	}{
+		{time.Date(2027, 1, 1, 0, 0, 0, 0, loc), "2027", "2027-Q1", "2027-01"},
+		{time.Date(2027, 3, 31, 23, 59, 0, 0, loc), "2027", "2027-Q1", "2027-03"},
+		{time.Date(2027, 4, 1, 0, 0, 0, 0, loc), "2027", "2027-Q2", "2027-04"},
+		{time.Date(2027, 12, 31, 23, 59, 0, 0, loc), "2027", "2027-Q4", "2027-12"},
+	}
+	for _, c := range cases {
+		y, q, m := PeriodsOf(c.now)
+		if y != c.y || q != c.q || m != c.m {
+			t.Fatalf("%v：得到 %s %s %s", c.now, y, q, m)
+		}
+	}
+}
+
+func TestAnnotateCurrentAndOverAtBoundaries(t *testing.T) {
+	loc := time.FixedZone("Asia/Taipei", 8*3600)
+	// 家的時區：台北 2027-01-01 00:30 已經是 2027 年，UTC 還是 2026 年。
+	newYear := time.Date(2027, 1, 1, 0, 30, 0, 0, loc)
+	for _, c := range []struct {
+		period        string
+		now           time.Time
+		current, over bool
+	}{
+		{"2027", newYear, true, false},
+		{"2026", newYear, false, true},
+		{"2026-Q4", newYear, false, true},
+		{"2027-Q1", newYear, true, false},
+		{"2027-Q1", time.Date(2027, 4, 1, 0, 0, 0, 0, loc), false, true},
+		{"2027-01", time.Date(2027, 1, 31, 23, 59, 0, 0, loc), true, false},
+		{"2027-02", newYear, false, false}, // 還沒到
+	} {
+		g := &sdk.Goal{Period: c.period, State: sdk.GoalStateActive}
+		annotate(g, c.now)
+		if g.PeriodCurrent != c.current || g.PeriodOver != c.over {
+			t.Fatalf("%s 在 %v：current=%v over=%v", c.period, c.now, g.PeriodCurrent, g.PeriodOver)
+		}
+	}
+	done := &sdk.Goal{Period: "2027", State: sdk.GoalStateDone}
+	annotate(done, newYear)
+	if done.PeriodCurrent || done.PeriodOver || done.PeriodKind != sdk.PeriodKindYear {
+		t.Fatalf("結了的期間目標不算現在這一期：%+v", done)
+	}
+}
+
+func TestCreatePeriodGoalRelaxedRules(t *testing.T) {
+	m, h, n, _ := fixture(t)
+	g, err := m.Create(ctx, CreateSpec{Text: "這個月把房間整理好\n細節之後再說", Period: "2026-10", By: "owner(test)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.State != sdk.GoalStateActive || g.Title != "這個月把房間整理好" || g.Criteria != "" || g.Period != "2026-10" {
+		t.Fatalf("主人開的期間目標：沒條件也直接生效、標題用原話第一行：%+v", g)
+	}
+	if !g.PeriodCurrent || g.PeriodKind != sdk.PeriodKindMonth {
+		t.Fatalf("2026-10 在測試時鐘（2026-10-23）是現在這一期：%+v", g)
+	}
+	rec, err := h.Vault.Get(ctx, "goal", g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"period_kind", "period_current", "period_over"} {
+		if _, ok := rec.Fields[k]; ok {
+			t.Fatalf("算出來的欄位 %s 不能存：%v", k, rec.Fields)
+		}
+	}
+	if rec.Fields["period"] != "2026-10" {
+		t.Fatalf("period 要存：%v", rec.Fields)
+	}
+	// 同一期再開 → 衝突
+	if _, err := m.Create(ctx, CreateSpec{Text: "另一個", Period: "2026-10", By: "owner(test)"}); platform.CodeOf(err) != sdk.ErrorCodeConflict {
+		t.Fatalf("同一期已經有進行中的要回衝突，得到 %v", err)
+	}
+	// 一般 Goal 還是要條件
+	if _, err := m.Create(ctx, CreateSpec{Title: "一般", Text: "一般", By: "owner(test)"}); platform.CodeOf(err) != sdk.ErrorCodeInvalid {
+		t.Fatalf("一般 Goal 沒條件要回欄位錯誤，得到 %v", err)
+	}
+	// 撤回後可以再開
+	if _, err := m.Withdraw(ctx, g.ID, "owner(test)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Create(ctx, CreateSpec{Text: "換一個", Period: "2026-10", By: "owner(test)"}); err != nil {
+		t.Fatalf("舊的撤回後要能再開：%v", err)
+	}
+	if len(n.sent) != 0 {
+		t.Fatalf("期間目標不寄確認通知，寄了 %d 則", len(n.sent))
+	}
+}
+
+func TestSecretaryRecordsPeriodGoalOnlyFromOwner(t *testing.T) {
+	m, _, n, _ := fixture(t)
+	if _, err := m.Create(ctx, CreateSpec{Text: "今年存到一筆錢", Period: "2026", By: "life"}); platform.CodeOf(err) != sdk.ErrorCodeForbidden {
+		t.Fatalf("秘書沒標主人說的要被擋，得到 %v", err)
+	}
+	if _, err := m.Create(ctx, CreateSpec{Title: "一般", Text: "一般", Criteria: "條件", FromOwner: true, By: "life"}); platform.CodeOf(err) != sdk.ErrorCodeForbidden {
+		t.Fatalf("一般 Goal 秘書還是不能直接開，得到 %v", err)
+	}
+	if _, err := m.Create(ctx, CreateSpec{Text: "今年存到一筆錢", Criteria: "秘書自己寫的條件", Period: "2026", FromOwner: true, By: "life"}); platform.CodeOf(err) != sdk.ErrorCodeInvalid {
+		t.Fatalf("秘書替主人記期間目標不能帶驗收條件（不然掛在底下的單會被秘書自己結），得到 %v", err)
+	}
+	g, err := m.Create(ctx, CreateSpec{Text: "今年存到一筆錢", Period: "2026", FromOwner: true, By: "life"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.State != sdk.GoalStateActive || g.ConfirmedBy != "owner(chat)" || g.Agent != "life" {
+		t.Fatalf("秘書照抄主人的期間目標直接生效：%+v", g)
+	}
+	if len(n.sent) != 0 {
+		t.Fatalf("不寄確認通知，寄了 %d 則", len(n.sent))
+	}
+}
+
+func TestPeriodsListsCurrentAndOverdue(t *testing.T) {
+	m, h, _, _ := fixture(t)
+	for _, p := range []string{"2026", "2026-Q4", "2026-10", "2026-09"} {
+		if _, err := m.Create(ctx, CreateSpec{Text: "目標 " + p, Period: p, By: "owner(test)"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var asked []string
+	m.SetOpenCounter(func(_ context.Context, ids []string) (map[string]int, map[string]int, error) {
+		asked = ids
+		return map[string]int{"GOAL-3": 2}, map[string]int{"GOAL-3": 1}, nil
+	})
+	r, err := m.Periods(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Current.Year == nil || r.Current.Quarter == nil || r.Current.Month == nil || r.Current.Month.Goal.Period != "2026-10" {
+		t.Fatalf("現在這一期的年、季、月都要有：%+v", r.Current)
+	}
+	if r.Current.Month.OpenTasks != 2 || r.Current.Month.OpenReminders != 1 || len(asked) != 3 {
+		t.Fatalf("月目標底下的件數：%+v，問了 %v", r.Current.Month, asked)
+	}
+	if len(r.Overdue) != 1 || r.Overdue[0].Period != "2026-09" || !r.Overdue[0].PeriodOver {
+		t.Fatalf("期間過了還沒結的要列出來：%+v", r.Overdue)
+	}
+	// 過了月底：10 月的變成 overdue，月目標空了
+	h.Clock.Set(time.Date(2026, 11, 1, 9, 0, 0, 0, h.Clock.Now().Location()))
+	r, err = m.Periods(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Current.Month != nil || r.Current.Quarter == nil || len(r.Overdue) != 2 {
+		t.Fatalf("11 月 1 日：月目標要空、季還在、兩個 overdue：%+v %+v", r.Current, r.Overdue)
+	}
+}

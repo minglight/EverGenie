@@ -24,6 +24,7 @@ func goalSpec() vault.Spec {
 		{Name: "ended_at", Type: vault.DateTime, RequiredIf: ended}, {Name: "ended_by", Type: vault.String, RequiredIf: ended},
 		{Name: "summary", Type: vault.String, RequiredIf: func(r vault.Record) bool { return field(r, "state") == "done" }},
 		{Name: "planbook_log", Type: vault.List, Required: true, Default: []any{}},
+		{Name: "period", Type: vault.String}, // 期間目標（DEV-179）：2027、2027-Q1、2027-01；格式由 service 檢查
 	}}
 	sc.ClosedFunc = func(r vault.Record) (bool, time.Time) {
 		if !ended(r) {
@@ -98,6 +99,9 @@ func (m *Module) save(ctx context.Context, g Goal, r vault.Record, by string) (G
 		if old.Criteria != g.Criteria {
 			return nil, platform.Invalid("criteria", "Goal 的驗收條件不能改，要改請另開一個 Goal")
 		}
+		if old.Period != g.Period {
+			return nil, platform.Invalid("period", "期間目標的期間不能改，要改請另開一個")
+		}
 	}
 	b, err := json.Marshal(g)
 	if err != nil {
@@ -109,6 +113,9 @@ func (m *Module) save(ctx context.Context, g Goal, r vault.Record, by string) (G
 	}
 	delete(values, "planbook")
 	delete(values, "updated_at")
+	for _, computed := range []string{"period_kind", "period_current", "period_over"} { // 讀的時候算的，不存
+		delete(values, computed)
+	}
 	for key, at := range map[string]time.Time{"created_at": g.CreatedAt, "confirmed_at": g.ConfirmedAt, "ended_at": g.EndedAt} {
 		if at.IsZero() {
 			delete(values, key)
@@ -133,5 +140,9 @@ func (m *Module) save(ctx context.Context, g Goal, r vault.Record, by string) (G
 	if err != nil {
 		return nil, err
 	}
-	return decode(saved)
+	out, err := decode(saved)
+	if err == nil {
+		annotate(out, m.d.Clock.Now().In(m.loc))
+	}
+	return out, err
 }

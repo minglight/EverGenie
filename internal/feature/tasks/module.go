@@ -83,6 +83,7 @@ type Module struct {
 	task     *task.Module
 	reminder *reminder.Module
 	goal     *goal.Module
+	vault    Vault
 }
 
 // New 建四個子模組；不做事（MOD-N4）。
@@ -91,7 +92,9 @@ func New(d Deps) *Module {
 	t := task.New(task.Deps{Scheduler: d.Timer, Agents: d.Agents, Notify: d.Notify, Bus: d.Bus, Vault: d.Vault, Clock: d.Clock})
 	r := reminder.New(reminder.Deps{Agents: d.Agents, Notify: d.Notify, Scheduler: d.Timer, Bus: d.Bus, Vault: d.Vault, Journal: d.Agents, Clock: d.Clock})
 	j := job.New(job.Deps{Bus: d.Bus, Vault: d.Vault, Timer: d.Timer, Agents: d.Agents, Clock: d.Clock})
-	return &Module{Group: app.NewGroup("tasks", j, t, r, g), job: j, task: t, reminder: r, goal: g}
+	m := &Module{Group: app.NewGroup("tasks", j, t, r, g), job: j, task: t, reminder: r, goal: g, vault: d.Vault}
+	g.SetOpenCounter(m.openCounts) // 期間目標底下沒結束的件數（DEV-179）
+	return m
 }
 
 // SetSessions 接上 session（它要讀這一塊的單與 Goal，所以建在塊之後；在 Start 之前呼叫）：

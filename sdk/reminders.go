@@ -103,6 +103,19 @@ type Reminder struct {
 	UpdatedAt   time.Time `json:"updated_at,omitempty"`
 	ClosedAt    time.Time `json:"closed_at,omitempty"`
 	Archived    bool      `json:"archived"`
+	// 重要、緊急（DEV-179，同任務單）：存檔的值，空＝沒設；PriorityOwner＝主人設過，秘書不能改成別的值。
+	// 到期時間用 due_at，沒有就用 at。
+	Importance    PriorityLevel `json:"importance,omitempty"`
+	Urgency       PriorityLevel `json:"urgency,omitempty"`
+	PriorityOwner bool          `json:"priority_owner,omitempty"`
+	// 下面是伺服器讀的時候算的（不存），意思同 Task 的同名欄位。
+	ImportanceEffective PriorityLevel `json:"importance_effective,omitempty"`
+	ImportanceAuto      bool          `json:"importance_auto,omitempty"`
+	UrgencyEffective    PriorityLevel `json:"urgency_effective,omitempty"`
+	UrgencyAuto         bool          `json:"urgency_auto,omitempty"`
+	PriorityRank        int32         `json:"priority_rank"`
+	PriorityTier        PriorityTier  `json:"priority_tier,omitempty"`
+	StaleDays           int32         `json:"stale_days"`
 }
 
 type RemindersCreateRequest struct {
@@ -119,7 +132,11 @@ type RemindersCreateRequest struct {
 	Difficulty Difficulty `json:"difficulty,omitempty"`
 	// 附件（RMD-23）：`/share/<名字>` 連結（先上傳或 `evergenie share`），要是這台分享資料夾裡真的有的檔。
 	Attachments []string `json:"attachments,omitempty"`
-	By          *Actor   `json:"by,omitempty"`
+	// 重要、緊急（DEV-179）：空＝沒設。Goal：掛哪個 Goal（GOAL-<n>，選填；跟這一期的期間目標有關就掛上去）。
+	Importance PriorityLevel `json:"importance,omitempty"`
+	Urgency    PriorityLevel `json:"urgency,omitempty"`
+	Goal       string        `json:"goal,omitempty"`
+	By         *Actor        `json:"by,omitempty"`
 }
 
 type RemindersCreateResponse struct {
@@ -163,7 +180,10 @@ type RemindersUpdateRequest struct {
 	// 附件（RMD-23）：加在後面（已經有的略過）／從單上拿掉（檔案不刪）。
 	AddAttachments    []string `json:"add_attachments,omitempty"`
 	RemoveAttachments []string `json:"remove_attachments,omitempty"`
-	By                *Actor   `json:"by,omitempty"`
+	// 重要、緊急（DEV-179）：沒給＝不動，空字串＝清掉。主人設過的秘書不能改成別的值。
+	Importance *PriorityLevel `json:"importance,omitempty"`
+	Urgency    *PriorityLevel `json:"urgency,omitempty"`
+	By         *Actor         `json:"by,omitempty"`
 }
 
 type RemindersUpdateResponse struct {

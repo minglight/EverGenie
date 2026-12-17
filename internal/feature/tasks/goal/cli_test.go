@@ -97,7 +97,7 @@ func mustHG(t *testing.T, c *sdk.Client, args ...string) string {
 
 func TestCommandsListsAllGoalCommands(t *testing.T) {
 	var _ map[string]app.Command = Commands()
-	want := []string{"goal propose", "goal show", "goal planbook", "goal list", "goal done", "goal withdraw"}
+	want := []string{"goal propose", "goal show", "goal planbook", "goal list", "goal done", "goal withdraw", "goal add", "goal periods"}
 	got := Commands()
 	if len(got) != len(want) {
 		t.Fatalf("指令數 %d", len(got))

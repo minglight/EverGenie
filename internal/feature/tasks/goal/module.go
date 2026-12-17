@@ -24,9 +24,12 @@ type ProposeSpec struct {
 
 // CreateSpec 是主人在看板直接開 Goal 的內容（D-39）；By 一定要是主人。
 // Agent 是負責的秘書（職位 id 或名字）；空的＝不指定（agent 記成 By）。
+// 期間目標（Period 有值，DEV-179）：驗收條件可以不寫、標題沒給用原話第一行；秘書替主人記要 FromOwner（照抄主人的話）。
 type CreateSpec struct {
 	Title, Text, Criteria string
 	Agent                 string
+	Period                string
+	FromOwner             bool
 	By                    string
 }
 type Goals interface {
@@ -37,6 +40,7 @@ type Goals interface {
 	UpdatePlanbook(context.Context, string, string, string, string) (Goal, error)
 	Done(context.Context, string, string, string) (Goal, error)
 	Withdraw(context.Context, string, string) (Goal, error)
+	Periods(context.Context) (*sdk.GoalsPeriodsResponse, error)
 	Decide(string, string, sdk.ActionClass) (sdk.ActionVerdict, string)
 }
 type VaultStore interface {
@@ -82,6 +86,7 @@ type Module struct {
 	registered bool
 	cancel     context.CancelFunc
 	done       chan struct{}
+	counter    OpenCounter // 期間目標底下沒結束的件數（塊的組裝接，DEV-179）
 }
 
 func defaultPolicy() []sdk.ActionClass {
@@ -206,8 +211,21 @@ func (m *Module) warn(reason string) {
 
 var _ Goals = (*Module)(nil)
 
-// 登記方法（app 的登記介面，實作哪個就登記哪個）：Routes 在 http.go，Commands 在 cli.go；goals 沒有首頁資料、健檢、定時工作。
+// 登記方法（app 的登記介面，實作哪個就登記哪個）：Routes 在 http.go，Commands 在 cli.go；
+// 首頁的「現在這一期的期間目標」由 Board 登記（DEV-179）；goals 沒有健檢、定時工作。
 var (
 	_ app.Module        = (*Module)(nil)
 	_ app.RouteProvider = (*Module)(nil)
+	_ app.BoardProvider = (*Module)(nil)
 )
+
+// Board 登記首頁的 period_goals：現在這一期的年、季、月期間目標與底下沒結束的件數（GOL-18）。
+func (m *Module) Board() []app.BoardPart {
+	return []app.BoardPart{{Key: "period_goals", Load: func(ctx context.Context) (any, error) {
+		r, err := m.Periods(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return r.Current, nil
+	}}}
+}

@@ -17,6 +17,9 @@ import (
 // 交付等主人驗收是「等你」且 proposed 有值（原本的 review）。
 var statuses = []string{"idea", "doing", "waiting_user", "waiting_external", "done", "cancelled"}
 
+// levels 是重要、緊急存檔的值（DEV-179）。
+var levels = []string{"high", "normal", "low"}
+
 // legacyStatuses 是舊的三種狀態：vault 照樣收（舊檔、封存區的單在家的遷移之前也讀得到），
 // 讀進來由 upgradeLegacy 轉成新狀態；API 不收也不回這些值。
 var legacyStatuses = []string{"review", "failed", "shelved"}
@@ -62,7 +65,9 @@ func taskSpec() vault.Spec {
 	sc := vault.Spec{Kind: "task", Path: func(id string) string { return "vault/tasks/" + id + ".md" }, Fields: []vault.Field{
 		{Name: "title", Type: vault.String, Required: true}, {Name: "type", Type: vault.Enum, Required: true, Default: "task", Enum: []string{"task", "ask"}}, {Name: "agent", Type: vault.String}, {Name: "status", Type: vault.Enum, Required: true, Default: "doing", Enum: append(append([]string{}, statuses...), legacyStatuses...)}, {Name: "ask", Type: vault.String, RequiredIf: asking}, {Name: "waiting_since", Type: vault.DateTime, RequiredIf: statusIs("waiting_user", "review")}, {Name: "nudges", Type: vault.Int, Required: true, Default: 0}, {Name: "last_nudged_at", Type: vault.DateTime}, {Name: "result", Type: vault.String, RequiredIf: resulted}, {Name: "verify", Type: vault.Enum, Enum: []string{"verified", "unverifiable"}, RequiredIf: verified}, {Name: "verify_how", Type: vault.String, RequiredIf: verified}, {Name: "proposed", Type: vault.Enum, Enum: []string{"done", "cancelled", "failed"}, RequiredIf: statusIs("review")}, {Name: "review_note", Type: vault.String}, {Name: "accepted_by", Type: vault.String, RequiredIf: accepted}, {Name: "accepted_at", Type: vault.DateTime, RequiredIf: accepted}, {Name: "closed_at", Type: vault.DateTime, RequiredIf: statusIs("done", "failed", "cancelled")}, {Name: "links", Type: vault.List, Default: []string{}}, {Name: "attachments", Type: vault.List}, {Name: "goal", Type: vault.Link, LinkKind: "goal"}, {Name: "engine_session", Type: vault.String},
 		// 驗收條件（法律第 1.4 條，2026-11-01）：送驗收、結單前由 service 要求；之前的舊單沒有。
-		{Name: "criteria", Type: vault.String}, {Name: "criteria_owner", Type: vault.Bool, Default: false}}}
+		{Name: "criteria", Type: vault.String}, {Name: "criteria_owner", Type: vault.Bool, Default: false},
+		// 重要、緊急與到期時間（DEV-179，TSK-31）：都選填，舊單沒有不用遷移；沒寫＝沒設。
+		{Name: "importance", Type: vault.Enum, Enum: levels}, {Name: "urgency", Type: vault.Enum, Enum: levels}, {Name: "priority_owner", Type: vault.Bool}, {Name: "due_at", Type: vault.DateTime}}}
 	sc.ClosedFunc = func(r vault.Record) (bool, time.Time) {
 		s := text(r, "status")
 		if ended(s) {

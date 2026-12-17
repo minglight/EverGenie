@@ -157,3 +157,22 @@ func TestGetOverviewRoute(t *testing.T) {
 		t.Fatalf("其他錯誤：%d %s", w.Code, w.Body.String())
 	}
 }
+
+// DEV-179：tasks 塊登記的 focus（今天先做）與 period_goals（現在這一期的期間目標）填進總覽。
+func TestOverviewFillsFocusAndPeriodGoals(t *testing.T) {
+	m := fixture(
+		app.BoardPart{Key: "focus", Load: func(context.Context) (any, error) {
+			return []sdk.FocusItem{{Kind: sdk.FocusKindTask, ID: "T-1", PriorityTier: sdk.PriorityTierFirst}}, nil
+		}},
+		app.BoardPart{Key: "period_goals", Load: func(context.Context) (any, error) {
+			return &sdk.PeriodGoals{Month: &sdk.PeriodGoal{Goal: &sdk.Goal{ID: "GOAL-1", Period: "2027-01"}, OpenTasks: 2}}, nil
+		}},
+	)
+	got, err := m.Overview(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Focus) != 1 || got.Focus[0].ID != "T-1" || got.PeriodGoals == nil || got.PeriodGoals.Month.OpenTasks != 2 {
+		t.Fatalf("focus／period_goals = %+v %+v", got.Focus, got.PeriodGoals)
+	}
+}

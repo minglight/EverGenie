@@ -3,6 +3,7 @@ package task
 import (
 	"github.com/minglight/evergenie/internal/base/app"
 	"github.com/minglight/evergenie/internal/base/app/cmdline"
+	"github.com/minglight/evergenie/internal/feature/tasks/priority"
 	"github.com/minglight/evergenie/sdk"
 )
 
@@ -11,10 +12,10 @@ import (
 func Commands() map[string]app.Command {
 	return map[string]app.Command{
 		"tasks add": {Usage: "tasks add|set|submit|done|list|get|stale|waiting", Group: cmdline.GroupWork, Run: func(e *cmdline.Env, a []string) error {
-			return cmdline.One(e, a, cmdline.Spec{}, api(e).Create, func(r *sdk.TasksCreateResponse) any { return r.Task })
+			return cmdline.One(e, a, cmdline.Spec{Rename: dueFlag, Help: dueHelp + priority.Rules}, api(e).Create, func(r *sdk.TasksCreateResponse) any { return r.Task })
 		}},
 		"tasks set": {Run: func(e *cmdline.Env, a []string) error {
-			return cmdline.One(e, a, cmdline.Spec{ID: true}, api(e).Update, func(r *sdk.TasksUpdateResponse) any { return r.Task })
+			return cmdline.One(e, a, cmdline.Spec{ID: true, Rename: dueFlag, Help: dueHelp + priority.Rules}, api(e).Update, func(r *sdk.TasksUpdateResponse) any { return r.Task })
 		}},
 		"tasks submit": {Run: func(e *cmdline.Env, a []string) error {
 			return cmdline.One(e, a, cmdline.Spec{ID: true}, api(e).Submit, func(r *sdk.TasksSubmitResponse) any { return r.Task })
@@ -47,5 +48,13 @@ func Commands() map[string]app.Command {
 		}},
 	}
 }
+
+// dueFlag：旗標寫 --due，對到請求的 due_at（DEV-179）。
+var dueFlag = map[string]string{"due": "due_at"}
+
+// dueHelp 是 --due 的寫法（接在重要緊急的規則前面）。
+const dueHelp = `到期時間 --due：YYYY-MM-DD（當天 23:59，家的時區）或 "YYYY-MM-DD HH:MM"；--due "" 清掉。主人、秘書都能改。
+
+`
 
 func api(e *cmdline.Env) sdk.TasksAPI { return sdk.NewTasksClient(e.Client) }

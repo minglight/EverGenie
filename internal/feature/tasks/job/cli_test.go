@@ -137,6 +137,12 @@ func TestJobsCLIRoundTrip(t *testing.T) {
 	if got := s.jobs["code/reflect"]; !reflect.DeepEqual(got.Cron, []string{"40 20 * * *"}) || !got.Silent || got.Enabled {
 		t.Fatalf("reflect 範本：%+v", got)
 	}
+	// period-goals（DEV-179）：每月 1 號早上，要回顧上一期、照抄主人的話記期間目標；樣板本身不預設啟用（要主人或秘書自己加）。
+	mustRun(t, c, "jobs", "add", "life/period-goals", "--template", "period-goals")
+	if got := s.jobs["life/period-goals"]; !reflect.DeepEqual(got.Cron, []string{"0 9 1 * *"}) || got.Name != "期間目標" || got.Catchup != "once" ||
+		!strings.Contains(got.Body, "goal periods") || !strings.Contains(got.Body, "--from_owner") || !strings.Contains(got.Body, "goal done") {
+		t.Fatalf("period-goals 範本：%+v", got)
+	}
 	for _, bad := range [][]string{
 		{"jobs", "add", "work/x", "--file", file},                    // 沒有時間
 		{"jobs", "add", "work/x", "--cron", "0 9 * * *"},             // 沒有內文

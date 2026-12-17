@@ -302,6 +302,9 @@ func (c *goalsClient) Done(ctx context.Context, req *GoalsDoneRequest) (*GoalsDo
 func (c *goalsClient) Withdraw(ctx context.Context, req *GoalsWithdrawRequest) (*GoalsWithdrawResponse, error) {
 	return Invoke[GoalsWithdrawRequest, GoalsWithdrawResponse](ctx, c.c, "/api/goals/withdraw", req)
 }
+func (c *goalsClient) Periods(ctx context.Context, req *GoalsPeriodsRequest) (*GoalsPeriodsResponse, error) {
+	return Invoke[GoalsPeriodsRequest, GoalsPeriodsResponse](ctx, c.c, "/api/goals/periods", req)
+}
 
 func (c *engineHostClient) CheckAction(ctx context.Context, req *EngineHostCheckActionRequest) (*EngineHostCheckActionResponse, error) {
 	return Invoke[EngineHostCheckActionRequest, EngineHostCheckActionResponse](ctx, c.c, "/api/engine_host/check_action", req)

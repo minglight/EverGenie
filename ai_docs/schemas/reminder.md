@@ -32,6 +32,9 @@ Status: DRAFT — 設計 2026-10-23（P0-S5），pending author review. 共通�
 | `sent_at` | datetime | 否 | — | 最近一次送出的時間 |
 | `closed_at` | datetime | 結案時必填 | — | `done`／`cancelled` |
 | `goal` | link | 否 | — | 最多一個，指向 `goals/GOAL-<n>`（D-25；原本的 `group`）；只要求存在，不必是 `active` |
+| `importance` | enum | 否 | —（沒設） | 重要：`high`、`normal`、`low`（DEV-179，RMD-27）；沒寫＝沒設。規則同任務單（`schemas/task.md`「重要與緊急」） |
+| `urgency` | enum | 否 | —（沒設） | 緊急：同上；通常不用設，照待辦的時間自動往上算 |
+| `priority_owner` | bool | 否 | `false` | 重要／緊急是主人設的；規則同任務單 |
 | `attachments` | list of string | 否 | `[]` | 附件：`/share/<名字>` 連結，規則同任務單（D-61、RMD-23） |
 
 `follow`：
@@ -56,6 +59,15 @@ Status: DRAFT — 設計 2026-10-23（P0-S5），pending author review. 共通�
 | `cancelled` | 取消 | |
 
 內文：描述（Markdown，例如「預估 0.3 小時」、要帶的東西、討論想聊什麼；看板與 `reminders set --body` 可以改，RMD-23）。附件不放內文，記在 `attachments`（舊資料內文裡的圖片連結照樣顯示）。
+
+## 重要與緊急（DEV-179）
+規則、算出來的欄位（`importance_effective`、`importance_auto`、`urgency_effective`、`urgency_auto`、`priority_rank`、`priority_tier`、`stale_days`）跟任務單一樣（`schemas/task.md`「重要與緊急」），差別只有：
+- 到期時間用 `due_at`（被延後前原本該做的時間），沒有就用 `at`；待辦不另外存到期時間。
+- 結束＝`done`、`cancelled`；`shelved`（擱置）也當結束，不給標籤、不算沉下去。
+- `stale_days` 只算 `todo`、`doing`。
+- `reminders.create` 可以帶 `goal`（以前只有 `update` 能掛）。
+
+舊待辦沒有這幾欄，讀起來就是沒設，不用遷移。
 
 ## 連結
 | 方向 | 欄位 | 指向 | 規則 |

@@ -19,6 +19,7 @@ type Spec struct {
 	Skip   []string          // 不開旗標的 JSON 欄位名
 	Rename map[string]string // 旗標名 → JSON 欄位名（例外：--grant → grants）
 	Split  map[string]string // JSON 欄位名 → 一個值裡的分隔字元（例：options 以 | 切開）
+	Help   string            // 接在 --help 旗標清單後面的說明（例：欄位怎麼填的規則）；空就不加
 }
 
 // Parsed 是解析完的請求與命令列上有給的旗標（JSON 欄位名）。
@@ -305,6 +306,9 @@ func flagHelp(cmd string, v reflect.Value, fields map[string]reflect.Value, orde
 		b.WriteString("\n")
 	}
 	b.WriteString("必填的欄位由服務檢查，缺了會說是哪一個。\n")
+	if s.Help != "" {
+		b.WriteString("\n" + strings.TrimRight(s.Help, "\n") + "\n")
+	}
 	return b.String()
 }
 

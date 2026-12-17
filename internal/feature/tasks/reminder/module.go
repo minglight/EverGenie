@@ -11,6 +11,7 @@ import (
 	"github.com/minglight/evergenie/internal/base/app"
 	"github.com/minglight/evergenie/internal/base/platform"
 	"github.com/minglight/evergenie/internal/base/vault"
+	"github.com/minglight/evergenie/internal/feature/tasks/priority"
 	"github.com/minglight/evergenie/sdk"
 )
 
@@ -136,7 +137,7 @@ var (
 )
 
 // Board 登記首頁要的資料段：今天的待辦（總覽的 today_reminders）。前幾天就到期、還沒做完的排在最前面
-// （舊的在前），後面是今天的（依時間）；不然逾期的事在首頁看不到（RMD-18）。
+// （舊的在前），後面是今天的（依時間）；不然逾期的事在首頁看不到（RMD-18）。最後照 priority_rank 穩定排序（RMD-27）。
 func (m *Module) Board() []app.BoardPart {
 	return []app.BoardPart{{Key: "today_reminders", Load: func(ctx context.Context) (any, error) {
 		today, err := m.List(ctx, &sdk.RemindersListRequest{Query: sdk.ReminderQueryToday})
@@ -160,6 +161,8 @@ func (m *Module) Board() []app.BoardPart {
 		}
 		sort.SliceStable(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
 		sort.SliceStable(todayRows, func(i, j int) bool { return todayRows[i].At.Before(todayRows[j].At) })
-		return append(out, todayRows...), nil
+		all := append(out, todayRows...)
+		priority.SortReminders(all) // DEV-179：照 priority_rank 穩定排序，同 rank 保持上面的順序
+		return all, nil
 	}}}
 }

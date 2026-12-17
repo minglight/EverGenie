@@ -45,7 +45,7 @@ func (s *service) Create(ctx context.Context, req *sdk.GoalsCreateRequest) (*sdk
 	if err != nil {
 		return nil, s.fail(err)
 	}
-	g, err := s.m.Create(ctx, CreateSpec{Title: req.Title, Text: req.Text, Criteria: req.Criteria, Agent: req.Agent, By: name})
+	g, err := s.m.Create(ctx, CreateSpec{Title: req.Title, Text: req.Text, Criteria: req.Criteria, Agent: req.Agent, Period: req.Period, FromOwner: req.FromOwner, By: name})
 	if err != nil {
 		return nil, s.fail(err)
 	}
@@ -102,6 +102,14 @@ func (s *service) Withdraw(ctx context.Context, req *sdk.GoalsWithdrawRequest) (
 		return nil, s.fail(err)
 	}
 	return &sdk.GoalsWithdrawResponse{Goal: g}, nil
+}
+
+func (s *service) Periods(ctx context.Context, req *sdk.GoalsPeriodsRequest) (*sdk.GoalsPeriodsResponse, error) {
+	out, err := s.m.Periods(ctx)
+	if err != nil {
+		return nil, s.fail(err)
+	}
+	return out, nil
 }
 
 func values[T any](in []*T) []T {

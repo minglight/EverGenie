@@ -15,9 +15,18 @@ import (
 // 指令行程只是 client，不建 Module、不啟動任何東西，只用 sdk 的 client 打 API（CLI-1）。
 func Commands() map[string]app.Command {
 	return map[string]app.Command{
-		"goal propose": {Usage: "goal propose|show|list|planbook|done|withdraw", Group: cmdline.GroupWork, Run: func(e *cmdline.Env, a []string) error {
+		"goal propose": {Usage: "goal propose|add|periods|show|list|planbook|done|withdraw", Group: cmdline.GroupWork, Run: func(e *cmdline.Env, a []string) error {
 			return cmdline.One(e, a, cmdline.Spec{}, api(e).Propose,
 				func(r *sdk.GoalsProposeResponse) any { return r.Goal })
+		}},
+		// 期間目標（DEV-179）：goal add --period 2027-01 --text …；秘書替主人記加 --from_owner。
+		"goal add": {Run: func(e *cmdline.Env, a []string) error {
+			return cmdline.One(e, a, cmdline.Spec{Help: periodHelp}, api(e).Create,
+				func(r *sdk.GoalsCreateResponse) any { return r.Goal })
+		}},
+		"goal periods": {Run: func(e *cmdline.Env, a []string) error {
+			return cmdline.One(e, a, cmdline.Spec{Help: "列出現在的年、季、月期間目標（current）與各自底下沒結束的任務單、待辦數，\n加上期間過了還沒結的（overdue：月初問主人做到了沒）。\n"}, api(e).Periods,
+				func(r *sdk.GoalsPeriodsResponse) any { return r })
 		}},
 		"goal show":     {Run: show},
 		"goal planbook": {Run: planbook},
@@ -35,6 +44,13 @@ func Commands() map[string]app.Command {
 }
 
 func api(e *cmdline.Env) sdk.GoalsAPI { return sdk.NewGoalsClient(e.Client) }
+
+// periodHelp 是 goal add --help 的說明（DEV-179）。
+const periodHelp = `期間目標：--period 2027（年）、2027-Q1（季）、2027-01（月），--text 寫主人的原話（一句話就好）；
+標題沒給用原話第一行，驗收條件可以不寫。同一期只能有一個進行中的，要換先結束（goal done）或請主人撤回舊的。
+秘書替主人記：照抄主人在對話裡說的原話並加 --from_owner，直接生效、不帶 --criteria；主人沒說過的不要自己定。
+一般的 Goal（不帶 --period）只有主人能直接開，秘書用 goal propose。
+`
 
 // show 印 Goal 的原文、狀態與 Planbook 三段純文字。
 func show(e *cmdline.Env, a []string) error {

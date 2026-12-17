@@ -46,6 +46,24 @@ const (
 	TaskStatusCancelled       TaskStatus = "cancelled" // 不做了（原本的無法完成、擱置、取消；原因寫在 result）
 )
 
+// PriorityLevel 是重要、緊急的三段（DEV-179）：高、中、低。存檔的欄位空字串＝沒設（跟「中」分開：沒設的才會被自動規則影響）。
+type PriorityLevel string
+
+const (
+	PriorityLevelHigh   PriorityLevel = "high"
+	PriorityLevelNormal PriorityLevel = "normal"
+	PriorityLevelLow    PriorityLevel = "low"
+)
+
+// PriorityTier 是看板的分級標籤（DEV-179，伺服器算、不存）：先做（重要高＋緊急高）、重要（只有重要高）、緊急（只有緊急高）；空字串＝沒有標籤。
+type PriorityTier string
+
+const (
+	PriorityTierFirst     PriorityTier = "first"
+	PriorityTierImportant PriorityTier = "important"
+	PriorityTierUrgent    PriorityTier = "urgent"
+)
+
 type Verify string
 
 const (
@@ -86,6 +104,24 @@ type Task struct {
 	UpdatedAt     time.Time `json:"updated_at,omitempty"`
 	ClosedAt      time.Time `json:"closed_at,omitempty"`
 	Archived      bool      `json:"archived"`
+	// 重要、緊急（DEV-179）：存檔的值，空＝沒設。PriorityOwner＝主人設過，秘書不能改成別的值；主人清掉兩個就回 false。
+	Importance    PriorityLevel `json:"importance,omitempty"`
+	Urgency       PriorityLevel `json:"urgency,omitempty"`
+	PriorityOwner bool          `json:"priority_owner,omitempty"`
+	// 到期時間（選填）：照它自動算緊急（24 小時內＝高、7 天內＝中，只往上調）。
+	DueAt time.Time `json:"due_at,omitempty"`
+	// 下面是伺服器讀的時候算的重要緊急（DEV-179，不存檔；看板直接用，不自己重算；待辦有同一組）。
+	// 實際的重要：有設用設的；沒設、掛在現在這一期的期間目標算高（ImportanceAuto＝true）；其他算中。
+	ImportanceEffective PriorityLevel `json:"importance_effective,omitempty"`
+	ImportanceAuto      bool          `json:"importance_auto,omitempty"`
+	// 實際的緊急：手動設的（沒設當中）跟照到期時間算的取高的；UrgencyAuto＝到期時間拉上來的。結束的不照到期算。
+	UrgencyEffective PriorityLevel `json:"urgency_effective,omitempty"`
+	UrgencyAuto      bool          `json:"urgency_auto,omitempty"`
+	// 排序用：越小越前（分數＝重要＋緊急，高 2、中 1、低 0；分數高在前，同分重要高在前）；跨台比也成立。
+	PriorityRank int32        `json:"priority_rank"`
+	PriorityTier PriorityTier `json:"priority_tier,omitempty"` // 結束的沒有標籤
+	// 重要的事沉下去：實際重要是高、沒有到期時間、還沒結束、updated_at 距今滿門檻（預設 7 天）→ 放了幾天；否則 0。
+	StaleDays int32 `json:"stale_days"`
 }
 
 type TasksCreateRequest struct {
@@ -104,8 +140,13 @@ type TasksCreateRequest struct {
 	// 驗收條件：秘書開一般任務一定要寫；主人開單可以不寫（接單的秘書送出前補上，那條算秘書寫的）。
 	Criteria string `json:"criteria,omitempty"`
 	// 秘書照抄主人說的驗收條件時設 true（主人開單時一律算主人的，不用設）。
-	CriteriaFromOwner bool   `json:"criteria_from_owner,omitempty"`
-	By                *Actor `json:"by,omitempty"`
+	CriteriaFromOwner bool `json:"criteria_from_owner,omitempty"`
+	// 重要、緊急（DEV-179）：空＝沒設；主人設的秘書之後不能改。
+	Importance PriorityLevel `json:"importance,omitempty"`
+	Urgency    PriorityLevel `json:"urgency,omitempty"`
+	// 到期時間：YYYY-MM-DD（當天 23:59，家的時區）、YYYY-MM-DD HH:MM 或 RFC3339；空＝沒有。
+	DueAt string `json:"due_at,omitempty"`
+	By    *Actor `json:"by,omitempty"`
 }
 
 type TasksCreateResponse struct {
@@ -154,7 +195,12 @@ type TasksUpdateRequest struct {
 	// 改驗收條件：主人改的算主人的；秘書改的算秘書的，除非同時給 criteria_from_owner（照抄主人的話）。
 	Criteria          *string `json:"criteria,omitempty"`
 	CriteriaFromOwner bool    `json:"criteria_from_owner,omitempty"`
-	By                *Actor  `json:"by,omitempty"`
+	// 重要、緊急（DEV-179）：沒給＝不動，空字串＝清掉（回到沒設）。主人設過的秘書不能改成別的值。
+	Importance *PriorityLevel `json:"importance,omitempty"`
+	Urgency    *PriorityLevel `json:"urgency,omitempty"`
+	// 到期時間：寫法同 TasksCreateRequest.due_at；空字串＝清掉。主人、秘書都能改。
+	DueAt *string `json:"due_at,omitempty"`
+	By    *Actor  `json:"by,omitempty"`
 }
 
 type TasksUpdateResponse struct {

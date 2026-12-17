@@ -631,6 +631,19 @@ ExtensionPoint.ID string id,omitempty
 ExtensionPoint.Kind sdk.ExtensionKind kind,omitempty
 ExtensionPoint.OwnerOnly bool owner_only,omitempty
 ExtensionPoint.Package string package,omitempty
+FocusItem struct
+FocusItem.Agent string agent,omitempty
+FocusItem.DueAt time.Time due_at,omitempty
+FocusItem.Goal string goal,omitempty
+FocusItem.GoalTitle string goal_title,omitempty
+FocusItem.ID string id,omitempty
+FocusItem.Kind sdk.FocusKind kind,omitempty
+FocusItem.PriorityRank int32 priority_rank
+FocusItem.PriorityTier sdk.PriorityTier priority_tier,omitempty
+FocusItem.StaleDays int32 stale_days
+FocusItem.Status string status,omitempty
+FocusItem.Title string title,omitempty
+FocusKind string
 Follow string
 ForkInfo struct
 ForkInfo.BaseVersion string base_version,omitempty
@@ -647,6 +660,10 @@ Goal.EndedAt time.Time ended_at,omitempty
 Goal.EndedBy string ended_by,omitempty
 Goal.ID string id,omitempty
 Goal.Notice string notice,omitempty
+Goal.Period string period,omitempty
+Goal.PeriodCurrent bool period_current,omitempty
+Goal.PeriodKind sdk.PeriodKind period_kind,omitempty
+Goal.PeriodOver bool period_over,omitempty
 Goal.Planbook string planbook,omitempty
 Goal.PlanbookLog []sdk.PlanbookEntry planbook_log,omitempty
 Goal.State sdk.GoalState state,omitempty
@@ -659,6 +676,8 @@ GoalsCreateRequest struct
 GoalsCreateRequest.Agent string agent,omitempty
 GoalsCreateRequest.By *sdk.Actor by,omitempty
 GoalsCreateRequest.Criteria string criteria,omitempty
+GoalsCreateRequest.FromOwner bool from_owner,omitempty
+GoalsCreateRequest.Period string period,omitempty
 GoalsCreateRequest.Text string text,omitempty
 GoalsCreateRequest.Title string title,omitempty
 GoalsCreateResponse struct
@@ -677,6 +696,10 @@ GoalsListRequest struct
 GoalsListRequest.States []sdk.GoalState states,omitempty
 GoalsListResponse struct
 GoalsListResponse.Goals []sdk.Goal goals,omitempty
+GoalsPeriodsRequest struct
+GoalsPeriodsResponse struct
+GoalsPeriodsResponse.Current *sdk.PeriodGoals current,omitempty
+GoalsPeriodsResponse.Overdue []sdk.Goal overdue,omitempty
 GoalsProposeRequest struct
 GoalsProposeRequest.Agent string agent,omitempty
 GoalsProposeRequest.By *sdk.Actor by,omitempty
@@ -1290,6 +1313,15 @@ Pending.Since time.Time since,omitempty
 Pending.Summary string summary,omitempty
 Pending.Tool string tool,omitempty
 PendingKind string
+PeriodGoal struct
+PeriodGoal.Goal *sdk.Goal goal,omitempty
+PeriodGoal.OpenReminders int32 open_reminders
+PeriodGoal.OpenTasks int32 open_tasks
+PeriodGoals struct
+PeriodGoals.Month *sdk.PeriodGoal month,omitempty
+PeriodGoals.Quarter *sdk.PeriodGoal quarter,omitempty
+PeriodGoals.Year *sdk.PeriodGoal year,omitempty
+PeriodKind string
 PermissionLevel string
 PermissionMode string
 PermissionPolicy struct
@@ -1555,6 +1587,8 @@ PreflightCheck.Login []string login,omitempty
 PreflightCheck.LoginHint []string login_hint,omitempty
 PreflightCheck.Name string name,omitempty
 PreflightCheck.Ok bool ok
+PriorityLevel string
+PriorityTier string
 Proposed string
 Question struct
 Question.AllowFreeText bool allow_free_text
@@ -1592,13 +1626,23 @@ Reminder.DueAt time.Time due_at,omitempty
 Reminder.Follow sdk.Follow follow,omitempty
 Reminder.Goal string goal,omitempty
 Reminder.ID string id,omitempty
+Reminder.Importance sdk.PriorityLevel importance,omitempty
+Reminder.ImportanceAuto bool importance_auto,omitempty
+Reminder.ImportanceEffective sdk.PriorityLevel importance_effective,omitempty
 Reminder.Owner string owner,omitempty
 Reminder.Points int32 points
+Reminder.PriorityOwner bool priority_owner,omitempty
+Reminder.PriorityRank int32 priority_rank
+Reminder.PriorityTier sdk.PriorityTier priority_tier,omitempty
 Reminder.Room string room,omitempty
 Reminder.SentAt time.Time sent_at,omitempty
 Reminder.Source string source,omitempty
+Reminder.StaleDays int32 stale_days
 Reminder.Status sdk.ReminderStatus status,omitempty
 Reminder.UpdatedAt time.Time updated_at,omitempty
+Reminder.Urgency sdk.PriorityLevel urgency,omitempty
+Reminder.UrgencyAuto bool urgency_auto,omitempty
+Reminder.UrgencyEffective sdk.PriorityLevel urgency_effective,omitempty
 ReminderQuery string
 ReminderStatus string
 RemindersCancelRequest struct
@@ -1616,9 +1660,12 @@ RemindersCreateRequest.Content string content,omitempty
 RemindersCreateRequest.Cycle sdk.Cycle cycle,omitempty
 RemindersCreateRequest.Difficulty sdk.Difficulty difficulty,omitempty
 RemindersCreateRequest.Follow sdk.Follow follow,omitempty
+RemindersCreateRequest.Goal string goal,omitempty
+RemindersCreateRequest.Importance sdk.PriorityLevel importance,omitempty
 RemindersCreateRequest.Owner string owner,omitempty
 RemindersCreateRequest.Room string room,omitempty
 RemindersCreateRequest.Source string source,omitempty
+RemindersCreateRequest.Urgency sdk.PriorityLevel urgency,omitempty
 RemindersCreateResponse struct
 RemindersCreateResponse.Reminder *sdk.Reminder reminder,omitempty
 RemindersDoingRequest struct
@@ -1662,9 +1709,11 @@ RemindersUpdateRequest.Difficulty *sdk.Difficulty difficulty,omitempty
 RemindersUpdateRequest.Follow *sdk.Follow follow,omitempty
 RemindersUpdateRequest.Goal *string goal,omitempty
 RemindersUpdateRequest.ID string id,omitempty
+RemindersUpdateRequest.Importance *sdk.PriorityLevel importance,omitempty
 RemindersUpdateRequest.Owner *string owner,omitempty
 RemindersUpdateRequest.RemoveAttachments []string remove_attachments,omitempty
 RemindersUpdateRequest.Room *string room,omitempty
+RemindersUpdateRequest.Urgency *sdk.PriorityLevel urgency,omitempty
 RemindersUpdateResponse struct
 RemindersUpdateResponse.Reminder *sdk.Reminder reminder,omitempty
 RemoteAccess struct
@@ -2087,19 +2136,30 @@ Task.ClosedAt time.Time closed_at,omitempty
 Task.CreatedAt time.Time created_at,omitempty
 Task.Criteria string criteria,omitempty
 Task.CriteriaOwner bool criteria_owner,omitempty
+Task.DueAt time.Time due_at,omitempty
 Task.EngineSession string engine_session,omitempty
 Task.Goal string goal,omitempty
 Task.ID string id,omitempty
+Task.Importance sdk.PriorityLevel importance,omitempty
+Task.ImportanceAuto bool importance_auto,omitempty
+Task.ImportanceEffective sdk.PriorityLevel importance_effective,omitempty
 Task.LastNudgedAt time.Time last_nudged_at,omitempty
 Task.Links []string links,omitempty
 Task.Nudges int32 nudges
+Task.PriorityOwner bool priority_owner,omitempty
+Task.PriorityRank int32 priority_rank
+Task.PriorityTier sdk.PriorityTier priority_tier,omitempty
 Task.Proposed sdk.TaskStatus proposed,omitempty
 Task.Result string result,omitempty
 Task.ReviewNote string review_note,omitempty
+Task.StaleDays int32 stale_days
 Task.Status sdk.TaskStatus status,omitempty
 Task.Title string title,omitempty
 Task.Type sdk.TaskType type,omitempty
 Task.UpdatedAt time.Time updated_at,omitempty
+Task.Urgency sdk.PriorityLevel urgency,omitempty
+Task.UrgencyAuto bool urgency_auto,omitempty
+Task.UrgencyEffective sdk.PriorityLevel urgency_effective,omitempty
 Task.Verify sdk.Verify verify,omitempty
 Task.VerifyHow string verify_how,omitempty
 Task.WaitingSince time.Time waiting_since,omitempty
@@ -2138,11 +2198,14 @@ TasksCreateRequest.Body string body,omitempty
 TasksCreateRequest.By *sdk.Actor by,omitempty
 TasksCreateRequest.Criteria string criteria,omitempty
 TasksCreateRequest.CriteriaFromOwner bool criteria_from_owner,omitempty
+TasksCreateRequest.DueAt string due_at,omitempty
 TasksCreateRequest.Goal string goal,omitempty
+TasksCreateRequest.Importance sdk.PriorityLevel importance,omitempty
 TasksCreateRequest.Result string result,omitempty
 TasksCreateRequest.Status sdk.TaskStatus status,omitempty
 TasksCreateRequest.Title string title,omitempty
 TasksCreateRequest.Type sdk.TaskType type,omitempty
+TasksCreateRequest.Urgency sdk.PriorityLevel urgency,omitempty
 TasksCreateRequest.Verify sdk.Verify verify,omitempty
 TasksCreateRequest.VerifyHow string verify_how,omitempty
 TasksCreateResponse struct
@@ -2194,14 +2257,17 @@ TasksUpdateRequest.Body *string body,omitempty
 TasksUpdateRequest.By *sdk.Actor by,omitempty
 TasksUpdateRequest.Criteria *string criteria,omitempty
 TasksUpdateRequest.CriteriaFromOwner bool criteria_from_owner,omitempty
+TasksUpdateRequest.DueAt *string due_at,omitempty
 TasksUpdateRequest.EngineSession *string engine_session,omitempty
 TasksUpdateRequest.Goal *string goal,omitempty
 TasksUpdateRequest.ID string id,omitempty
+TasksUpdateRequest.Importance *sdk.PriorityLevel importance,omitempty
 TasksUpdateRequest.RemoveAttachments []string remove_attachments,omitempty
 TasksUpdateRequest.Result *string result,omitempty
 TasksUpdateRequest.Status *sdk.TaskStatus status,omitempty
 TasksUpdateRequest.Title *string title,omitempty
 TasksUpdateRequest.Type *sdk.TaskType type,omitempty
+TasksUpdateRequest.Urgency *sdk.PriorityLevel urgency,omitempty
 TasksUpdateResponse struct
 TasksUpdateResponse.Task *sdk.Task task,omitempty
 TasksWaitingRequest struct
@@ -2380,6 +2446,8 @@ WebGetMenuResponse.Menu *sdk.Menu menu,omitempty
 WebGetOverviewRequest struct
 WebGetOverviewResponse struct
 WebGetOverviewResponse.Approvals []sdk.Notification approvals,omitempty
+WebGetOverviewResponse.Focus []sdk.FocusItem focus,omitempty
+WebGetOverviewResponse.PeriodGoals *sdk.PeriodGoals period_goals,omitempty
 WebGetOverviewResponse.TodayReminders []sdk.Reminder today_reminders,omitempty
 WebGetOverviewResponse.Unread int32 unread
 WebGetOverviewResponse.WaitingTasks []sdk.WaitingTask waiting_tasks,omitempty
@@ -2599,6 +2667,8 @@ enum.ErrorCodeUnavailable unavailable
 enum.ExtensionKindPageSlot page_slot
 enum.ExtensionKindPromptAppend prompt_append
 enum.ExtensionKindSetting setting
+enum.FocusKindReminder reminder
+enum.FocusKindTask task
 enum.FollowCheck check
 enum.FollowConfirm confirm
 enum.FollowDiscuss discuss
@@ -2663,6 +2733,9 @@ enum.PackageStateRunning running
 enum.PackageStateStopped stopped
 enum.PendingKindPermission permission
 enum.PendingKindQuestion question
+enum.PeriodKindMonth month
+enum.PeriodKindQuarter quarter
+enum.PeriodKindYear year
 enum.PermissionLevelFull full
 enum.PermissionLevelReadOnly readonly
 enum.PermissionLevelStandard standard
@@ -2677,6 +2750,12 @@ enum.PolicyStatusFailed failed
 enum.PolicyStatusPending pending
 enum.PolicyStatusRejected rejected
 enum.PolicyStatusRevoked revoked
+enum.PriorityLevelHigh high
+enum.PriorityLevelLow low
+enum.PriorityLevelNormal normal
+enum.PriorityTierFirst first
+enum.PriorityTierImportant important
+enum.PriorityTierUrgent urgent
 enum.ProductName evergenie
 enum.ReceiveWithin 3s
 enum.ReminderQueryDoneYesterday done_yesterday

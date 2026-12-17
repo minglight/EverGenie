@@ -36,6 +36,10 @@ Status: DRAFT — 設計 2026-10-23（P0-S5），pending author review. 共通�
 | `attachments` | list of string | 否 | `[]` | 附件：`/share/<名字>` 連結（檔案在 `<家>/runtime/share/`，要真的存在；D-61、TSK-28）；拿掉只改這裡、不刪檔 |
 | `engine_session` | string | 否 | — | 這張單的工作 session 在引擎那邊的 session id（D-33）：關掉後用引擎的接續指令接回；第一次開工作 session 時由核心記，狀態檔丟了也靠它接回（REQ-217、REQ-219） |
 | `goal` | link | 否 | — | 最多一個，指向 `goals/GOAL-<n>`（D-25；原本的 `group`，2026-10-25 改名）。只要求那個 Goal 存在，不必是 `active`、不需主人確認 |
+| `importance` | enum | 否 | —（沒設） | 重要：`high`、`normal`、`low`（DEV-179）；沒寫＝沒設，跟 `normal` 不一樣（沒設才會因掛在現在這一期的期間目標算高）。規則見「重要與緊急」 |
+| `urgency` | enum | 否 | —（沒設） | 緊急：同上三值；通常不用設，有到期時間會自動往上算 |
+| `priority_owner` | bool | 否 | `false` | 重要／緊急是主人設的：主人設了任一個就是 true、兩個都清掉回 false；true 時整筆鎖住：主人設過任一個，兩欄秘書都不能改成不同的值，回 `FORBIDDEN`「這筆的重要／緊急是主人設的，要改先問主人」（寫同值放行）。沒設過的不寫這一欄 |
+| `due_at` | datetime | 否 | — | 到期時間（DEV-179）：CLI `--due YYYY-MM-DD`（家的時區當天 23:59）或 `"YYYY-MM-DD HH:MM"`，API 收字串（另收 RFC3339），空字串清掉；主人、秘書都能改，不受 `priority_owner` 限制 |
 
 `status` 的值（2026-11-01 從九種收成六種，D-42）：
 
@@ -60,6 +64,26 @@ Status: DRAFT — 設計 2026-10-23（P0-S5），pending author review. 共通�
 | 任何人 | 結束的單（`done`／`cancelled`）不能再改狀態 |
 
 內文：自由 Markdown（需求補充）。附件不放內文，記在 `attachments`（D-61；舊單內文裡的圖片連結照樣顯示）。
+
+## 重要與緊急（DEV-179）
+- **重要**＝做不做、做得好不好影響多大：高＝跟這一期的目標有關，或影響健康、家人、收入、對外的承諾；沒做會有實際損失。中（預設）＝該做、有價值，晚一點或做得普通損失不大。低＝做了比較好，不做也沒關係。
+- **緊急**＝多快要處理，通常不用設：有到期日的會自動算（24 小時內＝高、7 天內＝中，只往上調）。沒有到期日但有人或系統正在等、正在壞，才手動設高；確定可以慢慢來設低。
+- **誰設**：主人隨時可以改；秘書開單、記待辦時照上面判斷重要，知道期限就填到期日，拿不準留著不設；主人設過的秘書不改。
+
+這三段跟 CLI `tasks add --help`、`reminders add --help`（`priority.Rules`）與看板的說明一致，改一處三處一起改。
+
+讀的時候算、不存的欄位（API 的單筆與清單都帶，DEV-179，TSK-32）：
+| 欄位 | 說明 |
+|---|---|
+| `importance_effective` | 有設照設的；沒設而且掛在現在這一期的期間目標（年、季、月，`period_current`）算 `high`（`importance_auto: true`）；其他 `normal` |
+| `urgency_effective` | 手動值（沒設當 `normal`）與照到期算的取高的：到期 已過或 24 小時內 `high`、7 天內 `normal`；結束的不照到期算。到期拉高了 `urgency_auto: true` |
+| `priority_rank` | 整數、小的在前：分數（重要＋緊急，高 2、中 1、低 0）高的在前，同分重要高的在前（0～14） |
+| `priority_tier` | 還沒結束的才有：`first`（重要高＋緊急高）、`important`、`urgent`；其他空 |
+| `stale_days` | 重要高、沒有到期時間、還沒結束、狀態是待做、進行中、等你、等外部，`updated_at` 到現在滿 `settings/notify.toml` 的 `tasks.important_stale_days`（預設 7）天：回幾天；其他 0 |
+
+清單的預設順序不變（照舊）；看板要照重要緊急排就用 `priority_rank`。
+
+舊單沒有這幾欄，讀起來就是沒設，不用遷移。
 
 ## 連結
 | 方向 | 欄位 | 指向 | 規則 |

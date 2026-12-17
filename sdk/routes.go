@@ -25,6 +25,7 @@ var Routes = []Route{
 	{Service: "goals", Method: "update_planbook", Path: "/api/goals/update_planbook", Request: "GoalsUpdatePlanbookRequest", Response: "GoalsUpdatePlanbookResponse"},
 	{Service: "goals", Method: "done", Path: "/api/goals/done", Request: "GoalsDoneRequest", Response: "GoalsDoneResponse"},
 	{Service: "goals", Method: "withdraw", Path: "/api/goals/withdraw", Request: "GoalsWithdrawRequest", Response: "GoalsWithdrawResponse"},
+	{Service: "goals", Method: "periods", Path: "/api/goals/periods", Request: "GoalsPeriodsRequest", Response: "GoalsPeriodsResponse"},
 
 	{Service: "tasks", Method: "waiting", Path: "/api/tasks/waiting", Request: "TasksWaitingRequest", Response: "TasksWaitingResponse", Stream: false},
 	{Service: "tasks", Method: "stale", Path: "/api/tasks/stale", Request: "TasksStaleRequest", Response: "TasksStaleResponse", Stream: false},

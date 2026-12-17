@@ -3,6 +3,7 @@ package reminder
 import (
 	"github.com/minglight/evergenie/internal/base/app"
 	"github.com/minglight/evergenie/internal/base/app/cmdline"
+	"github.com/minglight/evergenie/internal/feature/tasks/priority"
 	"github.com/minglight/evergenie/sdk"
 )
 
@@ -12,10 +13,10 @@ import (
 func Commands() map[string]app.Command {
 	return map[string]app.Command{
 		"reminders add": {Usage: "reminders add|set|snooze|done|doing|cancel|list|get", Group: cmdline.GroupWork, Run: func(e *cmdline.Env, a []string) error {
-			return cmdline.One(e, a, cmdline.Spec{}, api(e).Create, func(r *sdk.RemindersCreateResponse) any { return r.Reminder })
+			return cmdline.One(e, a, cmdline.Spec{Help: priority.Rules + reminderDueHelp}, api(e).Create, func(r *sdk.RemindersCreateResponse) any { return r.Reminder })
 		}},
 		"reminders set": {Run: func(e *cmdline.Env, a []string) error {
-			return cmdline.One(e, a, cmdline.Spec{ID: true}, api(e).Update, func(r *sdk.RemindersUpdateResponse) any { return r.Reminder })
+			return cmdline.One(e, a, cmdline.Spec{ID: true, Help: priority.Rules + reminderDueHelp}, api(e).Update, func(r *sdk.RemindersUpdateResponse) any { return r.Reminder })
 		}},
 		"reminders snooze": {Run: func(e *cmdline.Env, a []string) error {
 			return cmdline.One(e, a, cmdline.Spec{ID: true}, api(e).Snooze, func(r *sdk.RemindersSnoozeResponse) any { return r.Reminder })
@@ -41,5 +42,8 @@ func Commands() map[string]app.Command {
 		}},
 	}
 }
+
+// reminderDueHelp：待辦本來就有時間（--at），緊急照它算（被延後過的照原本該做的 due_at）。
+const reminderDueHelp = "待辦的到期就是它的時間（--at；延後過的照原本該做的時間），不用另外填。\n"
 
 func api(e *cmdline.Env) sdk.RemindersAPI { return sdk.NewRemindersClient(e.Client) }

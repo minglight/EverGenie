@@ -10,6 +10,9 @@ import (
 	"github.com/minglight/evergenie/sdk"
 )
 
+// ownerInChat 是秘書照抄主人在對話裡說的期間目標時記的確認來源（DEV-179）。
+const ownerInChat = "owner(chat)"
+
 // criteriaHint 是沒寫驗收條件時的提示（法律第 4 條：Goal 一定要有驗收條件，2026-11-01 作者）。
 const criteriaHint = "請寫驗收條件：怎樣算達成（能用指令或畫面確認）"
 
@@ -68,17 +71,38 @@ func (m *Module) Create(ctx context.Context, s CreateSpec) (Goal, error) {
 	if err := m.ready(ctx); err != nil {
 		return nil, err
 	}
-	if !platform.IsOwner(s.By) {
+	period := strings.TrimSpace(s.Period)
+	owner := platform.IsOwner(s.By)
+	switch {
+	case owner && s.FromOwner:
+		return nil, platform.Invalid("from_owner", "主人自己開不用 --from_owner")
+	case !owner && period == "":
 		return nil, platform.Forbidden("只有主人能直接開 Goal，秘書請用提案讓主人確認")
+	case !owner && !s.FromOwner:
+		// 法律第 4 條：秘書不能自己定目標；主人說了才記，照抄他的原話。
+		return nil, platform.Forbidden("期間目標要主人說了才記：照抄主人的原話，加 --from_owner")
+	case !owner && strings.TrimSpace(s.Criteria) != "":
+		// from_owner 只保證原話是主人的；驗收條件秘書寫了就會讓掛在底下的單被秘書自己結（法律第 1.4 條），所以不收。
+		return nil, platform.Invalid("criteria", "秘書替主人記期間目標不帶驗收條件；主人要訂條件請他自己開或改用 goal propose")
+	case !owner && s.By == "":
+		return nil, platform.Invalid("by", "請提供操作者")
 	}
 	if strings.TrimSpace(s.Text) == "" {
 		return nil, platform.Invalid("text", "請填寫主人的原話")
 	}
+	if period != "" && strings.TrimSpace(s.Title) == "" {
+		s.Title = titleFrom(s.Text)
+	}
 	if strings.TrimSpace(s.Title) == "" {
 		return nil, platform.Invalid("title", "請填寫 Goal 標題")
 	}
-	if strings.TrimSpace(s.Criteria) == "" {
+	if period == "" && strings.TrimSpace(s.Criteria) == "" {
 		return nil, platform.Invalid("criteria", criteriaHint)
+	}
+	if period != "" {
+		if err := m.checkPeriod(ctx, period); err != nil {
+			return nil, err
+		}
 	}
 	agent := strings.TrimSpace(s.Agent)
 	if agent == "" {
@@ -95,13 +119,18 @@ func (m *Module) Create(ctx context.Context, s CreateSpec) (Goal, error) {
 		return nil, err
 	}
 	now := m.d.Clock.Now().In(m.loc)
-	g := &sdk.Goal{ID: id, Title: s.Title, Text: s.Text, Criteria: strings.TrimSpace(s.Criteria), Agent: agent, State: sdk.GoalStateActive, PlanbookLog: []sdk.PlanbookEntry{}, CreatedAt: now, ConfirmedAt: now, ConfirmedBy: s.By}
+	confirmedBy := s.By
+	if !owner {
+		confirmedBy = ownerInChat // 秘書照抄主人在對話裡說的期間目標：確認的來源是主人本人，記下的人在 by
+	}
+	g := &sdk.Goal{ID: id, Title: strings.TrimSpace(s.Title), Text: s.Text, Criteria: strings.TrimSpace(s.Criteria), Agent: agent, State: sdk.GoalStateActive, PlanbookLog: []sdk.PlanbookEntry{}, CreatedAt: now, ConfirmedAt: now, ConfirmedBy: confirmedBy, Period: period}
 	g, err = m.save(ctx, g, vault.Record{}, s.By)
 	if err != nil {
 		return nil, err
 	}
 	m.publish(ctx, g, s.By)
-	if agent != s.By {
+	// 期間目標是主人自己的方向，不是要秘書接力的大事：不傳「指定你負責」那則話。
+	if agent != s.By && period == "" {
 		m.tellAgent(ctx, g)
 	}
 	return g, nil
@@ -137,6 +166,7 @@ func (m *Module) Get(ctx context.Context, id string) (Goal, error) {
 		return nil, err
 	}
 	g, _, err := m.load(ctx, id)
+	annotate(g, m.d.Clock.Now().In(m.loc))
 	return g, err
 }
 func (m *Module) list(ctx context.Context, states []sdk.GoalState) ([]Goal, error) {
@@ -150,11 +180,13 @@ func (m *Module) list(ctx context.Context, states []sdk.GoalState) ([]Goal, erro
 		return nil, err
 	}
 	out := []Goal{}
+	now := m.d.Clock.Now().In(m.loc)
 	for _, r := range rs {
 		g, err := decode(r)
 		if err != nil {
 			return nil, err
 		}
+		annotate(g, now)
 		if len(states) == 0 || slices.Contains(states, g.State) {
 			out = append(out, g)
 		}

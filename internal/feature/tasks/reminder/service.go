@@ -12,6 +12,7 @@ import (
 	"github.com/minglight/evergenie/internal/base/vault"
 	"github.com/minglight/evergenie/internal/feature/tasks/attach"
 	"github.com/minglight/evergenie/internal/feature/tasks/goal"
+	"github.com/minglight/evergenie/internal/feature/tasks/priority"
 	"github.com/minglight/evergenie/sdk"
 )
 
@@ -41,16 +42,47 @@ func (m *Module) Get(ctx context.Context, id string) (Reminder, error) {
 	if err != nil {
 		return nil, err
 	}
-	return m.view(r)
+	pc, err := m.viewContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return m.view(r, pc)
 }
 
-// view 是給外面看的待辦：多帶「現在做完能拿幾點」（RMD-26，算出來的、不存）。
-func (m *Module) view(r vault.Record) (Reminder, error) {
+// viewCtx 是一批待辦一起算的東西：現在（家的時區）、現在這一期的期間目標、「沉下去」的門檻。
+type viewCtx struct {
+	now   time.Time
+	goals map[string]string
+	stale int
+}
+
+func (m *Module) viewContext(ctx context.Context) (viewCtx, error) {
+	now := m.d.Clock.Now().In(m.config.Location())
+	current, err := goal.Current(ctx, m.d.Vault, now)
+	if err != nil {
+		// 算重要緊急只是附加資訊：讀不到 Goal 不擋讀寫待辦，當作沒有現在這一期的目標（同任務單）。
+		if m.log != nil {
+			m.log.Warn("讀不到現在這一期的期間目標，重要照沒掛目標算", "error", err.Error())
+		}
+		current = nil
+	}
+	return viewCtx{now: now, goals: goal.CurrentTitles(current), stale: priority.StaleDaysSetting(m.home)}, nil
+}
+
+// view 是給外面看的待辦：多帶「現在做完能拿幾點」（RMD-26）與重要緊急的實際值（RMD-27），都是算出來的、不存。
+func (m *Module) view(r vault.Record, pc viewCtx) (Reminder, error) {
 	out, err := decode(r)
 	if err != nil {
 		return nil, err
 	}
-	out.Points = int32(pointsNow(r, m.d.Clock.Now().In(m.config.Location())))
+	out.Points = int32(pointsNow(r, pc.now))
+	st := string(out.Status)
+	_, onGoal := pc.goals[out.Goal]
+	priority.ApplyReminder(out, priority.Compute(priority.Input{
+		Importance: out.Importance, Urgency: out.Urgency, Due: priority.ReminderDue(out),
+		Open: !ended(st) && st != "shelved" && !out.Archived, StaleStatus: st == "todo" || st == "doing",
+		UpdatedAt: out.UpdatedAt, CurrentGoal: onGoal && out.Goal != "",
+	}, pc.now, pc.stale))
 	return out, nil
 }
 
@@ -146,7 +178,11 @@ func (m *Module) save(ctx context.Context, r vault.Record, oldAt, oldFollow, by,
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.view(saved)
+	pc, err := m.viewContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := m.view(saved, pc)
 	if err != nil {
 		return nil, err
 	}
@@ -200,6 +236,17 @@ func (m *Module) Create(ctx context.Context, in NewReminder) (Reminder, error) {
 	if !allowed("create", "") {
 		return nil, platform.Conflict("無法建立待辦")
 	}
+	pf, err := priority.Change(priority.Fields{}, &in.Importance, &in.Urgency, platform.IsOwner(by))
+	if err != nil {
+		return nil, err
+	}
+	priority.Write(r.Fields, pf)
+	if in.Goal != "" {
+		if err := goal.CanAttach(ctx, m.d.Vault, in.Goal); err != nil {
+			return nil, err
+		}
+		r.Fields["goal"] = "[[" + in.Goal + "]]"
+	}
 	attachments, err := attach.Check(m.home, "attachments", in.Attachments)
 	if err != nil {
 		return nil, err
@@ -248,6 +295,12 @@ func (m *Module) Update(ctx context.Context, id string, p Patch, by string) (Rem
 	if p.Difficulty != nil {
 		r.Fields["difficulty"] = string(*p.Difficulty)
 	}
+	// 重要、緊急（RMD-27）：主人設過的秘書不能改成別的值。
+	pf, err := priority.Change(priority.Read(r.Fields), p.Importance, p.Urgency, platform.IsOwner(by))
+	if err != nil {
+		return nil, err
+	}
+	priority.Write(r.Fields, pf)
 	if p.At != nil || p.Cycle != nil {
 		delete(r.Fields, "cycle_at") // 主人重新排了：之後從新的時間算
 		if platform.IsOwner(by) {
@@ -542,12 +595,16 @@ func (m *Module) List(ctx context.Context, q Query) ([]Reminder, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := m.d.Clock.Now().In(m.config.Location())
+	pc, err := m.viewContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := pc.now
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	week := today.AddDate(0, 0, -(int(today.Weekday())+6)%7)
 	out := []Reminder{}
 	for _, r := range rows {
-		v, err := m.view(r)
+		v, err := m.view(r, pc)
 		if err != nil {
 			return nil, err
 		}
@@ -626,3 +683,6 @@ func (m *Module) journalDone(ctx context.Context, r Reminder) {
 		m.log.Warn("寫主人完成日誌失敗", "error", err)
 	}
 }
+
+// Now 是現在（家的時區）：塊的首頁「今天先做」算今天到哪裡用（DEV-179）。
+func (m *Module) Now() time.Time { return m.d.Clock.Now().In(m.config.Location()) }

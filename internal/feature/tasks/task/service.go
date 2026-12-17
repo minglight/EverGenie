@@ -12,6 +12,7 @@ import (
 	"github.com/minglight/evergenie/internal/base/vault"
 	"github.com/minglight/evergenie/internal/feature/tasks/attach"
 	"github.com/minglight/evergenie/internal/feature/tasks/goal"
+	"github.com/minglight/evergenie/internal/feature/tasks/priority"
 	"github.com/minglight/evergenie/sdk"
 )
 
@@ -75,7 +76,81 @@ func (m *Module) Get(ctx context.Context, id string) (Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	return decode(r)
+	t, err := decode(r)
+	if err != nil {
+		return nil, err
+	}
+	return t, m.annotate(ctx, []Task{t})
+}
+
+// location 是家的時區（還沒 Start 的測試用 UTC）。
+func (m *Module) location() *time.Location {
+	if m.loc == nil {
+		return time.UTC
+	}
+	return m.loc
+}
+
+// annotate 補上讀的時候算的重要緊急（TSK-32，不存）：現在這一期的期間目標讀一次，整批一起算。
+func (m *Module) annotate(ctx context.Context, ts []Task) error {
+	if len(ts) == 0 {
+		return nil
+	}
+	now := m.d.Clock.Now().In(m.location())
+	current, err := goal.Current(ctx, m.d.Vault, now)
+	if err != nil {
+		// 算重要緊急只是附加資訊：讀不到 Goal 不擋讀單與寫單（寫入已經成功，事件照發），當作沒有現在這一期的目標。
+		if m.log != nil {
+			m.log.Warn("讀不到現在這一期的期間目標，重要照沒掛目標算", "error", err.Error())
+		}
+		current = nil
+	}
+	titles := goal.CurrentTitles(current)
+	stale := priority.StaleDaysSetting(m.home)
+	for _, t := range ts {
+		if t == nil {
+			continue
+		}
+		_, onGoal := titles[t.Goal]
+		st := string(t.Status)
+		priority.ApplyTask(t, priority.Compute(priority.Input{
+			Importance: t.Importance, Urgency: t.Urgency, Due: t.DueAt, Open: !ended(st) && !t.Archived,
+			StaleStatus: oneOf(st, "idea", "doing", "waiting_user", "waiting_external"), UpdatedAt: t.UpdatedAt, CurrentGoal: onGoal && t.Goal != "",
+		}, now, stale))
+	}
+	return nil
+}
+
+// dueLayouts 是到期時間收的寫法（家的時區）；只有日期的算當天 23:59（TSK-31）。
+var dueLayouts = []string{"2006-01-02 15:04", "2006-01-02T15:04", "2006-01-02T15:04:05"}
+
+// parseDue 解析到期時間：空字串＝清掉（回零值）；YYYY-MM-DD＝當天 23:59；YYYY-MM-DD HH:MM；RFC3339。不對回 due_at 欄位錯誤。
+func parseDue(s string, loc *time.Location) (time.Time, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, nil
+	}
+	if d, err := time.ParseInLocation("2006-01-02", s, loc); err == nil {
+		return time.Date(d.Year(), d.Month(), d.Day(), 23, 59, 0, 0, loc), nil
+	}
+	for _, layout := range dueLayouts {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			return t, nil
+		}
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.In(loc), nil
+	}
+	return time.Time{}, platform.Invalid("due_at", "到期日請寫 YYYY-MM-DD（當天 23:59）或 YYYY-MM-DD HH:MM；清掉給空字串")
+}
+
+// setDue 把到期時間寫進欄位（零值＝拿掉）。
+func setDue(r *vault.Record, due time.Time) {
+	if due.IsZero() {
+		delete(r.Fields, "due_at")
+		return
+	}
+	r.Fields["due_at"] = due.Format(time.RFC3339Nano)
 }
 
 // goal 把任務掛到 Goal（REQ-35）：只要 Goal 存在就行（不必是 active），不需要主人確認；
@@ -131,6 +206,9 @@ func (m *Module) save(ctx context.Context, r vault.Record, from, by, op string) 
 	}
 	t, err := decode(saved)
 	if err != nil {
+		return nil, err
+	}
+	if err = m.annotate(ctx, []Task{t}); err != nil {
 		return nil, err
 	}
 	if err = m.d.Bus.Publish(ctx, "task.changed", map[string]any{"id": t.ID, "status": string(t.Status), "from": from, "agent": t.Agent, "by": by}); err != nil {
@@ -194,6 +272,16 @@ func (m *Module) Create(ctx context.Context, in NewTask) (Task, error) {
 		return nil, platform.Invalid("criteria", "請寫驗收條件：怎樣算完（能用指令或畫面確認）；主人說過的照抄並加 --criteria_from_owner")
 	}
 	setCriteria(&r, criteria, role == "user" || in.CriteriaFromOwner)
+	pf, err := priority.Change(priority.Fields{}, &in.Importance, &in.Urgency, role == "user")
+	if err != nil {
+		return nil, err
+	}
+	priority.Write(r.Fields, pf)
+	due, err := parseDue(in.DueAt, m.location())
+	if err != nil {
+		return nil, err
+	}
+	setDue(&r, due)
 	if err = m.goal(ctx, &r, in.Goal); err != nil {
 		return nil, err
 	}
@@ -246,6 +334,10 @@ func (m *Module) ownerCriteria(ctx context.Context, r vault.Record) (bool, error
 			return false, nil
 		}
 		return false, err
+	}
+	// 期間目標沒寫驗收條件時不算主人的條件（DEV-179：期間目標的條件可以不寫，掛上去不該讓秘書自己結單）。
+	if g.Period != "" && g.Criteria == "" {
+		return false, nil
 	}
 	return g.ConfirmedBy != "" && (g.State == sdk.GoalStateActive || g.State == sdk.GoalStateDone), nil
 }
@@ -343,6 +435,19 @@ func (m *Module) Update(ctx context.Context, id string, p Patch, by string) (Tas
 		}
 	} else if p.CriteriaFromOwner {
 		return nil, platform.Invalid("criteria", "標成主人的驗收條件時要一起給條件內容（--criteria）")
+	}
+	// 重要、緊急（TSK-31）：主人設過的秘書不能改成別的值；到期時間誰都能改。
+	pf, err := priority.Change(priority.Read(r.Fields), p.Importance, p.Urgency, role == "user")
+	if err != nil {
+		return nil, err
+	}
+	priority.Write(r.Fields, pf)
+	if p.DueAt != nil {
+		due, err := parseDue(*p.DueAt, m.location())
+		if err != nil {
+			return nil, err
+		}
+		setDue(&r, due)
 	}
 	vault.UpgradeLegacyGoal(r.Fields)
 	if p.Goal != nil {
@@ -585,6 +690,9 @@ func (m *Module) List(ctx context.Context, q Query) ([]Task, error) {
 	}
 	if q.IdeasOnly {
 		sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	}
+	if err = m.annotate(ctx, out); err != nil {
+		return nil, err
 	}
 	if q.Page != nil {
 		start := 0

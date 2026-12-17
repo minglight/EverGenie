@@ -22,7 +22,7 @@ func Commands() map[string]app.Command {
 		"night done":  {Run: nightDoneCmd},
 		"night block": {Run: nightBlock},
 		"night rm":    {Run: nightRm},
-		"jobs list":   {Usage: "jobs list|add|set|rm|run           排程工作（add <職位>/<id> --cron …（可重複）或 --template ai-topics|reflect|chat；set 改 --enabled、--cron）", Group: cmdline.GroupSchedule, Run: jobsList},
+		"jobs list":   {Usage: "jobs list|add|set|rm|run           排程工作（add <職位>/<id> --cron …（可重複）或 --template ai-topics|reflect|chat|period-goals；set 改 --enabled、--cron）", Group: cmdline.GroupSchedule, Run: jobsList},
 		"jobs add":    {Run: jobsAdd},
 		"jobs set":    {Run: jobsSet},
 		"jobs rm":     {Run: jobsRm},
@@ -52,12 +52,13 @@ var jobTemplates = map[string]jobTemplate{
 	"usage-warmup": {"每天早上額度暖機", sdk.Job{Cron: []string{"0 6 * * *"}, Catchup: "skip", Silent: true, Action: "usage_warmup"}}, // 系統級（id 不用寫職位）：每天 6:00
 	"limit-watch":  {"額度開通通知", sdk.Job{Cron: []string{"*/5 * * * *"}, Catchup: "skip", Silent: true, Action: "limit_watch"}},  // 系統級：每 5 分鐘看一次
 	"backup-sweep": {"每週備份掃描", sdk.Job{Cron: []string{"30 4 * * 0"}, Catchup: "once", Silent: true, Action: "backup_sweep"}},  // 系統級：每週日 04:30（DEV-163；遷移會自動放一份）
+	"period-goals": {"期間目標", sdk.Job{Cron: []string{"0 9 1 * *"}, Catchup: "once"}},                                           // 每月 1 號 9:00：回顧上一期、問這個月（季初、年初一起問季、年；DEV-179）
 	"chat": {"主動聊天", sdk.Job{Windows: []string{"12:15-13:15", "15:30-17:00"}, WeekendWindows: []string{"10:00-11:30", "15:00-17:00"},
 		PerDay: 1, IdleMin: 15, Catchup: "skip"}}, // 每天從時段裡挑一段，主動開個話題
 }
 
 const (
-	jobsAddUsage = "evergenie jobs add <職位>/<id> (--cron \"五欄位\"…|--template ai-topics|reflect|chat|usage-warmup|limit-watch|backup-sweep) [--file 指令檔] [--name 名稱] [--catchup once|skip] [--action none|rotate] [--silent] [--disabled]"
+	jobsAddUsage = "evergenie jobs add <職位>/<id> (--cron \"五欄位\"…|--template ai-topics|reflect|chat|period-goals|usage-warmup|limit-watch|backup-sweep) [--file 指令檔] [--name 名稱] [--catchup once|skip] [--action none|rotate] [--silent] [--disabled]"
 	jobsSetUsage = "evergenie jobs set <id> [--enabled true|false] [--cron \"五欄位\"]… [--name 名稱] [--body 內文|-]"
 )
 
@@ -167,7 +168,7 @@ func jobsAdd(e *cmdline.Env, args []string) error {
 	if t := o.Vals["template"]; t != "" {
 		tpl, ok := jobTemplates[t]
 		if !ok {
-			return cmdline.Usagef("沒有這個範本：%s（可用：ai-topics、reflect、chat、usage-warmup、limit-watch、backup-sweep）", t)
+			return cmdline.Usagef("沒有這個範本：%s（可用：ai-topics、reflect、chat、period-goals、usage-warmup、limit-watch、backup-sweep）", t)
 		}
 		data, err := jobTemplateFiles.ReadFile("jobtemplates/" + t + ".md")
 		if err != nil {

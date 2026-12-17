@@ -2,6 +2,7 @@ package sdk
 
 import (
 	"context"
+	"time"
 )
 
 // WebService：看板外殼需要的資料。選單由伺服器依「已安裝＋已啟用＋有權限」算出完整的一份，
@@ -250,6 +251,33 @@ type WebGetOverviewResponse struct {
 	// Unread：算進徽章的未讀數（NTF-57），同 NotifyListResponse.Unread。
 	Unread         int32      `json:"unread"`
 	TodayReminders []Reminder `json:"today_reminders,omitempty"`
+	// 今天先做（DEV-179）：最多三件，照 priority_rank 排；沒有夠重要或夠急的就是空的。
+	Focus []FocusItem `json:"focus,omitempty"`
+	// 現在這一期的年、季、月期間目標（DEV-179）。
+	PeriodGoals *PeriodGoals `json:"period_goals,omitempty"`
+}
+
+// FocusKind 是「今天先做」一件事的種類。
+type FocusKind string
+
+const (
+	FocusKindTask     FocusKind = "task"
+	FocusKindReminder FocusKind = "reminder"
+)
+
+// FocusItem 是首頁「今天先做」的一件事（DEV-179）：任務單或待辦的摘要，重要緊急的欄位是伺服器算好的。
+type FocusItem struct {
+	Kind         FocusKind    `json:"kind,omitempty"`
+	ID           string       `json:"id,omitempty"`     // SEC-<n> 或 R-<n>
+	Title        string       `json:"title,omitempty"`  // 任務單的標題、待辦的內容
+	Agent        string       `json:"agent,omitempty"`  // 負責的職位 id（待辦是 owner）
+	Status       string       `json:"status,omitempty"` // 任務單或待辦的狀態值
+	PriorityTier PriorityTier `json:"priority_tier,omitempty"`
+	PriorityRank int32        `json:"priority_rank"`
+	StaleDays    int32        `json:"stale_days"`
+	DueAt        time.Time    `json:"due_at,omitempty"`     // 到期時間（待辦是 due_at，沒有就是 at）
+	Goal         string       `json:"goal,omitempty"`       // 掛的現在這一期期間目標（沒掛或不是現在這一期就空）
+	GoalTitle    string       `json:"goal_title,omitempty"` // 那個期間目標的標題
 }
 
 type WebGetTrustRequest struct {
