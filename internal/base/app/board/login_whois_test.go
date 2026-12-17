@@ -128,6 +128,8 @@ func TestWhoisWaiterCancelReturns(t *testing.T) {
 		return macNode(), nil
 	}}
 	go c.lookup(context.Background(), laptopIP, "", whoisT0)
+	// 先等第一個真的去問了，第二個才會是「等結果」的那個（不然第二個可能先跑、變成去問的那個，取消不了）。
+	waitWaiters(t, c, 0)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan *whoisNode, 1)
 	go func() { done <- c.lookup(ctx, laptopIP, "", whoisT0) }()
