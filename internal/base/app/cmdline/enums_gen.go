@@ -25,6 +25,7 @@ var enumValues = map[string][]string{
 	"EnvelopeRoute":       {"core", "direct"},
 	"ErrorCode":           {"invalid", "not_found", "conflict", "forbidden", "unavailable", "internal"},
 	"ExtensionKind":       {"setting", "prompt_append", "page_slot"},
+	"FocusHow":            {"auto", "owner"},
 	"FocusKind":           {"task", "reminder"},
 	"Follow":              {"none", "remind", "confirm", "check", "discuss"},
 	"GoalState":           {"draft", "active", "done", "withdrawn"},

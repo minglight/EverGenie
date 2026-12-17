@@ -683,6 +683,3 @@ func (m *Module) journalDone(ctx context.Context, r Reminder) {
 		m.log.Warn("寫主人完成日誌失敗", "error", err)
 	}
 }
-
-// Now 是現在（家的時區）：塊的首頁「今天先做」算今天到哪裡用（DEV-179）。
-func (m *Module) Now() time.Time { return m.d.Clock.Now().In(m.config.Location()) }

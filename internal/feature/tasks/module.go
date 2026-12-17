@@ -1,6 +1,6 @@
 // internal/feature/tasks/module.go — 說明卡 ai_docs/modules/tasks.md。
 
-// Package tasks 是業務塊 tasks 的組裝（S8-3）：任務單（task）、待辦（reminder）、Goal（goal）、使用者排程（job）四個子套件，
+// Package tasks 是業務塊 tasks 的組裝（S8-3）：任務單（task）、待辦（reminder）、Goal（goal）、使用者排程（job）四個子套件，加上首頁的今天三件（focus，DEV-180），
 // 資料 task、reminder、goal、job 都屬於這一塊。這個檔只組裝：規則都在子套件。
 package tasks
 
@@ -9,6 +9,7 @@ import (
 
 	"github.com/minglight/evergenie/internal/base/app"
 	"github.com/minglight/evergenie/internal/base/app/cmdline"
+	"github.com/minglight/evergenie/internal/feature/tasks/focus"
 	"github.com/minglight/evergenie/internal/feature/tasks/goal"
 	"github.com/minglight/evergenie/internal/feature/tasks/job"
 	"github.com/minglight/evergenie/internal/feature/tasks/reminder"
@@ -76,7 +77,7 @@ type Deps struct {
 	Clock  Clock
 }
 
-// Module 是 tasks 塊：Start 依 job → task → reminder → goal（registry 原本的先後），Stop 反序；登記合併四個子模組的。
+// Module 是 tasks 塊：Start 依 job → task → reminder → goal → focus（registry 原本的先後；focus 讀前面幾個的資料），Stop 反序；登記合併五個子模組的。
 type Module struct {
 	*app.Group
 	job      *job.Module
@@ -86,13 +87,14 @@ type Module struct {
 	vault    Vault
 }
 
-// New 建四個子模組；不做事（MOD-N4）。
+// New 建五個子模組；不做事（MOD-N4）。
 func New(d Deps) *Module {
 	g := goal.New(goal.Deps{Vault: d.Vault, Notify: d.Notify, Bus: d.Bus, Clock: d.Clock, Agents: d.Agents, Mail: d.Bus})
 	t := task.New(task.Deps{Scheduler: d.Timer, Agents: d.Agents, Notify: d.Notify, Bus: d.Bus, Vault: d.Vault, Clock: d.Clock})
 	r := reminder.New(reminder.Deps{Agents: d.Agents, Notify: d.Notify, Scheduler: d.Timer, Bus: d.Bus, Vault: d.Vault, Journal: d.Agents, Clock: d.Clock})
 	j := job.New(job.Deps{Bus: d.Bus, Vault: d.Vault, Timer: d.Timer, Agents: d.Agents, Clock: d.Clock})
-	m := &Module{Group: app.NewGroup("tasks", j, t, r, g), job: j, task: t, reminder: r, goal: g, vault: d.Vault}
+	f := focus.New(focus.Deps{Tasks: t, Reminders: r, Vault: d.Vault, Clock: d.Clock}) // 今天三件（DEV-180）
+	m := &Module{Group: app.NewGroup("tasks", j, t, r, g, f), job: j, task: t, reminder: r, goal: g, vault: d.Vault}
 	g.SetOpenCounter(m.openCounts) // 期間目標底下沒結束的件數（DEV-179）
 	return m
 }
@@ -117,9 +119,9 @@ func (m *Module) GoalStore() *goal.Module { return m.goal }
 // JobStore 是排程子模組（session 的「今天排了什麼」、名冊管理的名下排程、套件同步）。
 func (m *Module) JobStore() *job.Module { return m.job }
 
-// Commands 合併四個子套件的指令（套件層級，指令行程不建 Module）；名稱重複回錯。
+// Commands 合併五個子套件的指令（套件層級，指令行程不建 Module）；名稱重複回錯。
 func Commands() (map[string]app.Command, error) {
-	return cmdline.Merge(task.Commands(), reminder.Commands(), goal.Commands(), job.Commands())
+	return cmdline.Merge(task.Commands(), reminder.Commands(), goal.Commands(), job.Commands(), focus.Commands())
 }
 
 var _ app.Module = (*Module)(nil)

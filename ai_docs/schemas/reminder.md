@@ -66,6 +66,7 @@ Status: DRAFT — 設計 2026-10-23（P0-S5），pending author review. 共通�
 - 結束＝`done`、`cancelled`；`shelved`（擱置）也當結束，不給標籤、不算沉下去。
 - `stale_days` 只算 `todo`、`doing`。
 - `reminders.create` 可以帶 `goal`（以前只有 `update` 能掛）。
+- 首頁「今天三件」（DEV-180，TSK-34、TSK-35）只收一次性的待辦（`cycle` 空或 `once`）；會重複的不進，也不能放進去。名單存在執行期狀態，不寫進待辦的檔案。
 
 舊待辦沒有這幾欄，讀起來就是沒設，不用遷移。
 

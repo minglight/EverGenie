@@ -33,6 +33,7 @@ var allowedAPI = map[string]map[string]bool{
 	"tasks":     set("list", "get", "waiting", "stale", "accept", "archive", "reject", "update", "close", "create"),
 	"reminders": set("create", "get", "list", "update", "snooze", "done", "doing", "cancel"),
 	"goals":     set("list", "get", "withdraw", "create"), // create：主人在看板直接開 Goal（D-39，REQ-200）；by 一律換成看板身分，秘書提案不從看板來
+	"focus":     set("list", "add", "remove", "more"),     // 今天三件（DEV-180）：放進來、換一件、再挑一件；by 一律換成看板身分（主人）
 	"policy":    set("list", "get", "decide", "revoke"),   // 權限申請頁（Q7）：by 一律換成看板身分（主人），送申請不從看板來
 	"bus":       set("send", "get", "subscribe"),          // subscribe：只限 boardTopics（看板的即時更新，REQ-389）
 	// 規矩頁（S7）：主人改、還原、採用或退回；送提案（propose）只給秘書，不從看板來。

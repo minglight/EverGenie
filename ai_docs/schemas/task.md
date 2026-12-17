@@ -89,6 +89,8 @@ Status: DRAFT — 設計 2026-10-23（P0-S5），pending author review. 共通�
 
 清單的預設順序不變（照舊）；看板要照重要緊急排就用 `priority_rank`。
 
+首頁「今天三件」（DEV-180）只收還沒結束、沒封存而且 `importance_effective` 是 `high` 或 `stale_days > 0` 的單（TSK-34）。名單是執行期狀態，存 `runtime/focus/today.json`（只留今天一份，`{date, items: [{kind, id, how, by}], skipped}`，TSK-35），不寫進單的檔案、不加欄位。
+
 舊單沒有這幾欄，讀起來就是沒設，不用遷移。
 
 ## 連結

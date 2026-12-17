@@ -180,9 +180,9 @@ describe("unreadThreads", () => {
   });
 });
 
-// DEV-179：今天先做、期間目標、各台合起來照 rank 排。
-describe("今天先做與期間目標", () => {
-  const f = (id: string, rank: number, agent = "code"): FocusItem => ({
+// DEV-179／DEV-180：今天三件、期間目標、各台合起來照 rank 排。
+describe("今天三件與期間目標", () => {
+  const f = (id: string, rank: number, agent = "code", done = false): FocusItem => ({
     kind: "task",
     id,
     title: id,
@@ -190,8 +190,9 @@ describe("今天先做與期間目標", () => {
     priority_rank: rank,
     stale_days: 0,
     priority_tier: "important",
+    done,
   });
-  test("TestMergeFocusStableTop3：各台合起來照 rank 穩定排、取前 3（同 rank 照台的順序）", () => {
+  test("TestMergeFocusMergesByRankNoTruncate：幾台照 rank 一筆一筆合（同 rank 照台的順序），不截成 3 件", () => {
     const parts: SiteOverview[] = [
       { site: A, data: overview({ focus: [f("SEC-1", 2), f("SEC-2", 5)] }), failed: false },
       { site: B, data: overview({ focus: [f("SEC-1", 1), f("SEC-9", 2)] }), failed: false },
@@ -200,7 +201,18 @@ describe("今天先做與期間目標", () => {
       "amy-office/task:SEC-1",
       "task:SEC-1",
       "amy-office/task:SEC-9",
+      "task:SEC-2",
     ]);
+  });
+  test("TestMergeFocusKeepsServerOrderInSite：一台照伺服器的順序（主人放進來的排後面、做完的留在原位）", () => {
+    const parts: SiteOverview[] = [
+      {
+        site: A,
+        data: overview({ focus: [f("SEC-3", 4, "code", true), f("SEC-1", 1), f("R-2", 9)] }),
+        failed: false,
+      },
+    ];
+    expect(mergeFocus(parts, []).map((x) => x.item.id)).toEqual(["SEC-3", "SEC-1", "R-2"]);
   });
   test("TestMergeFocusFiltersByAgent：秘書篩選照各台的 key", () => {
     const parts: SiteOverview[] = [

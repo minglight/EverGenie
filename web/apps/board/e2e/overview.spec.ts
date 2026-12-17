@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./fixtures";
+import { expect, type Seed, test } from "./fixtures";
 
 const mainNav = (page: Page) => page.getByRole("navigation", { name: "主選單" });
 
@@ -290,16 +290,31 @@ test("TestPhoneTodayOrderAndEmptyCards", async ({ page, request, baseURL, seed, 
   await clear();
 });
 
-// DEV-179：待辦設重要高、選「今天」，今天頁的「今天先做」出現它，標「先做」。
+// 今天三件（DEV-180）是當天固定的名單：同一個 worker 的家早就挑好了。測試開頭把沒做完的換掉到騰出位置
+// （換掉的今天不再自動挑；換到沒得補為止），之後主人放進來的才一定放得進去。
+type FocusRow = { kind?: string; id?: string; done?: boolean };
+async function makeFocusRoom(seed: Seed) {
+  const owner = { name: "owner(e2e)" };
+  for (let i = 0; i < 50; i++) {
+    const { items = [] } = await seed.api<{ items?: FocusRow[] }>("/api/focus/list", {});
+    const undone = items.filter((x) => !x.done);
+    if (undone.length < 3) return;
+    await seed.api("/api/focus/remove", { kind: undone[0]?.kind, id: undone[0]?.id, by: owner });
+  }
+  throw new Error("今天三件騰不出位置");
+}
+
+// DEV-179／DEV-180：待辦設重要高、選「今天」，從詳情「放進今天三件」，今天頁的「今天三件」出現它、標「先做」；
+// 按圓圈做完，它留在原位打勾（不自動補），重新整理也一樣。
 test("TestTodayFocusShowsFirstReminder", async ({ page, seed }) => {
   const content = `先做測試 ${Date.now()}`;
   const id = await seed.reminder(content);
+  await makeFocusRoom(seed);
   const reminderOf = async () =>
     (
-      await seed.api<{ reminder: { importance?: string; at?: string; priority_tier?: string } }>(
-        "/api/reminders/get",
-        { id },
-      )
+      await seed.api<{
+        reminder: { importance?: string; at?: string; priority_tier?: string; status?: string };
+      }>("/api/reminders/get", { id })
     ).reminder;
   await page.goto(`/reminders/${id}`);
   // 重要：點了出高／中／低，選了就存。
@@ -319,11 +334,49 @@ test("TestTodayFocusShowsFirstReminder", async ({ page, seed }) => {
     .toBe(end.getTime());
   await expect.poll(async () => (await reminderOf()).priority_tier).toBe("first");
 
+  // 名單今天已經挑過：重要了也不會自己跑進去，要主人放。
+  const toggle = page.getByTestId("focus-toggle");
+  await expect(toggle).toHaveText("放進今天三件");
+  await toggle.click();
+  await expect(toggle).toHaveText("從今天三件拿掉");
+
   await page.goto("/");
   const focus = page.getByTestId("today-focus");
-  await expect(focus.getByRole("heading", { name: "今天先做" })).toBeVisible();
+  await expect(focus.getByRole("heading", { name: "今天三件" })).toBeVisible();
   const row = focus.getByTestId("focus-row").filter({ hasText: content });
   await expect(row).toBeVisible();
   await expect(row).toHaveAttribute("data-tier", "first");
   await expect(row.getByTestId("priority-badge")).toContainText("先做");
+  await expect(focus.getByTestId("focus-progress")).toContainText("做完");
+
+  // 做完：圓圈跟今天的待辦同一個動作；留在原位打勾，5 秒復原期過了真的做完，重新整理還在。
+  await row.getByRole("button", { name: `把〈${content}〉標成做完` }).click();
+  await expect(row).toHaveAttribute("data-done", "true");
+  await expect.poll(async () => (await reminderOf()).status, { timeout: 15_000 }).toBe("done");
+  await page.reload();
+  const again = page
+    .getByTestId("today-focus")
+    .getByTestId("focus-row")
+    .filter({ hasText: content });
+  await expect(again).toHaveAttribute("data-done", "true");
+  await expect(again.getByTestId("focus-swap")).toHaveCount(0);
+});
+
+// DEV-180：「換一件」把它拿出今天三件（今天不再自動挑它），詳情頁回到「放進今天三件」。
+test("TestTodayFocusSwapRemovesRow", async ({ page, seed }) => {
+  const content = `換一件測試 ${Date.now()}`;
+  const id = await seed.reminder(content);
+  await makeFocusRoom(seed);
+  await seed.api("/api/focus/add", { kind: "reminder", id, by: { name: "owner(e2e)" } });
+
+  await page.goto("/");
+  const row = page.getByTestId("today-focus").getByTestId("focus-row").filter({ hasText: content });
+  await expect(row).toBeVisible();
+  await row.getByTestId("focus-swap").click();
+  await expect(row).toHaveCount(0);
+  const { items = [] } = await seed.api<{ items?: FocusRow[] }>("/api/focus/list", {});
+  expect(items.some((x) => x.id === id)).toBe(false);
+
+  await page.goto(`/reminders/${id}`);
+  await expect(page.getByTestId("focus-toggle")).toHaveText("放進今天三件");
 });

@@ -251,13 +251,14 @@ type WebGetOverviewResponse struct {
 	// Unread：算進徽章的未讀數（NTF-57），同 NotifyListResponse.Unread。
 	Unread         int32      `json:"unread"`
 	TodayReminders []Reminder `json:"today_reminders,omitempty"`
-	// 今天先做（DEV-179）：最多三件，照 priority_rank 排；沒有夠重要或夠急的就是空的。
+	// 今天三件（DEV-179 加、DEV-180 改成每天固定的名單）：當天第一次讀時挑好存起來，之後整天照這份回；
+	// 做完的留著（done: true），被刪除或封存的不回。沒有標重要的事就是空的。
 	Focus []FocusItem `json:"focus,omitempty"`
 	// 現在這一期的年、季、月期間目標（DEV-179）。
 	PeriodGoals *PeriodGoals `json:"period_goals,omitempty"`
 }
 
-// FocusKind 是「今天先做」一件事的種類。
+// FocusKind 是「今天三件」一件事的種類。
 type FocusKind string
 
 const (
@@ -265,7 +266,16 @@ const (
 	FocusKindReminder FocusKind = "reminder"
 )
 
-// FocusItem 是首頁「今天先做」的一件事（DEV-179）：任務單或待辦的摘要，重要緊急的欄位是伺服器算好的。
+// FocusHow 是這一件怎麼進今天三件的（DEV-180）。
+type FocusHow string
+
+const (
+	FocusHowAuto  FocusHow = "auto"  // 伺服器照排序挑的（當天第一次讀、換一件、再挑一件）
+	FocusHowOwner FocusHow = "owner" // 主人放進來的（看板的「放進今天三件」，或秘書照主人的話用指令放）
+)
+
+// FocusItem 是首頁「今天三件」的一件事（DEV-179）：任務單或待辦的摘要，重要緊急的欄位是伺服器算好的。
+// Done、How 是 DEV-180 加的：名單整天固定，做完的留在名單上標 done。
 type FocusItem struct {
 	Kind         FocusKind    `json:"kind,omitempty"`
 	ID           string       `json:"id,omitempty"`     // SEC-<n> 或 R-<n>
@@ -278,6 +288,8 @@ type FocusItem struct {
 	DueAt        time.Time    `json:"due_at,omitempty"`     // 到期時間（待辦是 due_at，沒有就是 at）
 	Goal         string       `json:"goal,omitempty"`       // 掛的現在這一期期間目標（沒掛或不是現在這一期就空）
 	GoalTitle    string       `json:"goal_title,omitempty"` // 那個期間目標的標題
+	Done         bool         `json:"done"`                 // 做完了：任務單 done／cancelled；待辦 done／cancelled／shelved
+	How          FocusHow     `json:"how,omitempty"`        // 怎麼進來的；不在名單上的（例如 API 回的候選）是空的
 }
 
 type WebGetTrustRequest struct {

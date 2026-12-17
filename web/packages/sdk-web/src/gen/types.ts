@@ -904,6 +904,18 @@ export interface ExtensionPoint {
   agent?: string;
 }
 
+export interface FocusAddRequest {
+  kind?: FocusKind;
+  id?: string;
+  by?: Actor;
+}
+
+export interface FocusAddResponse {
+  items?: FocusItem[];
+}
+
+export type FocusHow = "auto" | "owner";
+
 export interface FocusItem {
   kind?: FocusKind;
   id?: string;
@@ -916,9 +928,38 @@ export interface FocusItem {
   due_at?: string;
   goal?: string;
   goal_title?: string;
+  done: boolean;
+  how?: FocusHow;
 }
 
 export type FocusKind = "task" | "reminder";
+
+export interface FocusListRequest {
+}
+
+export interface FocusListResponse {
+  items?: FocusItem[];
+}
+
+export interface FocusMoreRequest {
+  by?: Actor;
+}
+
+export interface FocusMoreResponse {
+  items?: FocusItem[];
+  added?: FocusItem;
+}
+
+export interface FocusRemoveRequest {
+  kind?: FocusKind;
+  id?: string;
+  by?: Actor;
+}
+
+export interface FocusRemoveResponse {
+  items?: FocusItem[];
+  added?: FocusItem;
+}
 
 export type Follow = "none" | "remind" | "confirm" | "check" | "discuss";
 

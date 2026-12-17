@@ -20,6 +20,7 @@ import { type ReactNode, useState } from "react";
 import { ActionButton } from "../../components/ActionButton";
 import { AppWhenField } from "../../components/AppWhenField";
 import { AttachmentSection } from "../../components/AttachmentSection";
+import { FocusToggle } from "../../components/FocusToggle";
 import { GoalFact } from "../../components/GoalFact";
 import { PageTitle } from "../../components/PageTitle";
 import { Pill } from "../../components/Pill";
@@ -460,6 +461,10 @@ export function ReminderView({ id, site = PRIMARY }: { id: string; site?: SiteRe
             </ActionButton>
           ) : null}
           <SnoozeButton reminder={r} site={site} />
+          {/* 今天三件（DEV-180）：只收一次性的待辦，會重複的有自己的「每日」欄。 */}
+          {cycle === "once" && status !== "shelved" && !r.archived ? (
+            <FocusToggle kind="reminder" id={id} site={site} />
+          ) : null}
           <ActionButton size="page" tone="quiet" onClick={() => markCancelled(client, r, site)}>
             {t("reminder.cancel")}
           </ActionButton>

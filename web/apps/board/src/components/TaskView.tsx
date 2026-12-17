@@ -22,6 +22,7 @@ import { isDelivery, statusKey, statusText, statusTone } from "../lib/taskText";
 import type { PaneActions } from "./AnswerPanel";
 import { AttachmentSection } from "./AttachmentSection";
 import { DeleteTask } from "./DeleteTask";
+import { FocusToggle } from "./FocusToggle";
 import { GoalFact } from "./GoalFact";
 import { Pill } from "./Pill";
 import { PriorityBadge } from "./PriorityBadge";
@@ -335,6 +336,12 @@ export function TaskView({
           </Fact>
         ) : null}
       </div>
+      {/* 今天三件（DEV-180）：主人想今天做這件就放進來；結束、封存的不能放。 */}
+      {open && !task.archived ? (
+        <div className="flex">
+          <FocusToggle kind="task" id={id} site={site} size={embedded ? "pane" : "page"} />
+        </div>
+      ) : null}
 
       {status === "waiting_user" && !delivery && (task.ask || asks.length > 0) ? (
         <section className="flex flex-col gap-1.5 rounded-[14px] bg-attention-soft px-4 py-3">

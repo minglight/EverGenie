@@ -42,7 +42,7 @@ sdk/              對外契約（路由、型別、client），套件與看板�
 
 | 塊 | 子套件（原名） | 做什麼 |
 |---|---|---|
-| `tasks` | `tasks/task`（原 `tasks`）、`tasks/reminder`（原 `reminders`）、`tasks/goal`（原 `goals`）、`tasks/job`（原 `jobs`） | 主人要追的事與時間：任務單（D-9，工作 session 照它開關）、主人待辦（提醒、延後、到期）、Goal 與 Planbook（D-23、D-24）、使用者排程與夜班（計時本身在底層 `timer`） |
+| `tasks` | `tasks/task`（原 `tasks`）、`tasks/reminder`（原 `reminders`）、`tasks/goal`（原 `goals`）、`tasks/job`（原 `jobs`）、`tasks/focus`（首頁的今天三件） | 主人要追的事與時間：任務單（D-9，工作 session 照它開關）、主人待辦（提醒、延後、到期）、Goal 與 Planbook（D-23、D-24）、使用者排程與夜班（計時本身在底層 `timer`） |
 | `chat` | —（根目錄就是模組） | 對話與傳話入口：sdk 的 `session`、`bus`、`engine_host` 服務與 `sessions`、`status`、`say` 指令（底層 `session`、`bus` 的門面） |
 | `agents` | `agents/roster`（原 `agents`）、`agents/persona`（原 `personas`） | 秘書名冊管理的規則與 HTTP、指令（資料經底層 `agent`）；角色庫、說話層強度、套件角色、角色包（D-31） |
 | `trust` | `trust/rules`（原 `trust`）、`trust/requests`（原 `policy`） | 信任等級與規則（實作 engine／session 定義的信任介面）；權限變更申請：秘書送、主人審、核心套用（D-26） |
@@ -159,6 +159,7 @@ sdk/              對外契約（路由、型別、client），套件與看板�
     queue/<id>.md             bus 佇列（含生命週期）
     logs/<日期>.jsonl         高頻事件的除錯 log
     jobs/last-runs.json       每個排程最近一次的結果與今天的次數（SCH-16）
+    focus/today.json          首頁「今天三件」今天的名單（只留今天一份，TSK-35）
     quips-used.json           梗本裡最近提過的梗（一週內不再帶進開場，DEV-164）
     sockets/                  serve 與套件的 unix socket
 ```

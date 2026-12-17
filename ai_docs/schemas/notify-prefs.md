@@ -23,7 +23,7 @@ TOML；`schema = 1`：
 | `tasks.stale_days` | int | 否 | `3` | 進行中／等外部的單幾天沒動算「停住的單」，進早上的摘要（D-22、REQ-53） |
 | `tasks.nudge_every_days` | int | 否 | `3` | 要你回答／要你驗收的單，幾天沒處理就單獨再推一次（REQ-148） |
 | `tasks.nudge_max` | int | 否 | `3` | 同一輪等待最多單獨推幾次，之後只留在摘要（REQ-148） |
-| `tasks.important_stale_days` | int | 否 | `7` | 重要高、沒有到期時間的任務單與待辦，幾天沒動算「沉下去」（API 的 `stale_days`，首頁「今天先做」會撈它，DEV-179）。只在檔案裡改（看板與 `set_prefs` 原樣保留），1–365，不合理或壞檔用預設；每次讀單都重讀 |
+| `tasks.important_stale_days` | int | 否 | `7` | 重要高、沒有到期時間的任務單與待辦，幾天沒動算「沉下去」（API 的 `stale_days`，首頁「今天三件」會挑它，DEV-179、DEV-180）。只在檔案裡改（看板與 `set_prefs` 原樣保留），1–365，不合理或壞檔用預設；每次讀單都重讀 |
 | `lanes.system_agents` | list of string | 否 | `["system"]` | 只管**舊檔**（D-47 以前、沒寫 `lane` 的通知）：這些秘書發的 `done`／`digest` 讀出來時算系統那道（D-47 ②、NTF-56）。新的通知不看署名，要進系統那道的由發的地方帶 `lane=system`。核心只預設自己的署名 `system`；要把別位（例 `admin`）以前的例行報告也收進系統，自己在這裡寫。只在檔案裡改（看板不寫，`set_prefs` 原樣保留），改了重開 serve 生效；寫空清單＝舊檔都照秘書那道 |
 | `[categories.<分類>]` | 區段 | 否 | 依 preset | 分類：`approve`、`done`、`due`、`digest`、`opening`（見 `message.md`） |
 | `categories.<分類>.mode` | enum | 否 | 依 preset | `instant`（即時）、`digest`（合併成摘要）、`board`（只放看板）、`off`（關閉） |

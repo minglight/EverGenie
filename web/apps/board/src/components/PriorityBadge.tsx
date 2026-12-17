@@ -5,7 +5,7 @@ import { knownTier } from "../lib/priority";
 // 重要緊急的小標（DEV-179）：分級（priority_tier）、放了幾天（stale_days）都是伺服器算的（FEN-N3）；
 // 「超過了」看到期時間（lib/due.ts 的 isOverdue）。有字、不只靠顏色；顏色只用 token，深淺色都清楚（FEN-7）。
 // 「先做」實心紅；「緊急」「超過了」淡紅；「重要」紫（accent）。橘色留給「等你處理」，這裡不用（UXC-12）。
-// 首頁「今天先做」、等你處理的卡、今天的待辦、任務清單與看板、待辦清單、詳情頁共用。
+// 首頁「今天三件」、等你處理的卡、今天的待辦、任務清單與看板、待辦清單、詳情頁共用。
 
 const base =
   "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap";

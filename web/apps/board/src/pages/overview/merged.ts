@@ -20,7 +20,7 @@ import {
   workFor,
 } from "../../data/waiting";
 import { countsInBadge } from "../../lib/noticeLane";
-import { byRank } from "../../lib/priority";
+import { byRank, rankOf } from "../../lib/priority";
 
 // 「今天」合併各台（S3-7a；計畫 2026-11-01-board-multi-home 設計決定 4）：每台各自的 web.get_overview，
 // 這裡把幾份併成一份給畫面；數字都是各台伺服器算好的再相加（FEN-N3：前端不自己算規則）。
@@ -80,10 +80,7 @@ export function mergeWork(parts: readonly SiteOverview[], picked: readonly strin
   };
 }
 
-/** 「今天先做」最多幾筆（伺服器也只給 3 筆；幾台合起來再取前 3）。 */
-export const FOCUS_MAX = 3;
-
-/** 今天先做的一筆，帶著它在哪一台。 */
+/** 今天三件的一筆，帶著它在哪一台。 */
 export interface SitedFocus {
   site: SiteRef;
   key: string;
@@ -91,14 +88,15 @@ export interface SitedFocus {
 }
 
 /**
- * 各台的「今天先做」（DEV-179，web.get_overview 的 focus）併在一起：照 priority_rank 穩定排（同 rank 照台的順序），
- * 取前 3。秘書篩選照各台的 key。分數、分級都是伺服器算的（FEN-N3），這裡只排。
+ * 各台的「今天三件」（DEV-180，web.get_overview 的 focus）併在一起：每台的名單是伺服器當天固定的（TSK-35），
+ * 台內照伺服器的順序（做完的留在原位），幾台時照 priority_rank 一筆一筆合（同 rank 照台的順序），不截掉——
+ * 每台各自最多 3 件，主人要看到每台今天要做的。秘書篩選照各台的 key。分數、分級都是伺服器算的（FEN-N3）。
  */
 export function mergeFocus(
   parts: readonly SiteOverview[],
   picked: readonly string[],
 ): SitedFocus[] {
-  const all = parts.flatMap((p) =>
+  const lists = parts.map((p) =>
     (p.data?.focus ?? [])
       .filter((item) => matchAgent(picked, item.agent, p.site.key))
       .map((item) => ({
@@ -107,7 +105,17 @@ export function mergeFocus(
         item,
       })),
   );
-  return byRank(all, (f) => f.item).slice(0, FOCUS_MAX);
+  const out: SitedFocus[] = [];
+  for (;;) {
+    let best: SitedFocus[] | undefined;
+    for (const list of lists) {
+      const head = list[0];
+      if (head && (!best?.[0] || rankOf(head.item) < rankOf(best[0].item))) best = list;
+    }
+    const next = best?.shift();
+    if (!next) return out;
+    out.push(next);
+  }
 }
 
 /** 一台的現在這一期目標（年／季／月，各台各自算）。 */

@@ -158,7 +158,7 @@ func TestGetOverviewRoute(t *testing.T) {
 	}
 }
 
-// DEV-179：tasks 塊登記的 focus（今天先做）與 period_goals（現在這一期的期間目標）填進總覽。
+// DEV-179：tasks 塊登記的 focus（今天三件）與 period_goals（現在這一期的期間目標）填進總覽。
 func TestOverviewFillsFocusAndPeriodGoals(t *testing.T) {
 	m := fixture(
 		app.BoardPart{Key: "focus", Load: func(context.Context) (any, error) {

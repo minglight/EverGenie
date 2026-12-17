@@ -13,7 +13,7 @@ import (
 	"github.com/minglight/evergenie/sdk"
 )
 
-// 首頁的 focus（今天先做）與 period_goals（現在這一期的期間目標）：塊把任務單、待辦、Goal 接起來（DEV-179）。
+// 首頁的 focus（今天三件）與 period_goals（現在這一期的期間目標）：塊把任務單、待辦、Goal 接起來（DEV-179）。
 func TestBoardFocusAndPeriodGoals(t *testing.T) {
 	h := homefixture.New(t)
 	ctx := context.Background()
@@ -60,8 +60,19 @@ func TestBoardFocusAndPeriodGoals(t *testing.T) {
 		t.Fatal(err)
 	}
 	items := focus.([]sdk.FocusItem)
-	if len(items) != 2 || items[0].Title != "繳費" || items[0].PriorityTier != sdk.PriorityTierFirst || items[1].PriorityTier != sdk.PriorityTierUrgent {
-		t.Fatalf("今天先做：重要又急的在前，24 小時內到期的算急排後面；沒到期、沒標籤的單不進：%+v", items)
+	if len(items) != 2 || items[0].Title != "繳費" || items[0].PriorityTier != sdk.PriorityTierFirst || items[1].ID == "" || items[1].GoalTitle != "這個月把文件整理完" || items[0].Done || items[0].How != sdk.FocusHowAuto {
+		t.Fatalf("今天三件：重要又急的在前，掛在這一期目標的單自動算重要也進；只急不重要的待辦不進：%+v", items)
+	}
+	// 經過真的任務單與待辦：做完那筆待辦，名單照舊、標做完（不自動補）。
+	if _, err := blk.ReminderStore().Done(ctx, items[0].ID, "owner(test)"); err != nil {
+		t.Fatal(err)
+	}
+	again, err := parts["focus"].Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.([]sdk.FocusItem); len(got) != 2 || !got[0].Done || got[0].ID != items[0].ID || got[1].Done {
+		t.Fatalf("做完的留在名單上：%+v", got)
 	}
 	pg, err := parts["period_goals"].Load(ctx)
 	if err != nil {

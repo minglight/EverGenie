@@ -269,7 +269,7 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 // Guards: REQ-116, REQ-144
 func TestEveryRouteHasClientMethod(t *testing.T) {
 	c := &Client{}
-	clients := map[string]any{"bus": NewBusClient(c), "engine": NewEngineClient(c), "engine_host": NewEngineHostClient(c), "session": NewSessionClient(c), "notify": NewNotifyClient(c), "tasks": NewTasksClient(c), "reminders": NewRemindersClient(c), "vault": NewVaultClient(c)}
+	clients := map[string]any{"bus": NewBusClient(c), "engine": NewEngineClient(c), "engine_host": NewEngineHostClient(c), "session": NewSessionClient(c), "notify": NewNotifyClient(c), "tasks": NewTasksClient(c), "reminders": NewRemindersClient(c), "vault": NewVaultClient(c), "focus": NewFocusClient(c)}
 	for _, route := range Routes {
 		client, ok := clients[route.Service]
 		if !ok {

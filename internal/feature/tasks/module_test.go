@@ -10,6 +10,7 @@ import (
 	"github.com/minglight/evergenie/internal/base/bus"
 	"github.com/minglight/evergenie/internal/base/timer"
 	"github.com/minglight/evergenie/internal/base/vault/homefixture"
+	"github.com/minglight/evergenie/internal/feature/tasks/focus"
 	"github.com/minglight/evergenie/internal/feature/tasks/goal"
 	"github.com/minglight/evergenie/internal/feature/tasks/job"
 	"github.com/minglight/evergenie/internal/feature/tasks/reminder"
@@ -63,7 +64,7 @@ func TestBlockAssemblesStartsAndStops(t *testing.T) {
 	for _, m := range blk.Modules() {
 		order = append(order, m.Name())
 	}
-	if got := strings.Join(order, ","); got != "job,task,reminder,goal" {
+	if got := strings.Join(order, ","); got != "job,task,reminder,goal,focus" {
 		t.Fatalf("子模組順序 %s", got)
 	}
 	all := app.New(messages, timing, blk)
@@ -79,7 +80,7 @@ func TestBlockAssemblesStartsAndStops(t *testing.T) {
 		services = append(services, mt.Service)
 	}
 	sort.Strings(services)
-	if got := strings.Join(services, ","); got != "goals,reminders,scheduler,tasks" {
+	if got := strings.Join(services, ","); got != "focus,goals,reminders,scheduler,tasks" {
 		t.Fatalf("路由 %s", got)
 	}
 	if sources, err := all.NoticeSources(); err != nil || len(sources) != 1 || sources[0].Name != "goals" {
@@ -107,14 +108,14 @@ func TestBlockAssemblesStartsAndStops(t *testing.T) {
 	}
 }
 
-// 塊的指令就是四個子套件的指令合起來，一個不多一個不少。
+// 塊的指令就是五個子套件的指令合起來，一個不多一個不少。
 func TestBlockCommandsMergeSubpackages(t *testing.T) {
 	cmds, err := Commands()
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := 0
-	for _, set := range []map[string]app.Command{task.Commands(), reminder.Commands(), goal.Commands(), job.Commands()} {
+	for _, set := range []map[string]app.Command{task.Commands(), reminder.Commands(), goal.Commands(), job.Commands(), focus.Commands()} {
 		want += len(set)
 		for name := range set {
 			if _, ok := cmds[name]; !ok {

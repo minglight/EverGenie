@@ -26,6 +26,10 @@ var Routes = []Route{
 	{Service: "goals", Method: "done", Path: "/api/goals/done", Request: "GoalsDoneRequest", Response: "GoalsDoneResponse"},
 	{Service: "goals", Method: "withdraw", Path: "/api/goals/withdraw", Request: "GoalsWithdrawRequest", Response: "GoalsWithdrawResponse"},
 	{Service: "goals", Method: "periods", Path: "/api/goals/periods", Request: "GoalsPeriodsRequest", Response: "GoalsPeriodsResponse"},
+	{Service: "focus", Method: "list", Path: "/api/focus/list", Request: "FocusListRequest", Response: "FocusListResponse"},
+	{Service: "focus", Method: "add", Path: "/api/focus/add", Request: "FocusAddRequest", Response: "FocusAddResponse"},
+	{Service: "focus", Method: "remove", Path: "/api/focus/remove", Request: "FocusRemoveRequest", Response: "FocusRemoveResponse"},
+	{Service: "focus", Method: "more", Path: "/api/focus/more", Request: "FocusMoreRequest", Response: "FocusMoreResponse"},
 
 	{Service: "tasks", Method: "waiting", Path: "/api/tasks/waiting", Request: "TasksWaitingRequest", Response: "TasksWaitingResponse", Stream: false},
 	{Service: "tasks", Method: "stale", Path: "/api/tasks/stale", Request: "TasksStaleRequest", Response: "TasksStaleResponse", Stream: false},

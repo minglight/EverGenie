@@ -631,11 +631,20 @@ ExtensionPoint.ID string id,omitempty
 ExtensionPoint.Kind sdk.ExtensionKind kind,omitempty
 ExtensionPoint.OwnerOnly bool owner_only,omitempty
 ExtensionPoint.Package string package,omitempty
+FocusAddRequest struct
+FocusAddRequest.By *sdk.Actor by,omitempty
+FocusAddRequest.ID string id,omitempty
+FocusAddRequest.Kind sdk.FocusKind kind,omitempty
+FocusAddResponse struct
+FocusAddResponse.Items []sdk.FocusItem items,omitempty
+FocusHow string
 FocusItem struct
 FocusItem.Agent string agent,omitempty
+FocusItem.Done bool done
 FocusItem.DueAt time.Time due_at,omitempty
 FocusItem.Goal string goal,omitempty
 FocusItem.GoalTitle string goal_title,omitempty
+FocusItem.How sdk.FocusHow how,omitempty
 FocusItem.ID string id,omitempty
 FocusItem.Kind sdk.FocusKind kind,omitempty
 FocusItem.PriorityRank int32 priority_rank
@@ -644,6 +653,21 @@ FocusItem.StaleDays int32 stale_days
 FocusItem.Status string status,omitempty
 FocusItem.Title string title,omitempty
 FocusKind string
+FocusListRequest struct
+FocusListResponse struct
+FocusListResponse.Items []sdk.FocusItem items,omitempty
+FocusMoreRequest struct
+FocusMoreRequest.By *sdk.Actor by,omitempty
+FocusMoreResponse struct
+FocusMoreResponse.Added *sdk.FocusItem added,omitempty
+FocusMoreResponse.Items []sdk.FocusItem items,omitempty
+FocusRemoveRequest struct
+FocusRemoveRequest.By *sdk.Actor by,omitempty
+FocusRemoveRequest.ID string id,omitempty
+FocusRemoveRequest.Kind sdk.FocusKind kind,omitempty
+FocusRemoveResponse struct
+FocusRemoveResponse.Added *sdk.FocusItem added,omitempty
+FocusRemoveResponse.Items []sdk.FocusItem items,omitempty
 Follow string
 ForkInfo struct
 ForkInfo.BaseVersion string base_version,omitempty
@@ -2667,6 +2691,8 @@ enum.ErrorCodeUnavailable unavailable
 enum.ExtensionKindPageSlot page_slot
 enum.ExtensionKindPromptAppend prompt_append
 enum.ExtensionKindSetting setting
+enum.FocusHowAuto auto
+enum.FocusHowOwner owner
 enum.FocusKindReminder reminder
 enum.FocusKindTask task
 enum.FollowCheck check

@@ -306,6 +306,22 @@ func (c *goalsClient) Periods(ctx context.Context, req *GoalsPeriodsRequest) (*G
 	return Invoke[GoalsPeriodsRequest, GoalsPeriodsResponse](ctx, c.c, "/api/goals/periods", req)
 }
 
+type focusClient struct{ c *Client }
+
+func NewFocusClient(c *Client) FocusAPI { return &focusClient{c: c} }
+func (c *focusClient) List(ctx context.Context, req *FocusListRequest) (*FocusListResponse, error) {
+	return Invoke[FocusListRequest, FocusListResponse](ctx, c.c, "/api/focus/list", req)
+}
+func (c *focusClient) Add(ctx context.Context, req *FocusAddRequest) (*FocusAddResponse, error) {
+	return Invoke[FocusAddRequest, FocusAddResponse](ctx, c.c, "/api/focus/add", req)
+}
+func (c *focusClient) Remove(ctx context.Context, req *FocusRemoveRequest) (*FocusRemoveResponse, error) {
+	return Invoke[FocusRemoveRequest, FocusRemoveResponse](ctx, c.c, "/api/focus/remove", req)
+}
+func (c *focusClient) More(ctx context.Context, req *FocusMoreRequest) (*FocusMoreResponse, error) {
+	return Invoke[FocusMoreRequest, FocusMoreResponse](ctx, c.c, "/api/focus/more", req)
+}
+
 func (c *engineHostClient) CheckAction(ctx context.Context, req *EngineHostCheckActionRequest) (*EngineHostCheckActionResponse, error) {
 	return Invoke[EngineHostCheckActionRequest, EngineHostCheckActionResponse](ctx, c.c, "/api/engine_host/check_action", req)
 }

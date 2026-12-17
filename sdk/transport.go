@@ -24,6 +24,7 @@ var serviceTypes = map[string]reflect.Type{
 	"web": reflect.TypeFor[WebAPI](), "package": reflect.TypeFor[PackageAPI](),
 	"goals": reflect.TypeFor[GoalsAPI](), "policy": reflect.TypeFor[PolicyAPI](), "system": reflect.TypeFor[SystemAPI](),
 	"scheduler": reflect.TypeFor[SchedulerAPI](),
+	"focus":     reflect.TypeFor[FocusAPI](),
 	"agents":    reflect.TypeFor[AgentsAPI](),
 	"personas":  reflect.TypeFor[PersonasAPI](),
 	"rules":     reflect.TypeFor[RulesAPI](),

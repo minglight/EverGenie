@@ -1,5 +1,5 @@
 // Package priority 是任務單與待辦共用的重要緊急規則（DEV-179，說明卡 ai_docs/modules/tasks.md 的 TSK-31～TSK-34）：
-// 欄位值的檢查、主人設過的秘書不能改、讀的時候算實際值與排序、首頁「今天先做」怎麼挑。沒有 Module（同 tasks/attach）。
+// 欄位值的檢查、主人設過的秘書不能改、讀的時候算實際值與排序、首頁「今天三件」的候選與排序（每天固定的名單在 tasks/focus）。沒有 Module（同 tasks/attach）。
 // 只認得 sdk 的型別，不讀檔以外的東西、不呼叫別的模組；時間一律由呼叫端給（可注入的時鐘、家的時區）。
 package priority
 
