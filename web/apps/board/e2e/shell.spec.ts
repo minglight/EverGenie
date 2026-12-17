@@ -197,7 +197,9 @@ test("TestMobileFilterBarHidesOnScrollDown", async ({ page, isMobile }) => {
   await expect(wrap).not.toHaveAttribute("data-hidden", "true");
   const main = page.locator("main");
   // 今天頁的資料是開頁後才陸續載進來的：等到捲得動再量。
-  await expect.poll(() => main.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(200);
+  await expect
+    .poll(() => main.evaluate((el) => el.scrollHeight - el.clientHeight))
+    .toBeGreaterThan(200);
   // 收起後位置要還在新的捲動範圍內（範圍夠才收，DEV-111），所以不用固定捲到很下面；範圍多少都能收。
   await main.evaluate((el) => el.scrollTo({ top: 100 }));
   await expect(wrap).toHaveAttribute("data-hidden", "true");
