@@ -8,6 +8,7 @@ import { CollapsibleGroup } from "../../components/CollapsibleGroup";
 import { CycleTag } from "../../components/CycleTag";
 import { FilterEmpty } from "../../components/FilterEmpty";
 import { Pill, type PillTone } from "../../components/Pill";
+import { PriorityBadge } from "../../components/PriorityBadge";
 import { QuickInput } from "../../components/QuickInput";
 import { SearchBox } from "../../components/SearchBox";
 import { SiteProblems } from "../../components/SiteNotice";
@@ -29,9 +30,11 @@ import { markDone } from "../../data/reminderActions";
 import { homeSearch, type Site } from "../../data/sites";
 import { type TextKey, t } from "../../i18n/zh-TW";
 import { isRoutine } from "../../lib/cycle";
+import { isOverdue, reminderDue } from "../../lib/due";
 import { clockText, parseIso, timeLabel } from "../../lib/format";
 import { useIsDesktop } from "../../lib/media";
 import { useNow } from "../../lib/now";
+import { byRank, readSortMode, type SortMode, writeSortMode } from "../../lib/priority";
 import { Slot } from "../../pkg/Slot";
 import { type ReminderView, remindersQuery, reminderViews } from "./queries";
 import { ReminderMenu } from "./ReminderMenu";
@@ -137,6 +140,13 @@ function ReminderRow({
           <span className="block truncate text-[15px]">{r.content}</span>
           <span className="flex min-w-0 items-center gap-1.5">
             <ItemSiteTag site={site} />
+            {ended ? null : (
+              <PriorityBadge
+                tier={r.priority_tier}
+                staleDays={r.stale_days}
+                overdue={isOverdue(reminderDue(r), now, "reminder")}
+              />
+            )}
             <CycleTag r={r} />
             {ended || !collectsPoints(r) ? null : (
               <Pill
@@ -166,6 +176,15 @@ function ReminderRow({
 }
 
 // 主人待辦：頂端萬用輸入框（新增）、搜尋框，?view= 分段 未完成（預設，依時間分組）／要你回答／已完成（DEV-107）。
+/** 待辦排序：重要緊急＝照 priority_rank、同 rank 用 tie（時間）；時間＝只用 tie（原本的排法）。 */
+function ranked<T extends { item: { priority_rank?: number } }>(
+  sort: SortMode,
+  rows: readonly T[],
+  tie: (a: T, b: T) => number,
+): T[] {
+  return sort === "priority" ? byRank(rows, (r) => r.item, tie) : [...rows].sort(tie);
+}
+
 export function RemindersPage() {
   const desktop = useIsDesktop();
   const now = useNow();
@@ -173,6 +192,12 @@ export function RemindersPage() {
   const { view: viewParam } = useSearch({ strict: false }) as { view?: string };
   const view = pageViewOf(viewParam);
   const [query, setQuery] = useState("");
+  // 排序（DEV-179）：「重要緊急」（預設：時間分組照舊，組內照 priority_rank、同 rank 照時間）或「時間」（原本的排法）。
+  const [sort, setSortState] = useState<SortMode>(readSortMode("reminders"));
+  const setSort = (next: SortMode) => {
+    writeSortMode("reminders", next);
+    setSortState(next);
+  };
   // 每台各抓一份、合成一張清單，每列標台名（S3-7b）；三個分頁各一份，分段上的數字用。
   const openParts = useAcrossSites((site) => remindersQuery("open", site));
   const waitingParts = useAcrossSites((site) => remindersQuery("waiting", site));
@@ -220,21 +245,23 @@ export function RemindersPage() {
       .filter((k) => by.has(k))
       .map((key) => ({
         key,
-        items: [...(by.get(key) ?? [])].sort((a, b) =>
+        items: ranked(sort, by.get(key) ?? [], (a, b) =>
           key === "none"
             ? stamp(b.item.created_at) - stamp(a.item.created_at)
             : stamp(a.item.at) - stamp(b.item.at),
         ),
       }));
-  }, [visible, view, now]);
+  }, [visible, view, now, sort]);
   const routines = useMemo(
     () =>
       view === "open"
-        ? visible
-            .filter((r) => isRoutine(r.item))
-            .sort((a, b) => stamp(a.item.at) - stamp(b.item.at))
+        ? ranked(
+            sort,
+            visible.filter((r) => isRoutine(r.item)),
+            (a, b) => stamp(a.item.at) - stamp(b.item.at),
+          )
         : [],
-    [visible, view],
+    [visible, view, sort],
   );
   const flat = useMemo(
     () =>
@@ -312,6 +339,22 @@ export function RemindersPage() {
         ariaLabel={t("reminders.views")}
         compact={desktop}
       />
+      {view === "open" ? (
+        <div className="flex items-center gap-2">
+          <span className="text-[13px] text-muted">{t("priority.sort")}</span>
+          <Segmented
+            options={(["priority", "time"] as const).map((v) => ({
+              value: v,
+              label: t(v === "priority" ? "priority.sort.priority" : "priority.sort.time"),
+            }))}
+            value={sort}
+            onChange={setSort}
+            ariaLabel={t("priority.sort")}
+            compact={desktop}
+            className="w-auto"
+          />
+        </div>
+      ) : null}
       <SiteProblems what={t("page.reminders")} failed={failedSites(parts)} />
       {!loaded ? (
         primary?.isError ? (

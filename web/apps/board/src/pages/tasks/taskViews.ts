@@ -1,5 +1,6 @@
 import type { Task } from "@evergenie/sdk-web";
 import { openStatuses } from "../../data/queries";
+import { rankOf } from "../../lib/priority";
 import { isDelivery } from "../../lib/taskText";
 
 /**
@@ -87,6 +88,18 @@ export function compareOpen(a: Task, b: Task): number {
     default:
       return ms(b.updated_at, 0) - ms(a.updated_at, 0);
   }
+}
+
+/**
+ * 排序切成「重要緊急」（DEV-179，預設）：狀態分組照舊（看板本來就一欄一種），同一組裡照伺服器的 priority_rank，
+ * 同 rank 照原本的順序（先用 compareOpen 排好再用這個穩定排序）。
+ */
+export function comparePriority(a: Task, b: Task): number {
+  const status = (t: Task) => {
+    const i = openStatuses.indexOf(t.status as OpenStatus);
+    return i < 0 ? openStatuses.length : i;
+  };
+  return status(a) - status(b) || rankOf(a) - rankOf(b);
 }
 
 /** 「已結束」：最近結的在前。 */

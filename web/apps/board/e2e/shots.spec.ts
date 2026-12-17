@@ -1858,6 +1858,8 @@ for (const scheme of ["light", "dark"] as const) {
     await page.goto("/goals");
     await page.getByRole("button", { name: "新增 Goal" }).click();
     const dialog = page.getByRole("dialog", { name: "新增 Goal" });
+    // 預設是期間目標（DEV-179）；這張截圖拍「一件大事」的四欄表單。
+    await dialog.getByRole("button", { name: "一件大事" }).click();
     await dialog.getByLabel("標題", { exact: true }).fill("把這季的簡報做完");
     await dialog
       .getByLabel("要做到什麼（完成的樣子）")

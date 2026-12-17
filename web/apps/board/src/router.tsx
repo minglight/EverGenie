@@ -1,3 +1,4 @@
+import type { PeriodKind } from "@evergenie/sdk-web";
 import { createRootRoute, createRoute, createRouter, redirect } from "@tanstack/react-router";
 import { flushDeferred, installDeferredFlush } from "./data/deferred";
 import { type HomeSearch, parseHomeSearch } from "./data/sites";
@@ -226,13 +227,16 @@ const policy = createRoute({
 
 // Goal（REQ-203、D-39）：?view= 是清單的分段，/goals/$id 是詳情。
 const goalViewNames = ["active", "draft", "ended"] as const;
+const periodKindNames = ["month", "quarter", "year"] as const;
 const goals = createRoute({
   getParentRoute: () => root,
   path: "/goals",
   // 標題與秘書篩選列跟任務單、排程一樣：三個分頁共用外框，切過去頂端不會跳。
   staticData: { title: "page.tasks", agentFilter: true },
-  validateSearch: (s: Record<string, unknown>): { view?: GoalView } => ({
+  // ?new=month|quarter|year：打開「新增 Goal」、期間目標那一種（DEV-179，今天頁「還沒設這個月的目標」連過來）。
+  validateSearch: (s: Record<string, unknown>): { view?: GoalView; new?: PeriodKind } => ({
     view: oneOf(s.view, goalViewNames),
+    new: oneOf(s.new, periodKindNames),
   }),
   component: GoalsPage,
 });

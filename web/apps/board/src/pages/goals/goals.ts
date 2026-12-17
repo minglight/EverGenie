@@ -152,6 +152,8 @@ export interface NewGoalInput {
   criteria: string;
   /** 負責的秘書（職位 id）；空的＝不指定。 */
   agent: string;
+  /** 期間目標（DEV-179）：2027、2027-Q1、2027-01；空的＝一般 Goal。標題可以空（伺服器用原話第一行）。 */
+  period?: string;
 }
 
 /** 主人直接開 Goal（D-39）：建好就是進行中。`site`＝建在哪台（預設主伺服器；`input.agent` 是那台的職位 id）。 */
@@ -162,10 +164,11 @@ export async function createGoal(
   site: SiteRef = PRIMARY,
 ): Promise<Goal> {
   const res = await apiFor(site).goals.create({
-    title: input.title.trim(),
+    title: input.title.trim() || undefined,
     text: input.text.trim(),
     criteria: input.criteria.trim(),
     agent: input.agent || undefined,
+    period: input.period || undefined,
   });
   const goal = res.goal;
   if (!goal?.id) throw new Error(t("ui.loadFailed", { what: "Goal" }));

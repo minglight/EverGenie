@@ -31,12 +31,15 @@ import { relativeAgo, waitedFor } from "../../lib/format";
 import { HIT_44 } from "../../lib/hit";
 import { useIsDesktop } from "../../lib/media";
 import { useNow } from "../../lib/now";
+import { readSortMode, type SortMode, writeSortMode } from "../../lib/priority";
 import { statusText, statusTone } from "../../lib/taskText";
 import { TaskBoard } from "./TaskBoard";
+import { TaskPriorityLine } from "./TaskPriorityLine";
 import { awaitingClose, readTaskLayout, type TaskLayout, writeTaskLayout } from "./taskBoardRules";
 import {
   compareClosed,
   compareOpen,
+  comparePriority,
   inStatuses,
   matchesQuery,
   type OpenStatus,
@@ -95,6 +98,12 @@ export function TasksPage({ chat }: { chat?: TaskChatSlot } = {}) {
     [view, board, search.status],
   );
   const [query, setQuery] = useState("");
+  // 排序（DEV-179）：「重要緊急」（預設）或「時間」（原本的排法）；記在瀏覽器（FEN-5 的方便類）。
+  const [sort, setSortState] = useState<SortMode>(readSortMode("tasks"));
+  const setSort = (next: SortMode) => {
+    writeSortMode("tasks", next);
+    setSortState(next);
+  };
   // 每台各抓一份、合成一張清單，每列標台名（S3-7b）；只有一台時就是主伺服器那一份。
   const siteAgents = useSiteAgents();
   const agentsOf = useMemo(
@@ -137,8 +146,12 @@ export function TasksPage({ chat }: { chat?: TaskChatSlot } = {}) {
   const all = useMemo(() => {
     const rows = flattenParts(parts).filter(({ item }) => inStatuses(statuses, item.task));
     const cmp = view === "closed" ? compareClosed : compareOpen;
-    return rows.sort((a, b) => cmp(a.item.task, b.item.task));
-  }, [parts, view, statuses]);
+    rows.sort((a, b) => cmp(a.item.task, b.item.task));
+    // 重要緊急：同一個狀態裡照 priority_rank，同 rank 照上面排好的順序（sort 是穩定的）。
+    if (view === "open" && sort === "priority")
+      rows.sort((a, b) => comparePriority(a.item.task, b.item.task));
+    return rows;
+  }, [parts, view, statuses, sort]);
   const rows = useMemo(
     () =>
       all.filter(
@@ -253,6 +266,22 @@ export function TasksPage({ chat }: { chat?: TaskChatSlot } = {}) {
           />
         ) : null}
       </div>
+      {view === "open" ? (
+        <div className="flex items-center gap-2">
+          <span className="text-[13px] text-muted">{t("priority.sort")}</span>
+          <Segmented
+            options={(["priority", "time"] as const).map((v) => ({
+              value: v,
+              label: t(v === "priority" ? "priority.sort.priority" : "priority.sort.time"),
+            }))}
+            value={sort}
+            onChange={setSort}
+            ariaLabel={t("priority.sort")}
+            compact={desktop}
+            className="w-auto"
+          />
+        </div>
+      ) : null}
       {board ? null : (
         <Segmented
           options={taskPageViews.map((v) => ({
@@ -459,6 +488,7 @@ function TaskListRow({
           <RowCode id={task.id} />
           {task.title}
         </span>
+        {view === "open" ? <TaskPriorityLine task={task} now={now} /> : null}
       </Link>
     </li>
   );

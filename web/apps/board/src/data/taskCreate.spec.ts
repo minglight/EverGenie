@@ -49,10 +49,24 @@ describe("看板開任務單的請求", () => {
   // Guards: REQ-186
   test("開完單，全部未結的清單馬上有這張，等你的清單不動", () => {
     const client = new QueryClient();
-    const old: Task = { id: "SEC-1", title: "舊的", archived: false, nudges: 0 };
+    const old: Task = {
+      id: "SEC-1",
+      title: "舊的",
+      archived: false,
+      nudges: 0,
+      priority_rank: 0,
+      stale_days: 0,
+    };
     client.setQueryData(["tasks", "all"], [{ task: old, waitingDays: 0 }]);
     client.setQueryData(["tasks", "waiting"], []);
-    const created: Task = { id: "SEC-2", title: "新的", archived: false, nudges: 0 };
+    const created: Task = {
+      id: "SEC-2",
+      title: "新的",
+      archived: false,
+      nudges: 0,
+      priority_rank: 0,
+      stale_days: 0,
+    };
     addToTaskLists(client, created);
     const rows = client.getQueryData<{ task: Task }[]>(["tasks", "all"]);
     expect(rows?.map((r) => r.task.id)).toEqual(["SEC-2", "SEC-1"]);

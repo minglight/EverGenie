@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import {
   compareClosed,
   compareOpen,
+  comparePriority,
   inStatuses,
   matchesQuery,
   parseStatuses,
@@ -118,5 +119,22 @@ describe("任務單搜尋", () => {
     expect(matchesQuery(t1, "force 123")).toBe(true);
     expect(matchesQuery(t1, "force 迷宮")).toBe(false);
     expect(matchesQuery(t1, "   ")).toBe(true);
+  });
+});
+
+// DEV-179：排序「重要緊急」＝同一個狀態裡照伺服器的 priority_rank，同 rank 照「時間」的排法。
+describe("「重要緊急」與「時間」兩種排法", () => {
+  const tasks = [
+    { id: "d-old", status: "doing", updated_at: "2026-11-01T00:00:00Z", priority_rank: 30 },
+    { id: "d-new", status: "doing", updated_at: "2026-11-03T00:00:00Z", priority_rank: 30 },
+    { id: "d-first", status: "doing", updated_at: "2026-10-01T00:00:00Z", priority_rank: 1 },
+    { id: "ask", status: "waiting_user", created_at: "2026-11-02T00:00:00Z", priority_rank: 99 },
+  ] as Task[];
+  test("時間：原本的排法", () => {
+    expect(ids(tasks, compareOpen)).toEqual(["ask", "d-new", "d-old", "d-first"]);
+  });
+  test("重要緊急：狀態分組不變，組內照 rank，同 rank 照時間", () => {
+    const byTime = [...tasks].sort(compareOpen);
+    expect(ids(byTime, comparePriority)).toEqual(["ask", "d-first", "d-new", "d-old"]);
   });
 });

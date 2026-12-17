@@ -1,4 +1,4 @@
-import type { Task, TasksCreateRequest, TaskType } from "@evergenie/sdk-web";
+import type { PriorityLevel, Task, TasksCreateRequest, TaskType } from "@evergenie/sdk-web";
 import { showToast } from "@evergenie/ui";
 import type { QueryClient } from "@tanstack/react-query";
 import { t } from "../i18n/zh-TW";
@@ -19,6 +19,12 @@ export interface NewTaskInput {
   criteria?: string;
   /** 附件（TSK-28）：已經傳到那台的 `/share/<名字>` 連結。 */
   attachments?: string[];
+  /** 重要（DEV-179）：沒選就不送（沒設）。 */
+  importance?: PriorityLevel | "";
+  /** 到期（YYYY-MM-DD 或 YYYY-MM-DD HH:MM，伺服器照家的時區算）；空＝沒期限。 */
+  dueAt?: string;
+  /** 手動的緊急：看板只會在選「不急」時送 low。 */
+  urgency?: PriorityLevel | "";
 }
 
 export function taskRequest(input: NewTaskInput): TasksCreateRequest {
@@ -34,6 +40,9 @@ export function taskRequest(input: NewTaskInput): TasksCreateRequest {
   const criteria = input.criteria?.trim();
   if (criteria) req.criteria = criteria;
   if (input.attachments && input.attachments.length > 0) req.attachments = input.attachments;
+  if (input.importance) req.importance = input.importance;
+  if (input.dueAt) req.due_at = input.dueAt;
+  if (input.urgency) req.urgency = input.urgency;
   return req;
 }
 

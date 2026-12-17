@@ -1,4 +1,5 @@
 import type {
+  FocusItem,
   Notification,
   Reminder,
   Task,
@@ -13,7 +14,9 @@ import {
   mergedCounts,
   mergedUnread,
   mergedWaitingTotal,
+  mergeFocus,
   mergeWork,
+  periodGoalsBySite,
   type SiteOverview,
   unreadThreads,
 } from "./merged";
@@ -174,5 +177,82 @@ describe("unreadThreads", () => {
     expect(unreadThreads(lists, waiting, []).map((g) => g.thread.name)).toEqual(["work"]);
     expect(unreadThreads(lists, [], ["work"]).map((g) => g.thread.name)).toEqual(["work"]);
     expect(unreadThreads([{ site: A, threads: undefined }], [], [])).toEqual([]);
+  });
+});
+
+// DEV-179：今天先做、期間目標、各台合起來照 rank 排。
+describe("今天先做與期間目標", () => {
+  const f = (id: string, rank: number, agent = "code"): FocusItem => ({
+    kind: "task",
+    id,
+    title: id,
+    agent,
+    priority_rank: rank,
+    stale_days: 0,
+    priority_tier: "important",
+  });
+  test("TestMergeFocusStableTop3：各台合起來照 rank 穩定排、取前 3（同 rank 照台的順序）", () => {
+    const parts: SiteOverview[] = [
+      { site: A, data: overview({ focus: [f("SEC-1", 2), f("SEC-2", 5)] }), failed: false },
+      { site: B, data: overview({ focus: [f("SEC-1", 1), f("SEC-9", 2)] }), failed: false },
+    ];
+    expect(mergeFocus(parts, []).map((x) => x.key)).toEqual([
+      "amy-office/task:SEC-1",
+      "task:SEC-1",
+      "amy-office/task:SEC-9",
+    ]);
+  });
+  test("TestMergeFocusFiltersByAgent：秘書篩選照各台的 key", () => {
+    const parts: SiteOverview[] = [
+      { site: A, data: overview({ focus: [f("SEC-1", 1, "life"), f("SEC-2", 2)] }), failed: false },
+    ];
+    expect(mergeFocus(parts, ["code"]).map((x) => x.item.id)).toEqual(["SEC-2"]);
+  });
+  test("TestMergeWorkSortsByRankOnlyAcrossSites：一台照伺服器順序；兩台時等你的任務單與今天的待辦照 rank", () => {
+    const task = (id: string, rank: number) => ({ ...reviewTask(id, "code"), priority_rank: rank });
+    const r = (id: string, rank: number) => ({ ...todo(id, "code"), priority_rank: rank });
+    const a = overview({
+      waiting_tasks: [
+        { task: task("SEC-1", 5), waiting_days: 0 },
+        { task: task("SEC-2", 1), waiting_days: 0 },
+      ],
+      today_reminders: [r("R-1", 4)],
+    });
+    const b = overview({
+      waiting_tasks: [{ task: task("SEC-3", 2), waiting_days: 0 }],
+      today_reminders: [r("R-2", 1)],
+    });
+    const one = mergeWork([{ site: A, data: a, failed: false }], []);
+    expect(one.items.map((i) => i.id)).toEqual(["SEC-1", "SEC-2"]);
+    const both = mergeWork(
+      [
+        { site: A, data: a, failed: false },
+        { site: B, data: b, failed: false },
+      ],
+      [],
+    );
+    expect(both.items.map((i) => i.key)).toEqual(["SEC-2", "amy-office/SEC-3", "SEC-1"]);
+    expect(both.reminders.map((x) => x.key)).toEqual(["amy-office/R-2", "R-1"]);
+  });
+  test("TestPeriodGoalsBySite：一台一份、月季年順序、只列有設的；沒讀到的不算", () => {
+    const g = (id: string, period: string) => ({
+      goal: { id, period },
+      open_tasks: 0,
+      open_reminders: 0,
+    });
+    const parts: SiteOverview[] = [
+      {
+        site: A,
+        data: overview({
+          period_goals: { year: g("GOAL-1", "2026"), month: g("GOAL-2", "2026-12") },
+        }),
+        failed: false,
+      },
+      { site: B, data: undefined, failed: false },
+    ];
+    const got = periodGoalsBySite(parts);
+    expect(got[0]?.goals.map((x) => x.kind)).toEqual(["month", "year"]);
+    expect(got[0]?.loaded).toBe(true);
+    expect(got[1]?.loaded).toBe(false);
   });
 });

@@ -7,6 +7,7 @@ import { activeGoalsQuery, goalQuery } from "../data/queries";
 import { homeSearch, PRIMARY, type SiteRef } from "../data/sites";
 import { t } from "../i18n/zh-TW";
 import { HIT_44 } from "../lib/hit";
+import { goalOptionText } from "../lib/period";
 
 // 任務單與待辦詳情的「Goal」欄。2026-10-28 起不看簡單／完整模式，一律顯示（作者：Goal 直接放在任務單，REQ-237）。
 // 給了 onChange 就能就地改：選一個進行中的 Goal，或「不掛 Goal」（REQ-232）；沒掛的也顯示，才有地方掛上。
@@ -138,7 +139,7 @@ function GoalSelect({
       ) : null}
       {options.map((g) => (
         <option key={g.id} value={g.id}>
-          {g.id} {g.title}
+          {goalOptionText(g)}
         </option>
       ))}
     </select>

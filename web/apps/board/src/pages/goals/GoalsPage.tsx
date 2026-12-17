@@ -1,4 +1,4 @@
-import type { Goal } from "@evergenie/sdk-web";
+import type { Goal, PeriodKind } from "@evergenie/sdk-web";
 import { Card, EmptyState, Segmented } from "@evergenie/ui";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
@@ -21,6 +21,7 @@ import { relativeAgo } from "../../lib/format";
 import { knownText } from "../../lib/knownText";
 import { useIsDesktop } from "../../lib/media";
 import { useNow } from "../../lib/now";
+import { periodKindOf, periodLabel } from "../../lib/period";
 import {
   type GoalCount,
   type GoalView,
@@ -91,6 +92,12 @@ function GoalRow({ goal, site, count }: { goal: Goal; site: Site; count: GoalCou
       >
         <span className="flex items-center gap-1.5">
           <Pill tone={stateTone[state]}>{knownText(stateKey, state)}</Pill>
+          {goal.period ? <Pill tone="muted">{periodLabel(goal.period)}</Pill> : null}
+          {goal.period_over ? (
+            <span data-testid="goal-period-over">
+              <Pill tone="danger">{t("period.over")}</Pill>
+            </span>
+          ) : null}
           <ItemSiteTag site={site} />
           <span className="truncate text-[13px] text-muted">{by}</span>
           <span className="ml-auto shrink-0 text-xs text-muted">{time}</span>
@@ -111,7 +118,10 @@ function GoalRow({ goal, site, count }: { goal: Goal; site: Site; count: GoalCou
 export function GoalsPage() {
   const desktop = useIsDesktop();
   const navigate = useNavigate();
-  const { view: viewParam } = useSearch({ strict: false }) as { view?: GoalView };
+  const { view: viewParam, new: newKind } = useSearch({ strict: false }) as {
+    view?: GoalView;
+    new?: PeriodKind;
+  };
   const view: GoalView = viewParam ?? "active";
   // 每台各抓一份、合成一張清單，每列標台名（S3-7b）；只有一台時就是主伺服器那一份。
   const parts = useAcrossSites((site) => goalsListQuery(site));
@@ -123,7 +133,12 @@ export function GoalsPage() {
       for (const [goal, c] of Object.entries(p.data ?? {})) out.set(itemKey(p.site, goal), c);
     return out;
   }, [countParts]);
-  const [creating, setCreating] = useState(false);
+  // ?new= 從今天頁「還沒設這個月的目標」來：一進來就打開新增（期間目標）；關掉時把參數拿掉。
+  const [creating, setCreating] = useState(newKind !== undefined);
+  const closeNew = () => {
+    setCreating(false);
+    if (newKind) void navigate({ to: "/goals", search: { view: viewParam }, replace: true });
+  };
   // 分段照每台各自分好再接起來（groupGoals 的排序在同一台內；好幾台時再照同一個時間排一次）。
   const groups = useMemo(() => {
     const out: Record<GoalView, OnSite<Goal>[]> = { active: [], draft: [], ended: [] };
@@ -151,6 +166,20 @@ export function GoalsPage() {
     return out;
   }, [parts, all]);
   const loaded = primary?.data !== undefined;
+  // 現在的目標（DEV-179）：各台進行中、這一期的年／季／月目標，排在清單上面（月、季、年；伺服器算 period_current）。
+  const current = useMemo(() => {
+    const order: Record<PeriodKind, number> = { month: 0, quarter: 1, year: 2 };
+    return groups.active
+      .filter(({ item }) => item.period_current)
+      .sort(
+        (a, b) =>
+          order[periodKindOf(a.item.period) ?? "year"] -
+          order[periodKindOf(b.item.period) ?? "year"],
+      );
+  }, [groups]);
+  // 上面「現在的目標」列過的，下面的清單不再列一次（篩選秘書時照舊只看清單）。
+  const shownCurrent = view === "active" && picked.length === 0 ? current : [];
+  const rest = useMemo(() => rows.filter((r) => !shownCurrent.includes(r)), [rows, shownCurrent]);
   usePublishPageCounts(loaded ? { counts: agentCounts, total: all.length } : null);
 
   return (
@@ -174,7 +203,7 @@ export function GoalsPage() {
         onChange={(next) =>
           void navigate({
             to: "/goals",
-            search: { view: next === "active" ? undefined : next },
+            search: { view: next === "active" ? undefined : next, new: undefined },
             replace: true,
           })
         }
@@ -182,6 +211,23 @@ export function GoalsPage() {
         compact={desktop}
       />
       <SiteProblems what={t("page.goals")} failed={failedSites(parts)} />
+      {shownCurrent.length > 0 ? (
+        <section data-testid="goals-current" className="flex flex-col gap-2">
+          <h2 className="text-[15px] font-bold">{t("period.title")}</h2>
+          <Card className="overflow-hidden">
+            <ul aria-label={t("period.title")} className="m-0 list-none p-0">
+              {shownCurrent.map(({ site, item: g }) => (
+                <GoalRow
+                  key={itemKey(site, g.id ?? "")}
+                  goal={g}
+                  site={site}
+                  count={counts.get(itemKey(site, g.id ?? ""))}
+                />
+              ))}
+            </ul>
+          </Card>
+        </section>
+      ) : null}
       {!loaded ? (
         primary?.isError ? (
           <LoadFailed what={t("goals.loadFailed")} onRetry={() => primary.refetch()} />
@@ -192,10 +238,10 @@ export function GoalsPage() {
         <FilterEmpty />
       ) : rows.length === 0 ? (
         <EmptyState title={t(emptyKeys[view][0])} hint={t(emptyKeys[view][1])} />
-      ) : (
+      ) : rest.length === 0 ? null : (
         <Card className="overflow-hidden">
           <ul aria-label={t("goals.list")} className="m-0 list-none p-0">
-            {rows.map(({ site, item: g }) => (
+            {rest.map(({ site, item: g }) => (
               <GoalRow
                 key={itemKey(site, g.id ?? "")}
                 goal={g}
@@ -206,7 +252,7 @@ export function GoalsPage() {
           </ul>
         </Card>
       )}
-      <NewGoalDialog open={creating} onClose={() => setCreating(false)} />
+      <NewGoalDialog open={creating} onClose={closeNew} kind={newKind} />
     </TasksSection>
   );
 }

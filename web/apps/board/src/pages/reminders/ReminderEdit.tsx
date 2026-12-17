@@ -11,15 +11,19 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { AppWhenField } from "../../components/AppWhenField";
 import { EditButton, EditDialog, EditGroup, editInputClass } from "../../components/EditForm";
+import { DueButtons, DueHint, ImportanceField } from "../../components/PriorityFields";
 import { refreshAll } from "../../data/live";
 import { apiFor, PRIMARY, type SiteRef } from "../../data/sites";
 import { t } from "../../i18n/zh-TW";
+import { dueShown, reminderDueAt } from "../../lib/due";
 import {
   type ReminderDraft,
   reminderDraftErrors,
   reminderDraftOf,
+  reminderKeepsTime,
   reminderPatch,
 } from "../../lib/editPatch";
+import { useNow } from "../../lib/now";
 
 const followKeys = ["none", "remind", "confirm", "check", "discuss"] as const satisfies Follow[];
 const difficultyKeys = ["easy", "normal", "hard"] as const satisfies Difficulty[];
@@ -67,6 +71,7 @@ function ReminderEditDialog({
   onClose: () => void;
 }) {
   const client = useQueryClient();
+  const now = useNow();
   const [before] = useState(() => reminderDraftOf(reminder));
   const [draft, setDraft] = useState<ReminderDraft>(before);
   const [tried, setTried] = useState(false);
@@ -104,10 +109,45 @@ function ReminderEditDialog({
           />
         )}
       </Field>
-      {/* 時間欄位自己有「時間」標籤；底下只補表單才有的說明。 */}
+      <ImportanceField
+        value={draft.importance}
+        onChange={(v) => set("importance", v)}
+        auto={reminder.importance_auto}
+      />
+      {/* 「什麼時候要好？」的四個按鈕就是時間欄位的快捷鍵（DEV-179）：同一區、只有一個時間。
+          時間欄位自己有「時間」標籤；底下只補表單才有的說明。 */}
       <div className="flex flex-col gap-1.5">
-        <AppWhenField value={draft.at} onChange={(d) => set("at", d)} />
-        {before.at && draft.at === null ? (
+        <span className="text-[13px] font-semibold">{t("priority.due")}</span>
+        <DueButtons
+          shown={
+            draft.clearAt
+              ? "none"
+              : dueShown(draft.at, draft.urgency, now, reminderKeepsTime(draft))
+          }
+          onPick={(choice) =>
+            setDraft((d) =>
+              choice === "none"
+                ? {
+                    ...d,
+                    urgency: "low",
+                    at: reminderKeepsTime(d) ? d.at : null,
+                    clearAt: !reminderKeepsTime(d),
+                  }
+                : {
+                    ...d,
+                    at: reminderDueAt(choice, now, d.follow !== "none" ? d.at : null),
+                    urgency: "",
+                    clearAt: false,
+                  },
+            )
+          }
+        />
+        <DueHint auto={reminder.urgency_auto} keepsTime={reminderKeepsTime(draft)} />
+        <AppWhenField
+          value={draft.at}
+          onChange={(d) => setDraft((x) => ({ ...x, at: d, clearAt: d ? false : x.clearAt }))}
+        />
+        {before.at && draft.at === null && !draft.clearAt ? (
           <p className="text-xs text-muted">{t("reminder.editForm.atKeep")}</p>
         ) : draft.cycle !== "once" && draft.at === null ? (
           <p role="status" className="text-xs text-attention-fg">

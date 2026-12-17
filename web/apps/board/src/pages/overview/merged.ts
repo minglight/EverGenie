@@ -1,4 +1,11 @@
-import type { Reminder, ThreadSummary, WebGetOverviewResponse } from "@evergenie/sdk-web";
+import type {
+  FocusItem,
+  PeriodGoal,
+  PeriodKind,
+  Reminder,
+  ThreadSummary,
+  WebGetOverviewResponse,
+} from "@evergenie/sdk-web";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { matchAgent } from "../../data/agentFilter";
@@ -13,6 +20,7 @@ import {
   workFor,
 } from "../../data/waiting";
 import { countsInBadge } from "../../lib/noticeLane";
+import { byRank } from "../../lib/priority";
 
 // 「今天」合併各台（S3-7a；計畫 2026-11-01-board-multi-home 設計決定 4）：每台各自的 web.get_overview，
 // 這裡把幾份併成一份給畫面；數字都是各台伺服器算好的再相加（FEN-N3：前端不自己算規則）。
@@ -54,15 +62,76 @@ export interface MergedWork {
 export function mergeWork(parts: readonly SiteOverview[], picked: readonly string[]): MergedWork {
   const works = parts.map((p) => ({ site: p.site, work: workFor(p.data, picked, p.site) }));
   const all = works.flatMap((w) => w.work.items);
+  const tasks = all.filter((i) => i.kind !== "approve");
+  const reminders = works.flatMap(({ site, work }) =>
+    work.reminders.map((reminder) => ({ site, key: itemKey(site, reminder.id ?? ""), reminder })),
+  );
+  // 一台時照伺服器的順序；幾台合起來時，任務單與今天的待辦照各自的 priority_rank 穩定排（同 rank 照台的順序，DEV-179）。
+  const many = parts.length > 1;
   return {
-    items: [...all.filter((i) => i.kind === "approve"), ...all.filter((i) => i.kind !== "approve")],
+    items: [
+      ...all.filter((i) => i.kind === "approve"),
+      ...(many ? byRank(tasks, (i) => i.task) : tasks),
+    ],
     threads: works.flatMap(({ site, work }) =>
       work.threads.map((thread) => ({ site, key: itemKey(site, thread.name ?? ""), thread })),
     ),
-    reminders: works.flatMap(({ site, work }) =>
-      work.reminders.map((reminder) => ({ site, key: itemKey(site, reminder.id ?? ""), reminder })),
-    ),
+    reminders: many ? byRank(reminders, (r) => r.reminder) : reminders,
   };
+}
+
+/** 「今天先做」最多幾筆（伺服器也只給 3 筆；幾台合起來再取前 3）。 */
+export const FOCUS_MAX = 3;
+
+/** 今天先做的一筆，帶著它在哪一台。 */
+export interface SitedFocus {
+  site: SiteRef;
+  key: string;
+  item: FocusItem;
+}
+
+/**
+ * 各台的「今天先做」（DEV-179，web.get_overview 的 focus）併在一起：照 priority_rank 穩定排（同 rank 照台的順序），
+ * 取前 3。秘書篩選照各台的 key。分數、分級都是伺服器算的（FEN-N3），這裡只排。
+ */
+export function mergeFocus(
+  parts: readonly SiteOverview[],
+  picked: readonly string[],
+): SitedFocus[] {
+  const all = parts.flatMap((p) =>
+    (p.data?.focus ?? [])
+      .filter((item) => matchAgent(picked, item.agent, p.site.key))
+      .map((item) => ({
+        site: p.site,
+        key: itemKey(p.site, `${item.kind ?? ""}:${item.id ?? ""}`),
+        item,
+      })),
+  );
+  return byRank(all, (f) => f.item).slice(0, FOCUS_MAX);
+}
+
+/** 一台的現在這一期目標（年／季／月，各台各自算）。 */
+export interface SitePeriodGoals {
+  site: SiteRef;
+  goals: { kind: PeriodKind; goal: PeriodGoal }[];
+  /** 這台的總覽讀到了（還沒讀到不顯示「還沒設」）。 */
+  loaded: boolean;
+}
+
+/**
+ * 各台現在這一期的目標（DEV-179，web.get_overview 的 period_goals）：不合併，一台一份、標台名；
+ * 順序月、季、年（月是主線）。只列有設的。
+ */
+export function periodGoalsBySite(parts: readonly SiteOverview[]): SitePeriodGoals[] {
+  return parts.map((p) => {
+    const pg = p.data?.period_goals;
+    const goals: { kind: PeriodKind; goal: PeriodGoal }[] = [];
+    for (const kind of ["month", "quarter", "year"] as const) {
+      const g = pg?.[kind];
+      if (g?.goal) goals.push({ kind, goal: g });
+    }
+    return { site: p.site, goals, loaded: p.data !== undefined };
+  });
 }
 
 /** 篩選後「等你處理」的件數：各台伺服器算的相加；主伺服器還沒讀到是 undefined（不先顯示 0）。 */

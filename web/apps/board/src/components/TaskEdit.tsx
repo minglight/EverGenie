@@ -3,10 +3,12 @@ import { type AgentOption, AgentPicker, cn, Field, Segmented } from "@evergenie/
 import { useState } from "react";
 import { t } from "../i18n/zh-TW";
 import { type TaskDraft, taskDraftErrors, taskDraftOf, taskPatch } from "../lib/editPatch";
+import { useNow } from "../lib/now";
 import { EditButton, EditDialog, EditGroup, editInputClass } from "./EditForm";
+import { ImportanceField, TaskDueField } from "./PriorityFields";
 
 /**
- * 任務詳情的「編輯」（WEB-161）：一顆按鈕打開整張表單（標題、負責秘書、類型、需求、驗收條件），
+ * 任務詳情的「編輯」（WEB-161）：一顆按鈕打開整張表單（標題、負責秘書、類型、重要、什麼時候要好、需求、驗收條件），
  * 預填現值，儲存一次 tasks.update、只送改過的欄位。存檔怎麼送、送完怎麼刷新由呼叫端給（單在哪台由它決定）。
  */
 export function TaskEdit({
@@ -46,6 +48,7 @@ function TaskEditDialog({
   onSave: (patch: ReturnType<typeof taskPatch>) => Promise<void>;
   onClose: () => void;
 }) {
+  const now = useNow();
   const [before] = useState(() => taskDraftOf(task));
   const [draft, setDraft] = useState<TaskDraft>(before);
   const [tried, setTried] = useState(false);
@@ -104,6 +107,17 @@ function TaskEditDialog({
           ]}
         />
       </EditGroup>
+      <ImportanceField
+        value={draft.importance}
+        onChange={(v) => set("importance", v)}
+        auto={task.importance_auto}
+      />
+      <TaskDueField
+        value={draft.due}
+        onChange={(v) => set("due", v)}
+        now={now}
+        auto={task.urgency_auto}
+      />
       <Field label={t("task.section.body")}>
         {(control) => (
           <textarea

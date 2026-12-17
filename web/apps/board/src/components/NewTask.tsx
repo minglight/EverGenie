@@ -1,4 +1,4 @@
-import { ApiError, type TaskType } from "@evergenie/sdk-web";
+import { ApiError, type PriorityLevel, type TaskType } from "@evergenie/sdk-web";
 import { cn, Field, Segmented, Sheet, Spinner, showToast } from "@evergenie/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -10,15 +10,31 @@ import { homeSearch } from "../data/sites";
 import { createTask } from "../data/taskCreate";
 import { t } from "../i18n/zh-TW";
 import { useDraft } from "../lib/draft";
+import { type DueDraft, dueText } from "../lib/due";
+import { levelOrClear } from "../lib/editPatch";
 import { HIT_44 } from "../lib/hit";
 import { lastTaskAgentIn, writeLastTaskAgent } from "../lib/lastAgent";
 import { useIsDesktop } from "../lib/media";
+import { useNow } from "../lib/now";
+import { goalOptionText } from "../lib/period";
 import { ActionButton } from "./ActionButton";
 import { AttachChip, FileDraftList, useFileDrafts } from "./FileDrafts";
+import { ImportanceField, TaskDueField } from "./PriorityFields";
 import { enabledAgentKeys, SiteAgentPicker, useSiteTarget } from "./SitePick";
 import { SitePickChip, siteName } from "./SiteTag";
 
-const FIELDS = ["title", "agent", "type", "body", "goal", "criteria"];
+const FIELDS = [
+  "title",
+  "agent",
+  "type",
+  "body",
+  "goal",
+  "criteria",
+  "importance",
+  "due_at",
+  "urgency",
+];
+const NO_DUE: DueDraft = { date: "", time: "", urgency: "" };
 const inputClass =
   "min-h-11 w-full rounded-xl border border-border-strong bg-bg px-3 text-base text-fg outline-none placeholder:text-muted focus-visible:outline-2 focus-visible:outline-focus";
 const chipBase = "inline-flex items-center rounded-full px-2.5 py-1 text-[13px] leading-snug";
@@ -47,6 +63,10 @@ export function NewTask({ onCreated, autoFocus }: NewTaskProps) {
   // 秘書用 agentKey（別台是「台名/職位 id」）：單開在那位秘書所在的台（S3-7b）。
   const { one } = useAgentFilter();
   const [type, setType] = useState<TaskType>("task");
+  // 重要與什麼時候要好（DEV-179）：收在「更多選項」，不選就是沒設（秘書照規則判斷、伺服器照到期算）。
+  const now = useNow();
+  const [importance, setImportance] = useState<PriorityLevel | "">("");
+  const [due, setDue] = useState<DueDraft>(NO_DUE);
   // 掛的 Goal 記住是哪台的：台換了（自己換，或預設秘書那台連上了）就不帶過去（Goal 不跨台）。
   const [goalOf, setGoalOf] = useState({ site: "", id: "" });
   const [panel, setPanel] = useState<null | "agent" | "more">(null);
@@ -74,6 +94,8 @@ export function NewTask({ onCreated, autoFocus }: NewTaskProps) {
     clearBody();
     clearCriteria();
     setType("task");
+    setImportance("");
+    setDue(NO_DUE);
     setGoal("");
     setPanel(null);
     setSheet(false);
@@ -116,6 +138,9 @@ export function NewTask({ onCreated, autoFocus }: NewTaskProps) {
           goal,
           criteria: type === "task" ? criteria : "",
           attachments,
+          importance,
+          dueAt: dueText(due.date, due.time),
+          urgency: levelOrClear(due.urgency),
         },
         agentName,
         (id) => void navigate({ to: "/tasks/$id", params: { id }, search: homeSearch(site) }),
@@ -211,6 +236,22 @@ export function NewTask({ onCreated, autoFocus }: NewTaskProps) {
         )}
       </Field>
     ) : null;
+  const priorityFields = (
+    <>
+      <ImportanceField value={importance} onChange={setImportance} />
+      <TaskDueField
+        value={due}
+        onChange={setDue}
+        now={now}
+        error={fieldError.due_at || fieldError.urgency}
+      />
+      {fieldError.importance ? (
+        <p role="alert" className="text-xs text-danger">
+          {fieldError.importance}
+        </p>
+      ) : null}
+    </>
+  );
   const goalField = (
     <Field label={t("tasks.new.goal")} hint={t("tasks.new.goal.hint")} error={fieldError.goal}>
       {(control) => (
@@ -223,7 +264,7 @@ export function NewTask({ onCreated, autoFocus }: NewTaskProps) {
           <option value="">{t("tasks.new.goal.none")}</option>
           {(goals.data ?? []).map((g) => (
             <option key={g.id} value={g.id}>
-              {g.id} {g.title}
+              {goalOptionText(g)}
             </option>
           ))}
         </select>
@@ -350,6 +391,7 @@ export function NewTask({ onCreated, autoFocus }: NewTaskProps) {
         {desktop && panel === "more" ? (
           <div className="hg-rise flex flex-col gap-4 border-t border-border px-3.5 py-3">
             {typeField}
+            {priorityFields}
             {criteriaField}
             {bodyField}
             {goalField}
@@ -380,6 +422,7 @@ export function NewTask({ onCreated, autoFocus }: NewTaskProps) {
             </Field>
             {agentField}
             {typeField}
+            {priorityFields}
             {criteriaField}
             {bodyField}
             <div className="flex flex-col gap-1.5">

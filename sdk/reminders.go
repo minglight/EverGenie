@@ -169,7 +169,7 @@ type RemindersUpdateRequest struct {
 	Content *string    `json:"content,omitempty"`
 	Follow  *Follow    `json:"follow,omitempty"`
 	Cycle   *Cycle     `json:"cycle,omitempty"`
-	At      *time.Time `json:"at,omitempty"`
+	At      *time.Time `json:"at,omitempty"` // 零值時間（0001-01-01）＝拿掉時間（只有沒跟進方式、不重複的待辦可以；看板的「不急」用它）
 	Owner   *string    `json:"owner,omitempty"`
 	Room    *string    `json:"room,omitempty"`
 	Check   *string    `json:"check,omitempty"`

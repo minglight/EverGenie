@@ -2,6 +2,7 @@ import type {
   Cycle,
   Difficulty,
   Follow,
+  PriorityLevel,
   Reminder,
   RemindersUpdateRequest,
   Task,
@@ -9,7 +10,16 @@ import type {
   TaskType,
 } from "@evergenie/sdk-web";
 import type { TextKey } from "../i18n/zh-TW";
+import { type DueDraft, dueDraftOf, dueText } from "./due";
 import { parseIso } from "./format";
+
+/** 重要、緊急清掉（回到沒設）送空字串；型別上 PriorityLevel 沒有空字串，在這裡轉一次。 */
+export function levelOrClear(v: string): PriorityLevel {
+  return v as PriorityLevel;
+}
+
+/** 待辦時間「拿掉」送的值：零時間（伺服器的 at 是零值＝刪掉，只有沒跟進方式、不重複的待辦會真的沒有時間）。 */
+export const CLEAR_AT = "0001-01-01T00:00:00Z";
 
 // 「編輯」整張表單（WEB-161）：打開時把現值抄成一份草稿，儲存時跟這份比，只送改過的欄位。
 // 跟打開那一刻比（不是跟最新的資料比）：這段時間別人改了沒碰的欄位，也不會被表單蓋回去。
@@ -23,6 +33,12 @@ export interface ReminderDraft {
   difficulty: Difficulty;
   check: string;
   body: string;
+  /** 重要（DEV-179）：空字串＝沒設。 */
+  importance: PriorityLevel | "";
+  /** 手動的緊急：看板只會清掉（選了期限）或設成低（不急）。 */
+  urgency: string;
+  /** 按了「不急」：時間拿掉（只有能沒有時間的待辦）。 */
+  clearAt: boolean;
 }
 
 export type ReminderPatch = Omit<RemindersUpdateRequest, "id" | "by">;
@@ -31,7 +47,8 @@ export function reminderDraftOf(
   r: Pick<
     Reminder,
     "content" | "at" | "owner" | "follow" | "cycle" | "difficulty" | "check" | "body"
-  >,
+  > &
+    Partial<Pick<Reminder, "importance" | "urgency">>,
 ): ReminderDraft {
   return {
     content: r.content ?? "",
@@ -42,11 +59,19 @@ export function reminderDraftOf(
     difficulty: r.difficulty ?? "normal",
     check: r.check ?? "",
     body: r.body ?? "",
+    importance: r.importance ?? "",
+    urgency: r.urgency ?? "",
+    clearAt: false,
   };
 }
 
+/** 待辦的時間能不能拿掉：有跟進方式或週期的要有時間（伺服器會補預設時間、週期的不收），「不急」只設緊急低。跟伺服器 `reminder/schema.go` 的 `at` 必填條件對應，那邊改這裡跟著改。 */
+export function reminderKeepsTime(r: { follow?: string; cycle?: string }): boolean {
+  return (r.follow ?? "none") !== "none" || (r.cycle ?? "once") !== "once";
+}
+
 /**
- * 待辦表單要送的欄位。時間清掉（null）不送：API 沒有「拿掉時間」，沒給＝不動。
+ * 待辦表單要送的欄位。時間清掉（null）不送：沒給＝不動；只有按了「不急」（clearAt）而且這個待辦能沒有時間，才送零時間拿掉。
  * 「要確認什麼」只在跟進方式是「確認」時才有意義（照詳情頁顯示它的條件），其他跟進方式不送。
  */
 export function reminderPatch(before: ReminderDraft, after: ReminderDraft): ReminderPatch {
@@ -54,6 +79,10 @@ export function reminderPatch(before: ReminderDraft, after: ReminderDraft): Remi
   const content = after.content.trim();
   if (content !== before.content.trim()) patch.content = content;
   if (after.at && after.at.getTime() !== before.at?.getTime()) patch.at = after.at.toISOString();
+  else if (after.clearAt && !after.at && before.at && !reminderKeepsTime(after))
+    patch.at = CLEAR_AT;
+  if (after.importance !== before.importance) patch.importance = levelOrClear(after.importance);
+  if (after.urgency !== before.urgency) patch.urgency = levelOrClear(after.urgency);
   if (after.owner !== before.owner) patch.owner = after.owner;
   if (after.follow !== before.follow) patch.follow = after.follow;
   if (after.cycle !== before.cycle) patch.cycle = after.cycle;
@@ -81,12 +110,17 @@ export interface TaskDraft {
   type: TaskType;
   body: string;
   criteria: string;
+  /** 重要（DEV-179）：空字串＝沒設。 */
+  importance: PriorityLevel | "";
+  /** 什麼時候要好（到期＋手動的緊急）。 */
+  due: DueDraft;
 }
 
 export type TaskPatch = Omit<TasksUpdateRequest, "id" | "by">;
 
 export function taskDraftOf(
-  task: Pick<Task, "title" | "agent" | "type" | "body" | "criteria">,
+  task: Pick<Task, "title" | "agent" | "type" | "body" | "criteria"> &
+    Partial<Pick<Task, "importance" | "urgency" | "due_at">>,
 ): TaskDraft {
   return {
     title: task.title ?? "",
@@ -94,6 +128,8 @@ export function taskDraftOf(
     type: task.type ?? "task",
     body: task.body ?? "",
     criteria: task.criteria ?? "",
+    importance: task.importance ?? "",
+    due: dueDraftOf(task.due_at, task.urgency),
   };
 }
 
@@ -111,6 +147,23 @@ export function taskPatch(before: TaskDraft, after: TaskDraft): TaskPatch {
   if (body !== before.body.trim()) patch.body = body;
   const criteria = after.criteria.trim();
   if (after.type === "task" && criteria !== before.criteria.trim()) patch.criteria = criteria;
+  Object.assign(patch, priorityPatch(before, after));
+  return patch;
+}
+
+/**
+ * 任務單的重要與期限要送的欄位（表單、新增任務共用）：到期送 YYYY-MM-DD（伺服器照家的時區算到當天 23:59）
+ * 或 YYYY-MM-DD HH:MM，清掉送空字串；重要、緊急清掉也送空字串。
+ */
+export function priorityPatch(
+  before: Pick<TaskDraft, "importance" | "due">,
+  after: Pick<TaskDraft, "importance" | "due">,
+): Pick<TaskPatch, "importance" | "urgency" | "due_at"> {
+  const patch: Pick<TaskPatch, "importance" | "urgency" | "due_at"> = {};
+  if (after.importance !== before.importance) patch.importance = levelOrClear(after.importance);
+  const due = dueText(after.due.date, after.due.time);
+  if (due !== dueText(before.due.date, before.due.time)) patch.due_at = due;
+  if (after.due.urgency !== before.due.urgency) patch.urgency = levelOrClear(after.due.urgency);
   return patch;
 }
 

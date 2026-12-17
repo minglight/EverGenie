@@ -54,6 +54,8 @@ test("TestBoardCreatesGoal @smoke", async ({ page, seed }) => {
   await page.getByRole("button", { name: "新增 Goal" }).click();
   const dialog = newDialog(page);
   await expect(dialog).toBeVisible();
+  // 預設是期間目標（DEV-179）；一件大事要先切過去。
+  await dialog.getByRole("button", { name: "一件大事" }).click();
   // 沒填就送：三個必填欄位下面各寫白話的錯，什麼都沒建。
   await dialog.getByRole("button", { name: "開始這個 Goal" }).click();
   await expect(dialog.getByText("請寫一行標題")).toBeVisible();
@@ -420,4 +422,62 @@ test("TestGoalChatOpensDedicatedRoom", async ({ page, seed }) => {
   await page.getByTestId("goal-chat-start").click();
   await expect(page).toHaveURL(new RegExp(`/chat/${room}$`));
   await expect(page.getByText(first)).toHaveCount(1, { timeout: 15_000 });
+});
+
+// DEV-179：期間目標的簡單表單（這個月的目標＋怎樣算達成，兩個都必填）；
+// 今天頁「還沒設這個月的目標」連過來；設好後今天頁與 Goal 頁上面看得到；同一期再設寫白話的衝突。
+test("TestBoardCreatesPeriodGoal", async ({ page, seed }) => {
+  // 同一個 worker 的家共用：先收回這個月已有的期間目標（重跑時才不會撞）。
+  const now = new Date();
+  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const list = await seed.api<{ goals?: { id: string; period?: string; state: string }[] }>(
+    "/api/goals/list",
+    {},
+  );
+  for (const g of list.goals ?? [])
+    if (g.period === month && (g.state === "active" || g.state === "draft"))
+      await seed.api("/api/goals/withdraw", { id: g.id, by: owner });
+
+  const text = `這個月把房間整理好 ${rand()}`;
+  await page.goto("/");
+  await page.getByTestId("period-none").click();
+  const dialog = newDialog(page);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "期間目標" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(dialog.getByRole("button", { name: "一個月" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  // 兩個欄位都必填（法律第 4 條）：沒填就送，各寫白話的錯。
+  await dialog.getByRole("button", { name: "設定這個目標" }).click();
+  await expect(dialog.getByText("請寫一句這一期的目標")).toBeVisible();
+  await expect(dialog.getByText("請寫怎樣算達成", { exact: true })).toBeVisible();
+  await dialog.getByLabel("這個月的目標", { exact: true }).fill(text);
+  await dialog.getByLabel("怎樣算達成", { exact: true }).fill("地板上沒有東西");
+  await dialog.getByRole("button", { name: "設定這個目標" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("goals-current")).toContainText(text);
+
+  const goals = await seed.api<{
+    goals?: { id: string; period?: string; state: string; criteria?: string; title?: string }[];
+  }>("/api/goals/list", {});
+  const made = (goals.goals ?? []).find((g) => g.period === month && g.state === "active");
+  expect(made?.title).toBe(text);
+  expect(made?.criteria).toBe("地板上沒有東西");
+
+  await page.goto("/");
+  await expect(page.getByTestId("today-period-goals")).toContainText(`這個月：${text}`);
+  await expect(page.getByTestId("period-none")).toHaveCount(0);
+
+  // 同一期再設：白話說哪一期已經有哪個目標、怎麼換。
+  await page.goto("/goals?new=month");
+  const again = newDialog(page);
+  await again.getByLabel("這個月的目標", { exact: true }).fill("另一個目標");
+  await again.getByLabel("怎樣算達成", { exact: true }).fill("條件");
+  await again.getByRole("button", { name: "設定這個目標" }).click();
+  await expect(again.getByTestId("goal-period-error")).toContainText("已經有目標了");
+  await expect(again.getByTestId("goal-period-error")).toContainText(text);
 });

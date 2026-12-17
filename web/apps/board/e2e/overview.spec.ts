@@ -289,3 +289,41 @@ test("TestPhoneTodayOrderAndEmptyCards", async ({ page, request, baseURL, seed, 
   expect(await top(todos)).toBeLessThan(await top(cards));
   await clear();
 });
+
+// DEV-179：待辦設重要高、選「今天」，今天頁的「今天先做」出現它，標「先做」。
+test("TestTodayFocusShowsFirstReminder", async ({ page, seed }) => {
+  const content = `先做測試 ${Date.now()}`;
+  const id = await seed.reminder(content);
+  const reminderOf = async () =>
+    (
+      await seed.api<{ reminder: { importance?: string; at?: string; priority_tier?: string } }>(
+        "/api/reminders/get",
+        { id },
+      )
+    ).reminder;
+  await page.goto(`/reminders/${id}`);
+  // 重要：點了出高／中／低，選了就存。
+  await page.getByTestId("importance-value").click();
+  await page.getByRole("group", { name: "重要" }).getByRole("button", { name: "高" }).click();
+  await expect.poll(async () => (await reminderOf()).importance).toBe("high");
+  // 什麼時候要好：時間欄位裡的快捷鍵「今天」＝今天 23:59，按了就存。
+  await page.getByRole("button", { name: "沒有時間" }).click();
+  await page
+    .getByRole("group", { name: "什麼時候要好？" })
+    .getByRole("button", { name: "今天", exact: true })
+    .click();
+  const end = new Date();
+  end.setHours(23, 59, 0, 0);
+  await expect
+    .poll(async () => new Date((await reminderOf()).at ?? "").getTime())
+    .toBe(end.getTime());
+  await expect.poll(async () => (await reminderOf()).priority_tier).toBe("first");
+
+  await page.goto("/");
+  const focus = page.getByTestId("today-focus");
+  await expect(focus.getByRole("heading", { name: "今天先做" })).toBeVisible();
+  const row = focus.getByTestId("focus-row").filter({ hasText: content });
+  await expect(row).toBeVisible();
+  await expect(row).toHaveAttribute("data-tier", "first");
+  await expect(row.getByTestId("priority-badge")).toContainText("先做");
+});

@@ -12,6 +12,8 @@ import { canLinkDetail } from "../data/siteLinks";
 import { homeSearch, PRIMARY, type SiteRef, useSite, useSiteApi } from "../data/sites";
 import { itemKey } from "../data/waiting";
 import { t } from "../i18n/zh-TW";
+import { isOverdue } from "../lib/due";
+import { levelOrClear } from "../lib/editPatch";
 import { durationText, parseIso, relativeAgo } from "../lib/format";
 import { knownText } from "../lib/knownText";
 import { useIsDesktop } from "../lib/media";
@@ -22,6 +24,8 @@ import { AttachmentSection } from "./AttachmentSection";
 import { DeleteTask } from "./DeleteTask";
 import { GoalFact } from "./GoalFact";
 import { Pill } from "./Pill";
+import { PriorityBadge } from "./PriorityBadge";
+import { ImportanceFact, TaskDueFact } from "./PriorityFacts";
 import { SiteNotice, siteNoticeText } from "./SiteNotice";
 import { SiteRefTag } from "./SiteTag";
 import { LoadFailed, LoadingBlock, NotFoundBlock } from "./StateViews";
@@ -226,6 +230,13 @@ export function TaskView({
       <div className="flex items-start justify-between gap-3">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
           <Pill tone={statusTone[status]}>{statusText(task)}</Pill>
+          {open ? (
+            <PriorityBadge
+              tier={task.priority_tier}
+              staleDays={task.stale_days}
+              overdue={isOverdue(task.due_at, now, "task")}
+            />
+          ) : null}
           <span className="font-mono">{task.id}</span>
           <span aria-hidden="true">·</span>
           <span>{agent.name || t("tasks.row.noAgent")}</span>
@@ -284,6 +295,27 @@ export function TaskView({
               : undefined
           }
         />
+        {/* 重要與什麼時候要好（DEV-179）：結束的單伺服器不收，不給改。 */}
+        {open ? (
+          <>
+            <ImportanceFact
+              value={task.importance}
+              auto={task.importance_auto}
+              onSave={async (importance) => {
+                await siteApi.tasks.update({ id, importance: levelOrClear(importance) });
+                await refreshAll(client, site);
+              }}
+            />
+            <TaskDueFact
+              task={task}
+              now={now}
+              onSave={async (patch) => {
+                await siteApi.tasks.update({ id, ...patch });
+                await refreshAll(client, site);
+              }}
+            />
+          </>
+        ) : null}
         {/* 要你驗收時驗證與建議寫在最上面的驗收卡，這裡不重複。 */}
         {verify && !delivery ? <Fact label={t("task.field.verify")}>{verify}</Fact> : null}
         {proposed && !delivery ? (

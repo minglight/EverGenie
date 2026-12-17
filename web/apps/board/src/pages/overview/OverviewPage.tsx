@@ -16,12 +16,15 @@ import { useNow } from "../../lib/now";
 import { useAfter } from "../../lib/useAfter";
 import { Slot } from "../../pkg/Slot";
 import { AgentHero, AgentTasks } from "./AgentHome";
+import { FocusSection, PeriodGoalsLine } from "./Focus";
 import { greetingText, todaySubtitle } from "./greeting";
 import {
   failedSites,
   mergedCounts,
   mergedWaitingTotal,
+  mergeFocus,
   mergeWork,
+  periodGoalsBySite,
   useFilteredUnread,
   useOverviews,
   useUnreadThreads,
@@ -55,6 +58,15 @@ export function OverviewPage() {
   // 秘書篩選：三段（等你處理、等你處理的串、今天的待辦）都只留選中的人。
   const work = useMemo(() => mergeWork(parts, picked), [parts, picked]);
   const { items, threads, reminders } = work;
+  // 今天頁最上面（DEV-179）：現在這一期的目標（各台一份）＋「今天先做」（各台的合起來照 rank 取前 3）。
+  const focus = useMemo(() => mergeFocus(parts, picked), [parts, picked]);
+  const periods = useMemo(() => periodGoalsBySite(parts), [parts]);
+  const top = (
+    <>
+      <PeriodGoalsLine sites={periods} />
+      <FocusSection items={focus} now={now} />
+    </>
+  );
   // 剛處理完的卡片先留在原位置（綠色一列），不然伺服器一更新就整張消失，看不到「已回」。
   const shown = useMemo(
     () => mergeSettled(items, settled).filter((i) => matchAgent(picked, i.agent, i.site.key)),
@@ -151,12 +163,14 @@ export function OverviewPage() {
         reminders={reminders}
         unread={unreadCount}
         notice={notice}
+        top={top}
       />
     );
 
   const nothing =
     filtered &&
     shown.length === 0 &&
+    focus.length === 0 &&
     threads.length === 0 &&
     fresh.length === 0 &&
     reminders.length === 0;
@@ -182,6 +196,7 @@ export function OverviewPage() {
     return (
       <div className="mx-auto flex max-w-2xl flex-col gap-[22px] px-4 pt-3 pb-7">
         {hero}
+        {top}
         {shown.length > 0 ? (
           <section data-testid="today-waiting-section" className="flex flex-col gap-2.5">
             <SectionHeading title={t("today.waiting")} count={waitingTotal} />
@@ -208,6 +223,7 @@ export function OverviewPage() {
         <p className="text-[13px] text-muted">{todaySubtitle(now, waitingTotal)}</p>
       </div>
       {hero}
+      {top}
       <QuickInput key="quick" variant="today" />
       {notice}
       {/* 桌機：套件卡片（健康與習慣）在輸入框下面、等你處理前面（HAB-15）；手機的順序在上面（WEB-177）。 */}

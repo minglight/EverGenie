@@ -4,6 +4,7 @@ import { Check } from "lucide-react";
 import type { CSSProperties } from "react";
 import { AgentChatLink } from "../../components/AgentChatLink";
 import { CardAnswer } from "../../components/AnswerPanel";
+import { PriorityBadge } from "../../components/PriorityBadge";
 import { RowCode } from "../../components/RowCode";
 import { SiteRefTag } from "../../components/SiteTag";
 import { SoftPath } from "../../components/SoftPath";
@@ -14,6 +15,7 @@ import { useSettled } from "../../data/answers";
 import { canLinkDetail } from "../../data/siteLinks";
 import { homeSearch } from "../../data/sites";
 import { itemPreview, type WaitingItem } from "../../data/waiting";
+import { isOverdue } from "../../lib/due";
 import { relativeAgo, waitedFor } from "../../lib/format";
 import { KindPill } from "./KindPill";
 
@@ -73,6 +75,14 @@ export function WaitingCard({ item, now, index }: { item: WaitingItem; now: Date
         <RowCode id={item.id} className="text-[13px]" />
         <SoftPath text={item.title} />
       </div>
+      {item.task ? (
+        <PriorityBadge
+          tier={item.task.priority_tier}
+          staleDays={item.task.stale_days}
+          overdue={isOverdue(item.task.due_at, now, "task")}
+          className="-mt-1"
+        />
+      ) : null}
       {detail ? <div className="text-sm leading-normal text-muted">{detail}</div> : null}
     </>
   );

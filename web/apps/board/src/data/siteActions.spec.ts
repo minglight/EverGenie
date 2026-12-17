@@ -13,7 +13,15 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("動作送到那筆所屬的台", () => {
   test("指給別台秘書的單開在那台：送那台的 api，加進那台的清單快取，主伺服器的清單不動", async () => {
-    const created: Task = { id: "SEC-1", title: "給 B", agent: "code", archived: false, nudges: 0 };
+    const created: Task = {
+      id: "SEC-1",
+      title: "給 B",
+      agent: "code",
+      archived: false,
+      nudges: 0,
+      priority_rank: 0,
+      stale_days: 0,
+    };
     const there = vi.spyOn(apiFor(B).tasks, "create").mockResolvedValue({ task: created } as never);
     const here = vi.spyOn(api.tasks, "create");
     const client = new QueryClient();

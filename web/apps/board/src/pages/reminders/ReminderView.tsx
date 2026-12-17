@@ -23,6 +23,9 @@ import { AttachmentSection } from "../../components/AttachmentSection";
 import { GoalFact } from "../../components/GoalFact";
 import { PageTitle } from "../../components/PageTitle";
 import { Pill } from "../../components/Pill";
+import { PriorityBadge } from "../../components/PriorityBadge";
+import { ImportanceFact } from "../../components/PriorityFacts";
+import { DueButtons, DueHint } from "../../components/PriorityFields";
 import { ItemSiteTag } from "../../components/SiteTag";
 import { LoadFailed, LoadingBlock, NotFoundBlock } from "../../components/StateViews";
 import { itemKey } from "../../data/acrossSites";
@@ -32,6 +35,8 @@ import { reminderQuery } from "../../data/queries";
 import { markCancelled, markDoing, markDone, updateReminder } from "../../data/reminderActions";
 import { homeSearch, PRIMARY, type Site, type SiteRef } from "../../data/sites";
 import { t } from "../../i18n/zh-TW";
+import { type DueChoice, dueShown, isOverdue, reminderDue } from "../../lib/due";
+import { levelOrClear, reminderKeepsTime } from "../../lib/editPatch";
 import { fullTime, parseIso, relativeAgo } from "../../lib/format";
 import { knownText } from "../../lib/knownText";
 import { useIsDesktop } from "../../lib/media";
@@ -43,6 +48,7 @@ import {
   difficultyOf,
   followText,
   isLate,
+  reminderDuePatch,
   reminderStatusKey,
   reminderStatusTone,
 } from "./reminderText";
@@ -55,11 +61,32 @@ function errorOf(err: unknown): Error {
   return err instanceof ApiError ? err : err instanceof Error ? err : new Error(String(err));
 }
 
-// 時間的就地編輯器：WhenField＋儲存／取消（FEN-13）。
-function AtEditor({ initial, control }: { initial: string; control: InlineEditControl }) {
+// 時間的就地編輯器：「什麼時候要好？」四個按鈕（DEV-179，就是時間的快捷鍵，按了就存）＋WhenField＋儲存／取消（FEN-13）。
+// 按鈕送「due:<選項>」，由欄位的 onSave 換成要送的欄位（reminderDuePatch）。
+function AtEditor({
+  initial,
+  control,
+  reminder,
+  now,
+}: {
+  initial: string;
+  control: InlineEditControl;
+  reminder: Reminder;
+  now: Date;
+}) {
   const [at, setAt] = useState<Date | null>(parseIso(initial));
+  const keepsTime = reminderKeepsTime(reminder);
   return (
     <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[13px] font-semibold">{t("priority.due")}</span>
+        <DueButtons
+          shown={dueShown(parseIso(initial), reminder.urgency, now, keepsTime)}
+          disabled={control.busy}
+          onPick={(choice: DueChoice) => void control.commit(`due:${choice}`)}
+        />
+        <DueHint auto={reminder.urgency_auto} keepsTime={keepsTime} />
+      </div>
       <AppWhenField
         value={at}
         onChange={setAt}
@@ -165,6 +192,13 @@ export function ReminderView({ id, site = PRIMARY }: { id: string; site?: SiteRe
             <Pill tone={late ? "danger" : reminderStatusTone[status]}>
               <span data-testid="reminder-status">{statusWord}</span>
             </Pill>
+            {ended ? null : (
+              <PriorityBadge
+                tier={r.priority_tier}
+                staleDays={r.stale_days}
+                overdue={isOverdue(reminderDue(r), now, "reminder")}
+              />
+            )}
             {"state" in site ? <ItemSiteTag site={site} /> : null}
             <span className="font-mono">{r.id}</span>
             <span aria-hidden="true">·</span>
@@ -213,12 +247,29 @@ export function ReminderView({ id, site = PRIMARY }: { id: string; site?: SiteRe
           savedText={t("ui.saved")}
           display={
             <span className={atIso ? "" : "text-muted"}>
-              {atIso ? fullTime(atIso, now) : t("reminder.empty.at")}
+              {atIso
+                ? fullTime(atIso, now)
+                : r.urgency === "low"
+                  ? t("priority.due.none")
+                  : t("reminder.empty.at")}
             </span>
           }
-          onSave={(next) => save({ at: next })}
-          renderEditor={(control) => <AtEditor initial={atIso} control={control} />}
+          onSave={(next) =>
+            next.startsWith("due:")
+              ? save(reminderDuePatch(r, next.slice(4) as DueChoice, now))
+              : save({ at: next })
+          }
+          renderEditor={(control) => (
+            <AtEditor initial={atIso} control={control} reminder={r} now={now} />
+          )}
         />
+        {ended ? null : (
+          <ImportanceFact
+            value={r.importance}
+            auto={r.importance_auto}
+            onSave={(importance) => save({ importance: levelOrClear(importance) })}
+          />
+        )}
         <InlineEdit
           label={t("reminder.field.owner")}
           value={r.owner ?? ""}

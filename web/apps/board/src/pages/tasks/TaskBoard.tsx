@@ -17,6 +17,7 @@ import { type TextKey, t } from "../../i18n/zh-TW";
 import { relativeAgo, waitedFor } from "../../lib/format";
 import { isPlainClick, peekTarget } from "../../lib/taskPeekSearch";
 import { statusKey, statusText, statusTone } from "../../lib/taskText";
+import { TaskPriorityLine } from "./TaskPriorityLine";
 import {
   type BoardColumn,
   boardColumns,
@@ -431,6 +432,7 @@ function BoardCard({
           <RowCode id={task.id} />
           {task.title}
         </span>
+        {ended ? null : <TaskPriorityLine task={task} now={now} />}
         <span className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
           {status === "waiting_user" || status === "waiting_external" || ended ? (
             <Pill tone={statusTone[status]}>{statusText(task)}</Pill>

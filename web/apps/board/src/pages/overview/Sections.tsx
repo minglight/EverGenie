@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { Bell, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { CycleTag } from "../../components/CycleTag";
+import { PriorityBadge } from "../../components/PriorityBadge";
 import { SiteRefTag } from "../../components/SiteTag";
 import { itemKey } from "../../data/acrossSites";
 import { useDeferredIds } from "../../data/deferred";
@@ -12,6 +13,7 @@ import { markDone } from "../../data/reminderActions";
 import { canLinkDetail } from "../../data/siteLinks";
 import { homeSearch } from "../../data/sites";
 import { t } from "../../i18n/zh-TW";
+import { isOverdue, reminderDue } from "../../lib/due";
 import { clockText, parseIso, preview, timeLabel, waitedFor } from "../../lib/format";
 import { useNow } from "../../lib/now";
 import { toneBadge } from "../../lib/statusTone";
@@ -195,6 +197,11 @@ export function TodayReminders({ reminders }: { reminders: SitedReminder[] }) {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[15px]">{r.content}</span>
                   <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+                    <PriorityBadge
+                      tier={r.priority_tier}
+                      staleDays={r.stale_days}
+                      overdue={isOverdue(reminderDue(r), now, "reminder")}
+                    />
                     <CycleTag r={r} />
                     <span className="truncate">{[owner, follow].filter(Boolean).join(" · ")}</span>
                     <SiteRefTag site={site} />

@@ -5,6 +5,7 @@ import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, us
 import type { PaneActions } from "../../components/AnswerPanel";
 import { FilterEmpty } from "../../components/FilterEmpty";
 import { NotificationView } from "../../components/NotificationView";
+import { PriorityBadge } from "../../components/PriorityBadge";
 import { QuickInput } from "../../components/QuickInput";
 import { RowCode } from "../../components/RowCode";
 import { SiteRefTag } from "../../components/SiteTag";
@@ -15,6 +16,7 @@ import { canLinkDetail } from "../../data/siteLinks";
 import { homeSearch } from "../../data/sites";
 import { itemPreview, type WaitingItem, type WaitingKind } from "../../data/waiting";
 import { t } from "../../i18n/zh-TW";
+import { isOverdue } from "../../lib/due";
 import { Slot } from "../../pkg/Slot";
 import { AgentHero, AgentStrip, AgentTasks } from "./AgentHome";
 import { greetingText, todaySubtitle } from "./greeting";
@@ -57,6 +59,7 @@ export function WideToday({
   reminders,
   unread,
   notice,
+  top,
 }: {
   items: WaitingItem[];
   /** 一欄時的卡片：剛處理完的先留在原位（綠色一列），跟手機一樣。 */
@@ -72,6 +75,8 @@ export function WideToday({
   unread: number;
   /** 某台讀不到的提示（SiteProblems）；放在「等你處理」上面。 */
   notice?: ReactNode;
+  /** 現在這一期的目標＋「今天先做」（DEV-179）：問候語下面。 */
+  top?: ReactNode;
 }) {
   const userName = useQuery(homeQuery()).data?.userName ?? "";
   const navigate = useNavigate();
@@ -191,6 +196,7 @@ export function WideToday({
               <p className="text-sm text-muted">{todaySubtitle(now, total)}</p>
             </div>
           )}
+          {top}
           <QuickInput variant="today" />
           {notice}
           {single ? null : <Slot id="core.overview.cards" className="flex flex-col gap-3" />}
@@ -301,6 +307,13 @@ export function WideToday({
                     <RowCode id={item.id} />
                     {item.title}
                   </span>
+                  {item.task ? (
+                    <PriorityBadge
+                      tier={item.task.priority_tier}
+                      staleDays={item.task.stale_days}
+                      overdue={isOverdue(item.task.due_at, now, "task")}
+                    />
+                  ) : null}
                   <span className="truncate text-[13px] text-muted">{itemPreview(item)}</span>
                 </span>
               </button>
@@ -333,6 +346,7 @@ export function WideToday({
                 <p className="pt-1 text-[13px] text-muted">{t("today.detail.none")}</p>
               ) : null}
             </div>
+            {top}
             <AgentStrip />
             <WaitingThreads threads={threads} now={now} />
             <NewMessageThreads threads={fresh} />

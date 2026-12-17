@@ -18,6 +18,7 @@ import { parseIso, relativeAgo } from "../../lib/format";
 import { knownText } from "../../lib/knownText";
 import { useIsXWide } from "../../lib/media";
 import { useNow } from "../../lib/now";
+import { periodLabel } from "../../lib/period";
 import { isDelivery, statusText, statusTone } from "../../lib/taskText";
 import {
   answerDraftGoal,
@@ -195,6 +196,16 @@ function GoalView({
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Fact label={t("goal.field.state")}>{knownText(stateKey, state)}</Fact>
+        {goal.period ? (
+          <Fact label={t("period.field")}>
+            {periodLabel(goal.period)}
+            {goal.period_over ? (
+              <Pill tone="danger" className="ml-1.5">
+                {t("period.over")}
+              </Pill>
+            ) : null}
+          </Fact>
+        ) : null}
         {goal.agent && !goal.agent.startsWith("owner(") ? (
           <Fact label={t("goal.field.agent")}>{view(goal.agent).name}</Fact>
         ) : null}
