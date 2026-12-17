@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
+  cycleShown,
+  cycleUrgency,
   dateOnly,
   dueFor,
   dueInputs,
@@ -109,5 +111,33 @@ describe("待辦的到期", () => {
       "2026-12-20 9:30",
     );
     expect(ymdhm(reminderDueAt("today", now, null))).toBe("2026-12-17 23:59");
+  });
+});
+
+describe("待辦的時間不設到過去、會重複的只改緊急", () => {
+  test("保留的幾點今天已經過了：選今天改成今天 23:59", () => {
+    const now = new Date(2026, 11, 17, 15);
+    expect(ymdhm(reminderDueAt("today", now, new Date(2026, 11, 10, 9, 30)))).toBe(
+      "2026-12-17 23:59",
+    );
+  });
+  test("週日晚上選這週內：保留的幾點已過就用今天 23:59，沒過就照幾點", () => {
+    const sunNight = new Date(2026, 11, 20, 22);
+    expect(ymdhm(reminderDueAt("week", sunNight, new Date(2026, 11, 1, 9)))).toBe(
+      "2026-12-20 23:59",
+    );
+    expect(ymdhm(reminderDueAt("week", sunNight, new Date(2026, 11, 1, 23, 30)))).toBe(
+      "2026-12-20 23:30",
+    );
+    expect(ymdhm(reminderDueAt("week", sunNight, null))).toBe("2026-12-20 23:59");
+  });
+  test("會重複的待辦：按鈕對到緊急、亮哪一顆照手動的緊急", () => {
+    expect(cycleUrgency("today")).toBe("high");
+    expect(cycleUrgency("week")).toBe("normal");
+    expect(cycleUrgency("month")).toBe("");
+    expect(cycleUrgency("none")).toBe("low");
+    const now = new Date(2026, 11, 17, 10);
+    expect(cycleShown(new Date(2026, 11, 17, 9), "low", now)).toBe("none");
+    expect(cycleShown(new Date(2026, 11, 17, 21), "", now)).toBe("today");
   });
 });

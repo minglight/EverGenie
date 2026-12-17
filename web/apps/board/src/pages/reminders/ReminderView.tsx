@@ -35,7 +35,7 @@ import { reminderQuery } from "../../data/queries";
 import { markCancelled, markDoing, markDone, updateReminder } from "../../data/reminderActions";
 import { homeSearch, PRIMARY, type Site, type SiteRef } from "../../data/sites";
 import { t } from "../../i18n/zh-TW";
-import { type DueChoice, dueShown, isOverdue, reminderDue } from "../../lib/due";
+import { cycleShown, type DueChoice, dueShown, isOverdue, reminderDue } from "../../lib/due";
 import { levelOrClear, reminderKeepsTime } from "../../lib/editPatch";
 import { fullTime, parseIso, relativeAgo } from "../../lib/format";
 import { knownText } from "../../lib/knownText";
@@ -76,16 +76,21 @@ function AtEditor({
 }) {
   const [at, setAt] = useState<Date | null>(parseIso(initial));
   const keepsTime = reminderKeepsTime(reminder);
+  const cycle = (reminder.cycle ?? "once") !== "once";
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5">
         <span className="text-[13px] font-semibold">{t("priority.due")}</span>
         <DueButtons
-          shown={dueShown(parseIso(initial), reminder.urgency, now, keepsTime)}
+          shown={
+            cycle
+              ? cycleShown(parseIso(initial), reminder.urgency, now)
+              : dueShown(parseIso(initial), reminder.urgency, now, keepsTime)
+          }
           disabled={control.busy}
           onPick={(choice: DueChoice) => void control.commit(`due:${choice}`)}
         />
-        <DueHint auto={reminder.urgency_auto} keepsTime={keepsTime} />
+        <DueHint auto={reminder.urgency_auto} keepsTime={keepsTime} cycle={cycle} />
       </div>
       <AppWhenField
         value={at}

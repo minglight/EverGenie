@@ -59,3 +59,17 @@ describe("有跟進方式的待辦", () => {
     });
   });
 });
+
+describe("會重複的待辦", () => {
+  test("四顆只改緊急、不動時間", () => {
+    const r = {
+      at: new Date(2026, 11, 18, 8).toISOString(),
+      follow: "remind" as const,
+      cycle: "daily" as const,
+    };
+    expect(reminderDuePatch(r, "today", now)).toEqual({ urgency: "high" });
+    expect(reminderDuePatch(r, "none", now)).toEqual({ urgency: "low" });
+    expect(reminderDuePatch({ ...r, urgency: "high" }, "month", now)).toEqual({ urgency: "" });
+    expect(reminderDuePatch({ ...r, urgency: "high" }, "today", now)).toEqual({});
+  });
+});

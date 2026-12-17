@@ -15,7 +15,7 @@ import { DueButtons, DueHint, ImportanceField } from "../../components/PriorityF
 import { refreshAll } from "../../data/live";
 import { apiFor, PRIMARY, type SiteRef } from "../../data/sites";
 import { t } from "../../i18n/zh-TW";
-import { dueShown, reminderDueAt } from "../../lib/due";
+import { cycleShown, cycleUrgency, dueShown, reminderDueAt } from "../../lib/due";
 import {
   type ReminderDraft,
   reminderDraftErrors,
@@ -122,27 +122,35 @@ function ReminderEditDialog({
           shown={
             draft.clearAt
               ? "none"
-              : dueShown(draft.at, draft.urgency, now, reminderKeepsTime(draft))
+              : draft.cycle !== "once"
+                ? cycleShown(draft.at, draft.urgency, now)
+                : dueShown(draft.at, draft.urgency, now, reminderKeepsTime(draft))
           }
           onPick={(choice) =>
             setDraft((d) =>
-              choice === "none"
-                ? {
-                    ...d,
-                    urgency: "low",
-                    at: reminderKeepsTime(d) ? d.at : null,
-                    clearAt: !reminderKeepsTime(d),
-                  }
-                : {
-                    ...d,
-                    at: reminderDueAt(choice, now, d.follow !== "none" ? d.at : null),
-                    urgency: "",
-                    clearAt: false,
-                  },
+              d.cycle !== "once"
+                ? { ...d, urgency: cycleUrgency(choice), clearAt: false }
+                : choice === "none"
+                  ? {
+                      ...d,
+                      urgency: "low",
+                      at: reminderKeepsTime(d) ? d.at : null,
+                      clearAt: !reminderKeepsTime(d),
+                    }
+                  : {
+                      ...d,
+                      at: reminderDueAt(choice, now, d.follow !== "none" ? d.at : null),
+                      urgency: "",
+                      clearAt: false,
+                    },
             )
           }
         />
-        <DueHint auto={reminder.urgency_auto} keepsTime={reminderKeepsTime(draft)} />
+        <DueHint
+          auto={reminder.urgency_auto}
+          keepsTime={reminderKeepsTime(draft)}
+          cycle={draft.cycle !== "once"}
+        />
         <AppWhenField
           value={draft.at}
           onChange={(d) => setDraft((x) => ({ ...x, at: d, clearAt: d ? false : x.clearAt }))}

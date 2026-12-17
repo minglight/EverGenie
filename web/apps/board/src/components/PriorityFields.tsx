@@ -89,9 +89,12 @@ export function DueButtons({
 export function DueHint({
   auto = false,
   keepsTime = false,
+  cycle = false,
 }: {
   auto?: boolean;
   keepsTime?: boolean;
+  /** 會重複的待辦：按鈕只改緊急（DEV-179）。 */
+  cycle?: boolean;
 }) {
   return (
     <p className="text-xs leading-snug text-muted">
@@ -100,7 +103,11 @@ export function DueHint({
           {t("priority.due.auto")}
         </span>
       ) : null}
-      {keepsTime ? <span className="block">{t("priority.due.keepsTime")}</span> : null}
+      {cycle ? (
+        <span className="block">{t("priority.due.cycle")}</span>
+      ) : keepsTime ? (
+        <span className="block">{t("priority.due.keepsTime")}</span>
+      ) : null}
       {t("priority.due.rule")}
     </p>
   );

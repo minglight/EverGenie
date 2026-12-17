@@ -2492,7 +2492,9 @@ const dict = {
   "priority.due.rule": "有期限的會自動算緊急：24 小時內最急，一週內次之；可以慢慢來的選「不急」。",
   "priority.due.auto": "快到期，自動算緊急",
   "priority.due.keepsTime":
-    "這個待辦有跟進方式或週期，時間要留著：選「不急」只會把它排到後面；有跟進方式的選日期時照原本的幾點提醒。",
+    "這個待辦有跟進方式，時間要留著：選日期時照原本的幾點提醒（已經過了就改今天 23:59）；選「不急」只會把它排到後面。",
+  "priority.due.cycle":
+    "這個待辦會重複，時間照週期走：這幾顆只調整多急，今天＝最急、這週內＝次之、不急＝排到後面，這個月內＝照時間自動算。",
   "priority.sort": "排序",
   "priority.sort.priority": "重要緊急",
   "priority.sort.time": "時間",
@@ -2532,9 +2534,9 @@ const dict = {
     "例：收據都掃描好、放進同一個資料夾。期末秘書照這句跟你確認做到了沒。",
   "goal.new.period.criteria.required": "請寫怎樣算達成",
   "goal.new.period.conflict":
-    "{period}已經有目標了：{title}。要換的話，先到那個目標按「收回這個 Goal」，再開新的。",
+    "{period}已經有目標了：{title}。要換的話，先到那個目標決定要結束還是收回，再開新的。",
   "goal.new.period.conflict.unknown":
-    "{period}已經有目標了。要換的話，先到 Goal 頁找到那個目標按「收回這個 Goal」，再開新的。",
+    "{period}已經有目標了。要換的話，先到 Goal 頁找到那個目標，決定要結束還是收回，再開新的。",
   "goal.new.period.create": "設定這個目標",
 } as const;
 

@@ -1,7 +1,7 @@
 import type { Difficulty, Follow, Reminder, ReminderStatus } from "@evergenie/sdk-web";
 import type { PillTone } from "../../components/Pill";
 import { t } from "../../i18n/zh-TW";
-import { type DueChoice, reminderDueAt } from "../../lib/due";
+import { cycleUrgency, type DueChoice, reminderDueAt } from "../../lib/due";
 import { CLEAR_AT, levelOrClear, type ReminderPatch, reminderKeepsTime } from "../../lib/editPatch";
 import { parseIso } from "../../lib/format";
 
@@ -58,12 +58,17 @@ export function isLate(status: string, at: string | undefined, now: Date): boole
  * 待辦詳情的時間欄位按了「什麼時候要好？」的按鈕（DEV-179），要送的欄位：今天／這週內／這個月內＝時間設成那天 23:59
  * （有跟進方式的保留原本的幾點，不在半夜提醒）、
  * 手動的緊急清掉（伺服器照時間算）；不急＝緊急設低，能沒有時間的（沒跟進方式、不重複）順便把時間拿掉。
+ * 會重複的待辦不動時間、只改緊急（cycleUrgency）。
  */
 export function reminderDuePatch(
   r: Pick<Reminder, "at" | "urgency" | "follow" | "cycle">,
   choice: DueChoice,
   now: Date,
 ): ReminderPatch {
+  if ((r.cycle ?? "once") !== "once") {
+    const u = cycleUrgency(choice);
+    return u === (r.urgency ?? "") ? {} : { urgency: levelOrClear(u) };
+  }
   if (choice === "none") {
     const patch: ReminderPatch = { urgency: levelOrClear("low") };
     if (r.at && !reminderKeepsTime(r)) patch.at = CLEAR_AT;

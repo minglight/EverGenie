@@ -150,8 +150,8 @@ export function reminderDue(r: { due_at?: string; at?: string }): string | undef
 }
 
 /**
- * 有跟進方式的待辦會在時間到時提醒：選「今天／這週內／這個月內」時換日期、保留原本的幾點（沒有原本的時間才用 23:59），
- * 免得半夜 23:59 推一則通知。
+ * 待辦選「今天／這週內／這個月內」要設的時間：那天 23:59；有跟進方式的會在時間到時提醒，換日期、保留原本的幾點
+ * （沒有原本的時間才用 23:59），免得半夜推一則通知。算出來早於現在（例如保留的幾點今天已經過了）就用今天 23:59，不設到過去。
  */
 export function reminderDueAt(
   choice: Exclude<DueChoice, "none">,
@@ -160,5 +160,27 @@ export function reminderDueAt(
 ): Date {
   const d = dueFor(choice, now);
   if (keepClock) d.setHours(keepClock.getHours(), keepClock.getMinutes(), 0, 0);
-  return d;
+  return d.getTime() < now.getTime() ? dueFor("today", now) : d;
+}
+
+/**
+ * 會重複的待辦，時間照週期走：四顆只調整多急、不動時間（DEV-179）。
+ * 今天＝緊急高、這週內＝中、不急＝低；這個月內＝不手動設（照它的時間由伺服器算）。
+ */
+export function cycleUrgency(choice: DueChoice): "" | "high" | "normal" | "low" {
+  return choice === "today"
+    ? "high"
+    : choice === "week"
+      ? "normal"
+      : choice === "none"
+        ? "low"
+        : "";
+}
+
+/** 會重複的待辦亮哪一顆：照手動設的緊急反推；沒手動設就照時間（dueShown）。 */
+export function cycleShown(due: Date | null, urgency: string | undefined, now: Date): DueShown {
+  if (urgency === "high") return "today";
+  if (urgency === "normal") return "week";
+  if (urgency === "low") return "none";
+  return dueShown(due, urgency, now, true);
 }
