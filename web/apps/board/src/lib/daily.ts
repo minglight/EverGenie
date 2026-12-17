@@ -24,6 +24,14 @@ export function shownColumn(
   return want;
 }
 
+/**
+ * 今天頁手機上主人還沒選過欄時先看哪一欄：每日有沒做的就看每日；每日沒事、待辦有事就看待辦，
+ * 不讓手機首頁停在一欄空的、把今天要做的一次性待辦藏在切換按鈕後面（DEV-180 發版前 e2e 抓到）。
+ */
+export function todayDefaultColumn(dailyOpen: number, todoOpen: number): "daily" | "todo" {
+  return dailyOpen === 0 && todoOpen > 0 ? "todo" : "daily";
+}
+
 /** 今天頁手機上記住上次看哪一欄（FEN-5 允許的「最後選的分頁」）。 */
 export const TODAY_COLUMN_KEY = "eg.today.dailyCol";
 

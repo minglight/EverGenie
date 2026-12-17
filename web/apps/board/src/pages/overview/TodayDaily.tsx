@@ -31,6 +31,7 @@ import {
   readTodayColumn,
   shownColumn,
   splitDaily,
+  todayDefaultColumn,
   writeTodayColumn,
 } from "../../lib/daily";
 import { isOverdue, reminderDue } from "../../lib/due";
@@ -88,7 +89,7 @@ export function TodayDaily({
 
   const [want, setWant] = useState<DailyColumnKey | undefined>(readTodayColumn);
   const hasHabits = useHasHabitsColumn(want);
-  const col = shownColumn(want, hasHabits, "daily");
+  const col = shownColumn(want, hasHabits, todayDefaultColumn(dailyTodo.length, todos.length));
   const choose = (next: DailyColumnKey) => {
     writeTodayColumn(next);
     setWant(next);

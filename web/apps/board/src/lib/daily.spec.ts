@@ -7,6 +7,7 @@ import {
   shownColumn,
   splitDaily,
   TODAY_COLUMN_KEY,
+  todayDefaultColumn,
   writeTodayColumn,
 } from "./daily";
 
@@ -24,6 +25,14 @@ describe("習慣｜每日｜待辦三欄（DEV-180）", () => {
     expect(shownColumn("habits", false, "todo")).toBe("todo");
     expect(shownColumn("daily", false, "todo")).toBe("daily");
     expect(shownColumn(undefined, true, "daily")).toBe("daily");
+  });
+
+  test("今天頁沒選過欄：每日沒事、待辦有事就先看待辦，其他先看每日", () => {
+    expect(todayDefaultColumn(0, 2)).toBe("todo");
+    expect(todayDefaultColumn(1, 2)).toBe("daily");
+    expect(todayDefaultColumn(0, 0)).toBe("daily");
+    expect(shownColumn(undefined, true, todayDefaultColumn(0, 1))).toBe("todo");
+    expect(shownColumn("daily", true, todayDefaultColumn(0, 1))).toBe("daily");
   });
 
   test("今天頁記住上次看哪一欄；存的值看不懂就當沒存", () => {
