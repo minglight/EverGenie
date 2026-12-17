@@ -24,7 +24,8 @@ type ProposeSpec struct {
 
 // CreateSpec 是主人在看板直接開 Goal 的內容（D-39）；By 一定要是主人。
 // Agent 是負責的秘書（職位 id 或名字）；空的＝不指定（agent 記成 By）。
-// 期間目標（Period 有值，DEV-179）：驗收條件可以不寫、標題沒給用原話第一行；秘書替主人記要 FromOwner（照抄主人的話）。
+// 期間目標（Period 有值，DEV-179）：驗收條件一樣必填（法律第 4 條）、標題沒給用原話第一行；
+// 秘書替主人記要 FromOwner（原話與驗收條件都照抄主人說的）。
 type CreateSpec struct {
 	Title, Text, Criteria string
 	Agent                 string

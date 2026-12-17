@@ -73,14 +73,11 @@ func TestOwnerSetPriorityBlocksSecretary(t *testing.T) {
 func TestTaskOnCurrentPeriodGoalCountsImportant(t *testing.T) {
 	m, h, _ := fixture(t)
 	ctx := context.Background()
-	h.WithRecords(vault.Record{Kind: "goal", ID: "GOAL-3", Fields: map[string]any{"state": "active", "confirmed_by": "owner(web)", "period": "2026-10", "title": "這個月的目標", "text": "原話"}})
+	h.WithRecords(vault.Record{Kind: "goal", ID: "GOAL-3", Fields: map[string]any{"state": "active", "confirmed_by": "owner(web)", "period": "2026-10", "title": "這個月的目標", "text": "原話", "criteria": "主人說的條件"}})
 	a, err := m.Create(ctx, &sdk.TasksCreateRequest{Criteria: "條件", Title: "跟目標有關", Goal: "GOAL-3", By: &sdk.Actor{Name: "code"}})
 	must(t, err)
 	if a.ImportanceEffective != sdk.PriorityLevelHigh || !a.ImportanceAuto {
 		t.Fatalf("掛在現在這一期目標、沒設重要的要算高：%+v", a)
-	}
-	if a.CriteriaOwner {
-		t.Fatal("期間目標沒寫條件，掛上去不算主人的驗收條件")
 	}
 	// 下個月：目標不是現在這一期，就不自動算高
 	h.Clock.Set(time.Date(2026, 11, 2, 9, 0, 0, 0, h.Clock.Now().Location()))

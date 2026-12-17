@@ -2,6 +2,7 @@ package goal
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,14 +83,18 @@ func TestAnnotateCurrentAndOverAtBoundaries(t *testing.T) {
 	}
 }
 
-func TestCreatePeriodGoalRelaxedRules(t *testing.T) {
+func TestCreatePeriodGoalNeedsCriteria(t *testing.T) {
 	m, h, n, _ := fixture(t)
-	g, err := m.Create(ctx, CreateSpec{Text: "這個月把房間整理好\n細節之後再說", Period: "2026-10", By: "owner(test)"})
+	// 法律第 4 條：期間目標也一定要有驗收條件（主人 2026-12-17 定）。
+	if _, err := m.Create(ctx, CreateSpec{Text: "這個月把房間整理好", Period: "2026-10", By: "owner(test)"}); platform.CodeOf(err) != sdk.ErrorCodeInvalid || !strings.Contains(err.Error(), "怎樣算達成") {
+		t.Fatalf("期間目標沒條件要回欄位錯誤，得到 %v", err)
+	}
+	g, err := m.Create(ctx, CreateSpec{Text: "這個月把房間整理好\n細節之後再說", Criteria: "地板上沒有東西", Period: "2026-10", By: "owner(test)"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.State != sdk.GoalStateActive || g.Title != "這個月把房間整理好" || g.Criteria != "" || g.Period != "2026-10" {
-		t.Fatalf("主人開的期間目標：沒條件也直接生效、標題用原話第一行：%+v", g)
+	if g.State != sdk.GoalStateActive || g.Title != "這個月把房間整理好" || g.Criteria != "地板上沒有東西" || g.Period != "2026-10" {
+		t.Fatalf("主人開的期間目標：直接生效、標題用原話第一行：%+v", g)
 	}
 	if !g.PeriodCurrent || g.PeriodKind != sdk.PeriodKindMonth {
 		t.Fatalf("2026-10 在測試時鐘（2026-10-23）是現在這一期：%+v", g)
@@ -107,7 +112,7 @@ func TestCreatePeriodGoalRelaxedRules(t *testing.T) {
 		t.Fatalf("period 要存：%v", rec.Fields)
 	}
 	// 同一期再開 → 衝突
-	if _, err := m.Create(ctx, CreateSpec{Text: "另一個", Period: "2026-10", By: "owner(test)"}); platform.CodeOf(err) != sdk.ErrorCodeConflict {
+	if _, err := m.Create(ctx, CreateSpec{Text: "另一個", Criteria: "條件", Period: "2026-10", By: "owner(test)"}); platform.CodeOf(err) != sdk.ErrorCodeConflict {
 		t.Fatalf("同一期已經有進行中的要回衝突，得到 %v", err)
 	}
 	// 一般 Goal 還是要條件
@@ -118,7 +123,7 @@ func TestCreatePeriodGoalRelaxedRules(t *testing.T) {
 	if _, err := m.Withdraw(ctx, g.ID, "owner(test)"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Create(ctx, CreateSpec{Text: "換一個", Period: "2026-10", By: "owner(test)"}); err != nil {
+	if _, err := m.Create(ctx, CreateSpec{Text: "換一個", Criteria: "條件", Period: "2026-10", By: "owner(test)"}); err != nil {
 		t.Fatalf("舊的撤回後要能再開：%v", err)
 	}
 	if len(n.sent) != 0 {
@@ -128,20 +133,20 @@ func TestCreatePeriodGoalRelaxedRules(t *testing.T) {
 
 func TestSecretaryRecordsPeriodGoalOnlyFromOwner(t *testing.T) {
 	m, _, n, _ := fixture(t)
-	if _, err := m.Create(ctx, CreateSpec{Text: "今年存到一筆錢", Period: "2026", By: "life"}); platform.CodeOf(err) != sdk.ErrorCodeForbidden {
+	if _, err := m.Create(ctx, CreateSpec{Text: "今年存到一筆錢", Criteria: "存到十萬", Period: "2026", By: "life"}); platform.CodeOf(err) != sdk.ErrorCodeForbidden {
 		t.Fatalf("秘書沒標主人說的要被擋，得到 %v", err)
 	}
 	if _, err := m.Create(ctx, CreateSpec{Title: "一般", Text: "一般", Criteria: "條件", FromOwner: true, By: "life"}); platform.CodeOf(err) != sdk.ErrorCodeForbidden {
 		t.Fatalf("一般 Goal 秘書還是不能直接開，得到 %v", err)
 	}
-	if _, err := m.Create(ctx, CreateSpec{Text: "今年存到一筆錢", Criteria: "秘書自己寫的條件", Period: "2026", FromOwner: true, By: "life"}); platform.CodeOf(err) != sdk.ErrorCodeInvalid {
-		t.Fatalf("秘書替主人記期間目標不能帶驗收條件（不然掛在底下的單會被秘書自己結），得到 %v", err)
+	if _, err := m.Create(ctx, CreateSpec{Text: "今年存到一筆錢", Period: "2026", FromOwner: true, By: "life"}); platform.CodeOf(err) != sdk.ErrorCodeInvalid || !strings.Contains(err.Error(), "怎樣算達成") {
+		t.Fatalf("秘書替主人記期間目標沒帶主人說的驗收條件要擋下、叫她去問主人，得到 %v", err)
 	}
-	g, err := m.Create(ctx, CreateSpec{Text: "今年存到一筆錢", Period: "2026", FromOwner: true, By: "life"})
+	g, err := m.Create(ctx, CreateSpec{Text: "今年存到一筆錢", Criteria: "存到十萬", Period: "2026", FromOwner: true, By: "life"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.State != sdk.GoalStateActive || g.ConfirmedBy != "owner(chat)" || g.Agent != "life" {
+	if g.State != sdk.GoalStateActive || g.ConfirmedBy != "owner(chat)" || g.Agent != "life" || g.Criteria != "存到十萬" {
 		t.Fatalf("秘書照抄主人的期間目標直接生效：%+v", g)
 	}
 	if len(n.sent) != 0 {
@@ -152,7 +157,7 @@ func TestSecretaryRecordsPeriodGoalOnlyFromOwner(t *testing.T) {
 func TestPeriodsListsCurrentAndOverdue(t *testing.T) {
 	m, h, _, _ := fixture(t)
 	for _, p := range []string{"2026", "2026-Q4", "2026-10", "2026-09"} {
-		if _, err := m.Create(ctx, CreateSpec{Text: "目標 " + p, Period: p, By: "owner(test)"}); err != nil {
+		if _, err := m.Create(ctx, CreateSpec{Text: "目標 " + p, Criteria: "做到了", Period: p, By: "owner(test)"}); err != nil {
 			t.Fatal(err)
 		}
 	}

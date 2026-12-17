@@ -335,10 +335,6 @@ func (m *Module) ownerCriteria(ctx context.Context, r vault.Record) (bool, error
 		}
 		return false, err
 	}
-	// 期間目標沒寫驗收條件時不算主人的條件（DEV-179：期間目標的條件可以不寫，掛上去不該讓秘書自己結單）。
-	if g.Period != "" && g.Criteria == "" {
-		return false, nil
-	}
 	return g.ConfirmedBy != "" && (g.State == sdk.GoalStateActive || g.State == sdk.GoalStateDone), nil
 }
 

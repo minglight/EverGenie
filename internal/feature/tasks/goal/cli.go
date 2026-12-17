@@ -19,7 +19,7 @@ func Commands() map[string]app.Command {
 			return cmdline.One(e, a, cmdline.Spec{}, api(e).Propose,
 				func(r *sdk.GoalsProposeResponse) any { return r.Goal })
 		}},
-		// 期間目標（DEV-179）：goal add --period 2027-01 --text …；秘書替主人記加 --from_owner。
+		// 期間目標（DEV-179）：goal add --period 2027-01 --text … --criteria …；秘書替主人記加 --from_owner。
 		"goal add": {Run: func(e *cmdline.Env, a []string) error {
 			return cmdline.One(e, a, cmdline.Spec{Help: periodHelp}, api(e).Create,
 				func(r *sdk.GoalsCreateResponse) any { return r.Goal })
@@ -46,9 +46,9 @@ func Commands() map[string]app.Command {
 func api(e *cmdline.Env) sdk.GoalsAPI { return sdk.NewGoalsClient(e.Client) }
 
 // periodHelp 是 goal add --help 的說明（DEV-179）。
-const periodHelp = `期間目標：--period 2027（年）、2027-Q1（季）、2027-01（月），--text 寫主人的原話（一句話就好）；
-標題沒給用原話第一行，驗收條件可以不寫。同一期只能有一個進行中的，要換先結束（goal done）或請主人撤回舊的。
-秘書替主人記：照抄主人在對話裡說的原話並加 --from_owner，直接生效、不帶 --criteria；主人沒說過的不要自己定。
+const periodHelp = `期間目標：--period 2027（年）、2027-Q1（季）、2027-01（月），--text 寫主人的原話（一句話就好），
+--criteria 寫怎樣算達成（一定要有）；標題沒給用原話第一行。同一期只能有一個進行中的，要換先結束（goal done）或請主人撤回舊的。
+秘書替主人記：原話和「怎樣算達成」都照抄主人在對話裡說的，加 --from_owner，直接生效；主人沒說怎樣算達成就先問他，不要自己定。
 一般的 Goal（不帶 --period）只有主人能直接開，秘書用 goal propose。
 `
 

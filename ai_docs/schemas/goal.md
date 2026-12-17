@@ -15,7 +15,7 @@ Status: DRAFT — 設計 2026-10-24（P3-S0b），作者 2026-10-24 放行 P3. �
 | `schema`、`id`、`created_at`、`updated_at`、`by` | 共通 | 是 | — | `id` 是 `GOAL-<n>`；`by` 是提案的職位 id |
 | `title` | string | 是 | — | 一行標題；`draft` 之後不能改。期間目標沒給時用 `text` 的第一行（超過 40 字截掉加「…」） |
 | `text` | string | 是 | — | 主人確認的原話；`draft` 之後不能改（REQ-152） |
-| `criteria` | string | 新開的必填（service 檢查；2026-11-01 之前的舊 Goal 沒有）；期間目標選填 | — | 驗收條件：怎樣算達成。跟 `text` 一樣開了不能改；主人確認過（進行中或已達成）以後，掛在這個 Goal 的任務單算有主人的驗收條件（法律第 4 條、第 1.4 條） |
+| `criteria` | string | 新開的必填（service 檢查，期間目標也是；2026-11-01 之前的舊 Goal 沒有） | — | 驗收條件：怎樣算達成。跟 `text` 一樣開了不能改；主人確認過（進行中或已達成）以後，掛在這個 Goal 的任務單算有主人的驗收條件（法律第 4 條、第 1.4 條） |
 | `agent` | string | 是 | `by` | 負責的秘書（回報完成、通知主人）；主人自己開的 Goal 可以在表單指定負責秘書（2026-11-01）；沒指定是 `owner(…)`（由接力的秘書自己判斷） |
 | `state` | enum | 是 | `draft` | `draft`（等主人確認）、`active`、`done`、`withdrawn`；主人在看板開的 Goal 一開始就是 `active`（D-39） |
 | `notice` | link | `draft` 必填 | — | 請主人確認的通知 `M-<n>`；主人自己在看板開的 Goal（D-39）沒有 |
@@ -30,11 +30,11 @@ Status: DRAFT — 設計 2026-10-24（P3-S0b），作者 2026-10-24 放行 P3. �
 內文：Planbook（Markdown，自由格式）。建議寫每一棒做什麼、誰負責、完成的樣子、棒子現在在誰手上；Goal 本身不寫誰做什麼（D-23）。
 
 ## 期間目標（DEV-179）
-- 有 `period` 的 Goal 是主人這一年、這一季、這個月的方向。主人開的直接 `active`；驗收條件可以不寫、標題可以不給。秘書只能照抄主人在對話裡說的原話記（`from_owner: true`，CLI `goal add --period … --text … --from_owner`），直接 `active`、`confirmed_by` 記 `owner(chat)`、`by` 是那位秘書；秘書這條路不收驗收條件（帶了回 `INVALID`：原話是主人的、條件不是，否則掛在底下的單會被秘書自己結，法律第 1.4 條）；不寄確認通知、也不傳「指定你負責」那則話。秘書沒標 `from_owner`、或不帶 `period` 的一般 Goal 照舊不能直接開。
+- 有 `period` 的 Goal 是主人這一年、這一季、這個月的方向。主人開的直接 `active`；驗收條件一樣必填（法律第 4 條）、標題可以不給。秘書只能照抄主人在對話裡說的原話與「怎樣算達成」記（`from_owner: true`，CLI `goal add --period … --text … --criteria … --from_owner`；沒帶條件回 `INVALID`，要先問主人），直接 `active`、`confirmed_by` 記 `owner(chat)`、`by` 是那位秘書；條件是主人說的，掛在底下的單照 TSK-14 算主人的驗收條件；不寄確認通知、也不傳「指定你負責」那則話。秘書沒標 `from_owner`、或不帶 `period` 的一般 Goal 照舊不能直接開。
 - 同一個 `period` 已經有 `draft` 或 `active` 的 → `CONFLICT`，請先結束（`goal done`）或撤回舊的。
 - 層級不存：月在季裡、季在年裡，照日期算。
 - 讀的時候算、不存：`period_kind`（`year`、`quarter`、`month`）、`period_current`（`active` 而且期間涵蓋現在，家的時區）、`period_over`（`active` 但期間已經過了：沒有自動結束，等月初的回顧問主人）。
-- 掛在現在這一期期間目標底下、沒設重要的任務單與待辦算重要高（`schemas/task.md`「重要與緊急」）。期間目標沒寫驗收條件時，掛上去的單不算有主人的驗收條件（`criteria_owner` 照單自己的）。
+- 掛在現在這一期期間目標底下、沒設重要的任務單與待辦算重要高（`schemas/task.md`「重要與緊急」）。
 - `goals.periods`（CLI `goal periods`）回 `current`（`year`／`quarter`／`month`，各是 `{goal, open_tasks, open_reminders}`）與 `overdue`（`period_over` 的，舊的在前）；首頁總覽的 `period_goals` 就是 `current`。
 - 內建排程範本 `period-goals`（「期間目標」，每月 1 號 9:00，預設不啟用，`jobs add <職位>/period-goals --template period-goals`）：先回顧上一期，再問這個月（季初、年初一起問）。
 

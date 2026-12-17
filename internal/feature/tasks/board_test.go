@@ -33,7 +33,7 @@ func TestBoardFocusAndPeriodGoals(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = all.Stop(ctx) })
 
-	g, err := blk.GoalStore().Create(ctx, goal.CreateSpec{Text: "這個月把文件整理完", Period: "2026-10", By: "owner(test)"})
+	g, err := blk.GoalStore().Create(ctx, goal.CreateSpec{Text: "這個月把文件整理完", Criteria: "文件都歸檔", Period: "2026-10", By: "owner(test)"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -98,15 +98,15 @@ type GoalsProposeResponse struct {
 
 // GoalsCreateRequest 是主人直接開 Goal（D-39）：只有 by 是 owner(…) 才行，建好就是 active。
 // Agent 是負責的秘書（職位 id 或名字，2026-11-01 加）；空的＝不指定，由接力的秘書自己判斷。
-// 期間目標（Period 有值，DEV-179）：驗收條件可以不寫、標題沒給就用原話第一行；秘書替主人記下他在對話裡說的目標，
-// 照抄原話並設 FromOwner，一樣直接生效（不另發確認通知）。
+// 期間目標（Period 有值，DEV-179）：驗收條件一樣必填、標題沒給就用原話第一行；秘書替主人記下他在對話裡說的目標，
+// 原話與驗收條件都照抄並設 FromOwner，一樣直接生效（不另發確認通知）。
 type GoalsCreateRequest struct {
 	Title     string `json:"title,omitempty"`
 	Text      string `json:"text,omitempty"`
-	Criteria  string `json:"criteria,omitempty"` // 驗收條件（怎樣算達成）：一般 Goal 必填，期間目標選填
+	Criteria  string `json:"criteria,omitempty"` // 驗收條件（怎樣算達成）：必填（期間目標也是）
 	Agent     string `json:"agent,omitempty"`
 	Period    string `json:"period,omitempty"`     // 2027、2027-Q1、2027-01
-	FromOwner bool   `json:"from_owner,omitempty"` // 秘書照抄主人說的期間目標（只收期間目標）
+	FromOwner bool   `json:"from_owner,omitempty"` // 秘書照抄主人說的期間目標與驗收條件（只收期間目標）
 	By        *Actor `json:"by,omitempty"`
 }
 type GoalsCreateResponse struct {

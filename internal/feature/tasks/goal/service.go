@@ -13,6 +13,12 @@ import (
 // ownerInChat 是秘書照抄主人在對話裡說的期間目標時記的確認來源（DEV-179）。
 const ownerInChat = "owner(chat)"
 
+// 期間目標也一定要有驗收條件（法律第 4 條，主人 2026-12-17 定：不例外）。
+const (
+	periodCriteriaHint = "請寫怎樣算達成：這一期結束時用什麼判斷做到了沒"
+	periodCriteriaAsk  = "期間目標一定要有驗收條件：先問主人「怎樣算達成」，照抄他的話放 --criteria；主人沒說就不記"
+)
+
 // criteriaHint 是沒寫驗收條件時的提示（法律第 4 條：Goal 一定要有驗收條件，2026-11-01 作者）。
 const criteriaHint = "請寫驗收條件：怎樣算達成（能用指令或畫面確認）"
 
@@ -81,9 +87,10 @@ func (m *Module) Create(ctx context.Context, s CreateSpec) (Goal, error) {
 	case !owner && !s.FromOwner:
 		// 法律第 4 條：秘書不能自己定目標；主人說了才記，照抄他的原話。
 		return nil, platform.Forbidden("期間目標要主人說了才記：照抄主人的原話，加 --from_owner")
-	case !owner && strings.TrimSpace(s.Criteria) != "":
-		// from_owner 只保證原話是主人的；驗收條件秘書寫了就會讓掛在底下的單被秘書自己結（法律第 1.4 條），所以不收。
-		return nil, platform.Invalid("criteria", "秘書替主人記期間目標不帶驗收條件；主人要訂條件請他自己開或改用 goal propose")
+	case !owner && strings.TrimSpace(s.Criteria) == "":
+		// 法律第 4 條：Goal 一定要有驗收條件。from_owner 的原話與條件都是主人說的（跟任務單的 criteria_from_owner 同一個信任：
+		// 秘書照抄、不自己定），所以掛在底下的單照現有規則算有主人的驗收條件（TSK-14）。
+		return nil, platform.Invalid("criteria", periodCriteriaAsk)
 	case !owner && s.By == "":
 		return nil, platform.Invalid("by", "請提供操作者")
 	}
@@ -96,7 +103,10 @@ func (m *Module) Create(ctx context.Context, s CreateSpec) (Goal, error) {
 	if strings.TrimSpace(s.Title) == "" {
 		return nil, platform.Invalid("title", "請填寫 Goal 標題")
 	}
-	if period == "" && strings.TrimSpace(s.Criteria) == "" {
+	if strings.TrimSpace(s.Criteria) == "" {
+		if period != "" {
+			return nil, platform.Invalid("criteria", periodCriteriaHint)
+		}
 		return nil, platform.Invalid("criteria", criteriaHint)
 	}
 	if period != "" {
