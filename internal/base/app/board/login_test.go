@@ -3,6 +3,7 @@ package board
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -32,14 +33,14 @@ const (
 
 // fakeWhois：phoneIP 是 phone、laptopIP 是 laptop，其他查不到。
 func fakeWhois(e *env) {
-	e.m.whois.run = func(_ context.Context, ip, _ string) *whoisNode {
+	e.m.whois.run = func(_ context.Context, ip, _ string) (*whoisNode, error) {
 		switch ip {
 		case phoneIP:
-			return &whoisNode{ID: "nPHONE", Name: "amy-iphone", OS: "iOS", User: "amy@example.com"}
+			return &whoisNode{ID: "nPHONE", Name: "amy-iphone", OS: "iOS", User: "amy@example.com"}, nil
 		case laptopIP:
-			return &whoisNode{ID: "nLAPTOP", Name: "work-laptop", OS: "windows", User: "amy@example.com"}
+			return &whoisNode{ID: "nLAPTOP", Name: "work-laptop", OS: "windows", User: "amy@example.com"}, nil
 		}
-		return nil
+		return nil, errors.New("not found")
 	}
 }
 

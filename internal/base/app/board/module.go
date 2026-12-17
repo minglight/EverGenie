@@ -70,6 +70,13 @@ func New(d Deps) *Module {
 	if sub, err := fs.Sub(Dist, "dist"); err == nil {
 		m.static = sub
 	}
+	m.whois.onFail = func(f whoisFailure) {
+		if f.Kept != nil {
+			m.logger().Warn("看板問 Tailscale 這是哪台沒問到，先沿用之前認到的", "from", f.IP, "device", f.Kept.Name, "error", f.Err)
+			return
+		}
+		m.logger().Warn("看板認不出這台裝置", "from", f.IP, "error", f.Err)
+	}
 	return m
 }
 func (m *Module) Name() string { return "board" }
