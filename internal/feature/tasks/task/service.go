@@ -316,6 +316,7 @@ func ownerFlag(r vault.Record) bool {
 
 // ownerCriteria：單上有主人的驗收條件，或單掛在主人確認過的 Goal（進行中或已達成；Goal 的驗收條件是主人給的，法律第 1.4 條）。
 // 草稿（主人還沒確認）與收回的 Goal 不算，免得秘書自己提一個 Goal 掛上去就能自己結單。
+// 期間目標（年／季／月）也不算：它是方向、只讓底下的單自動算重要，不是授權秘書自己結單的來源（DEV-179，GOL-15）。
 func (m *Module) ownerCriteria(ctx context.Context, r vault.Record) (bool, error) {
 	if text(r, "criteria") == "" {
 		return false, nil
@@ -334,6 +335,9 @@ func (m *Module) ownerCriteria(ctx context.Context, r vault.Record) (bool, error
 			return false, nil
 		}
 		return false, err
+	}
+	if g.Period != "" {
+		return false, nil
 	}
 	return g.ConfirmedBy != "" && (g.State == sdk.GoalStateActive || g.State == sdk.GoalStateDone), nil
 }

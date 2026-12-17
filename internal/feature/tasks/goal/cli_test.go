@@ -182,3 +182,48 @@ func TestTakeFlag(t *testing.T) {
 		t.Fatalf("-- 之後的不取：%v %v", rest, found)
 	}
 }
+
+// serveReal 跟 serveFake 一樣開 unix socket，但後面接真的 goal 模組（指令到服務整條走一次）。
+func serveReal(t *testing.T, m *Module) *sdk.Client {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "hg-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "api.sock")
+	sctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- sdk.Serve(sctx, sock, map[string]any{"goals": &service{m: m}}) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		_ = os.RemoveAll(dir)
+	})
+	for i := 0; i < 500; i++ {
+		if conn, err := net.Dial("unix", sock); err == nil {
+			conn.Close()
+			return sdk.Dial(sock)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("socket never accepted a connection")
+	return nil
+}
+
+// 秘書從 CLI 照抄主人的期間目標（GOL-15）：沒帶 --criteria 被擋、訊息叫她先問主人；帶了就直接生效。
+func TestGoalAddFromOwnerThroughCLI(t *testing.T) {
+	m, _, _, _ := fixture(t)
+	c := serveReal(t, m)
+	t.Setenv("EVERGENIE_AGENT", "life")
+	code, _, errb := hg(t, c, "", "goal", "add", "--period", "2026-12", "--text", "這個月把房間整理好", "--from_owner")
+	if code == 0 || !strings.Contains(errb, "怎樣算達成") {
+		t.Fatalf("沒帶 --criteria 要擋、叫她先問主人：%d %s", code, errb)
+	}
+	mustHG(t, c, "goal", "add", "--period", "2026-12", "--text", "這個月把房間整理好", "--criteria", "衣櫃清空一半", "--from_owner")
+	gs, err := m.List(ctx, nil)
+	if err != nil || len(gs) != 1 || gs[0].Period != "2026-12" || gs[0].Criteria != "衣櫃清空一半" || gs[0].ConfirmedBy != "owner(chat)" || gs[0].State != sdk.GoalStateActive {
+		t.Fatalf("照抄的期間目標要直接生效：%+v %v", gs, err)
+	}
+}

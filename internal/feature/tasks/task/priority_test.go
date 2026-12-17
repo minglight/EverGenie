@@ -109,3 +109,22 @@ func TestListReturnsComputedFieldsWithoutReordering(t *testing.T) {
 		t.Fatalf("重要高、沒到期、10 天沒動：stale_days 要是 10，得到 %d", list[0].StaleDays)
 	}
 }
+
+// 期間目標是方向、不是授權（DEV-179，GOL-15）：掛在底下的單，秘書不能因此自己結，照舊送主人驗收；
+// 主人在看板開的、秘書照主人的話代記的（owner(chat)）都一樣。
+func TestTaskOnPeriodGoalCannotSelfClose(t *testing.T) {
+	m, h, _ := fixture(t)
+	ctx := context.Background()
+	h.WithRecords(
+		vault.Record{Kind: "goal", ID: "GOAL-3", Fields: map[string]any{"state": "active", "confirmed_by": "owner(web)", "period": "2026-10", "title": "這個月", "text": "原話", "criteria": "主人說的條件"}},
+		vault.Record{Kind: "goal", ID: "GOAL-4", Fields: map[string]any{"state": "active", "confirmed_by": "owner(chat)", "period": "2026-Q4", "title": "這一季", "text": "原話", "criteria": "主人說的條件"}},
+	)
+	ok := &sdk.TasksCloseRequest{Status: sdk.TaskStatusDone, Result: "好了", Verify: sdk.VerifyVerified, VerifyHow: "照條件看過"}
+	for _, g := range []string{"GOAL-3", "GOAL-4"} {
+		a, err := m.Create(ctx, &sdk.TasksCreateRequest{Title: "掛在期間目標", Criteria: "秘書寫的", Goal: g, By: &sdk.Actor{Name: "code"}})
+		must(t, err)
+		if _, err = m.Close(ctx, a.ID, ok, "code"); platform.CodeOf(err) != sdk.ErrorCodeForbidden {
+			t.Fatalf("%s：掛在期間目標底下不能自己結，得到 %v", g, err)
+		}
+	}
+}

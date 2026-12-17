@@ -173,3 +173,52 @@ func TestUsageErrorsExitTwo(t *testing.T) {
 		t.Fatalf("用法錯誤不該打到 API")
 	}
 }
+
+// serveReal 跟 serveFake 一樣開 unix socket，但後面接真的 task 模組（指令到服務整條走一次）。
+func serveReal(t *testing.T, m *Module) *sdk.Client {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "hg-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "api.sock")
+	sctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- sdk.Serve(sctx, sock, map[string]any{"tasks": &service{m: m}}) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		_ = os.RemoveAll(dir)
+	})
+	for i := 0; i < 500; i++ {
+		if conn, err := net.Dial("unix", sock); err == nil {
+			conn.Close()
+			return sdk.Dial(sock)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("socket never accepted a connection")
+	return nil
+}
+
+// tasks set --due 設到期、--due "" 真的清掉（DEV-179，TSK-31）。
+func TestTasksSetDueClearsThroughCLI(t *testing.T) {
+	m, _, _ := fixture(t)
+	c := serveReal(t, m)
+	t.Setenv("EVERGENIE_AGENT", "")
+	ctx := context.Background()
+	a, err := m.Create(ctx, &sdk.TasksCreateRequest{Title: "有期限", Criteria: "條件", By: &sdk.Actor{Name: "owner(test)"}})
+	must(t, err)
+	mustHG(t, c, "tasks", "set", a.ID, "--due", "2026-12-20")
+	got, err := m.Get(ctx, a.ID)
+	if err != nil || got.DueAt.IsZero() {
+		t.Fatalf("--due 要設上：%+v %v", got, err)
+	}
+	mustHG(t, c, "tasks", "set", a.ID, "--due", "")
+	got, err = m.Get(ctx, a.ID)
+	if err != nil || !got.DueAt.IsZero() {
+		t.Fatalf("--due \"\" 要清掉：%+v %v", got.DueAt, err)
+	}
+}

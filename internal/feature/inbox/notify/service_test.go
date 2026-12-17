@@ -1672,3 +1672,19 @@ func TestClaimNoticeOwnedByPackage(t *testing.T) {
 		t.Fatalf("notice.answered：%v", last)
 	}
 }
+
+// 看板存通知設定（帶 Tasks）時，[tasks] 裡沒有畫面欄位的 important_stale_days（DEV-179，重要放幾天算沉下去）要原樣留著。
+func TestSetPrefsKeepsImportantStaleDays(t *testing.T) {
+	m, h, _, _ := fixture(t)
+	path := filepath.Join(h.Dir, "settings/notify.toml")
+	write(t, path, "[tasks]\nstale_days=3\nimportant_stale_days=10\n")
+	prefs := m.Prefs()
+	prefs.Tasks = &sdk.TaskFollowPrefs{NudgeAt: "08:30", StaleDays: 5, NudgeEveryDays: 2, NudgeMax: 1}
+	if _, err := m.SetPrefs(ctx, prefs, "owner(web)"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), "important_stale_days = 10") || !strings.Contains(string(data), "stale_days = 5") {
+		t.Fatalf("important_stale_days 不見了：\n%s %v", data, err)
+	}
+}

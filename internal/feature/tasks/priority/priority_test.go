@@ -3,6 +3,7 @@ package priority
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,6 +143,16 @@ func TestChangeOwnerLock(t *testing.T) {
 	if h, err := Change(g, lv("low"), nil, false); err != nil || h.Owner || h.Importance != "low" {
 		t.Fatalf("清掉後秘書可以設：%+v %v", h, err)
 	}
+	// 主人只送清掉（看板期限按鈕送 urgency ""）：秘書設的重要不被鎖成主人的
+	sec := Fields{Importance: "high", Urgency: "high"}
+	if k, err := Change(sec, nil, lv(""), true); err != nil || k.Owner || k.Importance != "high" || k.Urgency != "" {
+		t.Fatalf("主人只清掉緊急，不該把秘書設的重要鎖住：%+v %v", k, err)
+	}
+	// 原本是主人設的，主人清掉其中一個：還有值就保留
+	both := Fields{Importance: "high", Urgency: "low", Owner: true}
+	if k, err := Change(both, nil, lv(""), true); err != nil || !k.Owner || k.Importance != "high" {
+		t.Fatalf("主人設過的、清掉一個還有值要保留：%+v %v", k, err)
+	}
 	// 不合法的值
 	if _, err := Change(Fields{}, lv("urgent"), nil, true); platform.CodeOf(err) != sdk.ErrorCodeInvalid {
 		t.Fatalf("不合法的值要回欄位錯誤，得到 %v", err)
@@ -170,5 +181,28 @@ func TestReminderDuePrefersDueAt(t *testing.T) {
 	}
 	if got := ReminderDue(&sdk.Reminder{At: at}); !got.Equal(at) {
 		t.Fatalf("沒有 due_at 用 at，得到 %v", got)
+	}
+}
+
+// schemas/task.md「重要與緊急」那段的規則要跟 CLI --help 印的 Rules 一字不差（DEV-179）。
+func TestRulesMatchSchemaDoc(t *testing.T) {
+	data, err := os.ReadFile("../../../../ai_docs/schemas/task.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(data)
+	i := strings.Index(doc, "## 重要與緊急")
+	if i < 0 {
+		t.Fatal("schemas/task.md 找不到「重要與緊急」")
+	}
+	sec := doc[i:]
+	start := strings.Index(sec, "```text\n")
+	if start < 0 {
+		t.Fatal("「重要與緊急」底下要有 ```text 區塊放規則")
+	}
+	body := sec[start+len("```text\n"):]
+	body = body[:strings.Index(body, "```")]
+	if body != Rules {
+		t.Fatalf("schemas/task.md 的規則跟 priority.Rules 不一致：\n文件：\n%s\n程式：\n%s", body, Rules)
 	}
 }

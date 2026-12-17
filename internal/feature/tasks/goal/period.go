@@ -187,7 +187,7 @@ func (m *Module) periods(ctx context.Context) (*sdk.GoalsPeriodsResponse, error)
 	return out, nil
 }
 
-// checkPeriod 檢查新的期間目標：格式對、同一期沒有別的草稿或進行中的（有就 CONFLICT，請主人先結束或撤回舊的）。
+// checkPeriod 檢查新的期間目標：格式對、同一期沒有別的草稿或進行中的（有就 CONFLICT，請主人決定要結束還是收回舊的；不叫秘書自己動手）。
 func (m *Module) checkPeriod(ctx context.Context, period string) error {
 	if _, _, _, err := ParsePeriod(period, m.loc); err != nil {
 		return err
@@ -198,7 +198,7 @@ func (m *Module) checkPeriod(ctx context.Context, period string) error {
 	}
 	for _, g := range all {
 		if g.Period == period {
-			return platform.Conflict(period + " 已經有進行中的期間目標 " + g.ID + "「" + g.Title + "」；要換請先結束（goal done）或撤回（goal withdraw）舊的")
+			return platform.Conflict(period + " 這一期已經有目標 " + g.ID + "「" + g.Title + "」，請主人決定要結束還是收回舊的")
 		}
 	}
 	return nil

@@ -72,7 +72,8 @@ type Fields struct {
 
 // Change 套用一次修改（nil＝不動、空字串＝清掉），照誰改的決定 priority_owner：
 //   - 秘書：主人設過（Owner）而且要改成跟現在不同的值 → OwnerLocked；寫同值放行；Owner 不變。
-//   - 主人：設了任何一個 → Owner＝true；改完兩個都是沒設 → Owner＝false。
+//   - 主人：這次送了非空的值 → Owner＝true；原本是 true 的保留；改完兩個都是沒設 → Owner＝false。
+//     主人只送清掉（例如看板按期限按鈕送 urgency ""）不會把秘書設的重要鎖成主人的。
 func Change(cur Fields, importance, urgency *sdk.PriorityLevel, owner bool) (Fields, error) {
 	if importance == nil && urgency == nil {
 		return cur, nil
@@ -100,7 +101,8 @@ func Change(cur Fields, importance, urgency *sdk.PriorityLevel, owner bool) (Fie
 		}
 		return next, nil
 	}
-	next.Owner = next.Importance != "" || next.Urgency != ""
+	sentValue := (importance != nil && *importance != "") || (urgency != nil && *urgency != "")
+	next.Owner = (sentValue || cur.Owner) && (next.Importance != "" || next.Urgency != "")
 	return next, nil
 }
 
