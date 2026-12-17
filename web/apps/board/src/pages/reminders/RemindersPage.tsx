@@ -138,7 +138,8 @@ function ReminderRow({
       >
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[15px]">{r.content}</span>
-          <span className="flex min-w-0 items-center gap-1.5">
+          {/* 標籤多時換行（DEV-179）：名字至少留 4rem，擠不下就整個換到下一行，不被壓成一個字。 */}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <ItemSiteTag site={site} />
             {ended ? null : (
               <PriorityBadge
@@ -163,7 +164,7 @@ function ReminderRow({
                 ) : null}
               </Pill>
             )}
-            <span className="block truncate text-xs text-muted">{meta}</span>
+            <span className="block min-w-16 flex-1 truncate text-xs text-muted">{meta}</span>
           </span>
         </span>
         <span className="font-mono text-[13px] whitespace-nowrap text-muted">
