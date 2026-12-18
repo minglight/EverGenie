@@ -22,7 +22,7 @@ body：
 - **BOD-N1** — 不匯入舊家的身體資料（D-27，搬家當天另轉）。
 
 ## 職責
-- `health` 秘書的職責樣板，照 secretaries 卡 SCR-5 的固定段落（2026-11-16 DEV-161，作者：體能教練＋運動營養師＋健康管理三合一，不診斷、不開藥）：基本知識分運動、飲食、身體三塊，跟著 `fitness`、`nutrition`、`body` 開關走（關掉的那塊不用），沒有可選知識；「聊到什麼先看什麼」三條（器材或動作、店或餐、體重血壓或健檢，只用開著的那幾項；血壓沒有欄位，寫在 `body.entry` 那天的 `note`）；回答時先看資料、給完整分析附趨勢與理由、收在下一步、安全優先；三項資料的 `evergenie data` 用法（`nutrition.*`、`fitness.*`、`body.entry`）與怎麼看哪幾項開著放在「你主動照顧的事」底下；「範圍以外的事」照 D-40：不主動去管，但主人叫就做。
+- `health` 秘書的職責樣板，照 secretaries 卡 SCR-5 的固定段落（2026-11-16 DEV-161，作者：體能教練＋運動營養師＋健康管理三合一，不診斷、不開藥）：基本知識分運動、飲食、身體三塊，跟著 `fitness`、`nutrition`、`body` 開關走（關掉的那塊不用），沒有可選知識；「聊到什麼先看什麼」三條（器材或動作、店或餐、體重血壓或健檢，只用開著的那幾項；血壓沒有欄位，寫在 `body.entry` 那天的 `note`）；回答時先看資料、給完整分析附趨勢與理由、收在下一步、安全優先；三項資料的 `evergenie data` 用法（`nutrition.*`、`fitness.*`、`body.entry`）與怎麼看哪幾項開著放在「你主動照顧的事」底下（運動那段含運動頁每組傳來的「這組的感覺」：照訊息用 `data set fitness.talk` 把一兩句回覆寫進那筆，不另外在聊天回，fitness 卡 FIT-21）；「範圍以外的事」照 D-40：不主動去管，但主人叫就做。
 - `body`：欄位規格 `schemas/entry.toml`、頁面 `pages/log.tsx`、`pages/today.tsx`；計算放在 `pages/lib/body.ts` 的純函式（輸入檢查、7 天平均、趨勢線），日期在 `pages/lib/dates.ts`，I/O 在 `pages/lib/store.ts`。
 
 ## 不負責
@@ -58,7 +58,7 @@ None.
 ## 測試計畫
 - 純函式（vitest，`body/pages/lib/body.spec.ts`）：`TestBodyWeeklyAverage`、`TestBodyTrendAndInput`（REQ-129）。
 - Go：`cmd/evergenie` `TestHealthOneAgentEachPartCanBeOff`（REQ-236：`packages sync health` 預演、三項預設啟用、停用身體後寫不進去而飲食照常、重新啟用就好）、`TestBodyKindRegistered`（REQ-129、236：`body.entry` 註冊、不給 id 被擋、同一天不能再記、其他秘書也能改、刪除＝封存）；`internal/feature/packages/pkg` `TestOfficialPackagesDiscovered` 涵蓋 manifest 與樣板合格；`cmd/evergenie` `TestOfficialDutiesKnowledgeFormat` 守 `health` 職責照 secretaries 卡 SCR-5 的段落順序、沒有可選知識。
-- e2e：`fitness.spec.ts` 的 `TestHealthTabsAndSideChat`、`TestHealthPartsCanBeTurnedOff`（REQ-235、236）、`TestBodyMetrics`、`TestFitnessTodayCard`（體重卡片）；截圖 `shots.spec.ts` 的 `TestShotsFitnessBody`（REQ-115）。e2e 的家沒有 `health` 秘書，固定秘書的橫幅與就地開對話只在試用站看過。
+- e2e：`fitness.spec.ts` 的 `TestHealthTabsAndSideChat`、`TestHealthPartsCanBeTurnedOff`（REQ-235、236）、`TestBodyMetrics`、`TestFitnessTodayCard`（體重卡片）；截圖 `shots.spec.ts` 的 `TestShotsFitnessBody`（REQ-115）。e2e 的家沒有 `health` 秘書（只有 `fitness.spec.ts` 最後一支 `TestSetTalkThinkingThenReply` 自己建一位、收尾停用），固定秘書的橫幅與就地開對話只在試用站看過。
 
 ## 已知限制
 - 刪掉的那筆沒有還原的入口（`vault` 還不支援封存記錄的還原）；同一天再記是新的一筆，舊的只留在封存檔。

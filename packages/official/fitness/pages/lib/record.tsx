@@ -1,6 +1,6 @@
 // 「記錄」分頁：重訓（挑器材、記這組、即時建議、收操）與有氧（跑步、划船、游泳、騎車，一次記完）。
-import { Button, Segmented } from "@evergenie/ui";
-import { useRef, useState } from "react";
+import { Button, LoadFailed, Segmented } from "@evergenie/ui";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CARDIO,
   COMMON_FIELDS,
@@ -16,16 +16,22 @@ import {
 } from "./cardio";
 import { review as coachReview, FEELS, feedback, RULES, type SetRec } from "./coach";
 import { atStr, dateStr, parseAt } from "./dates";
+import { useLoad } from "./parts";
 import { EquipmentPicker, loadRemembered, saveRemembered } from "./picker";
 import {
   addEquipment,
   addWorkout,
   archiveRecord,
+  loadHelperNames,
+  loadTalks,
   loadWorkouts,
   patchWorkout,
   reasonOf,
+  sendTalk,
   WORKOUT,
 } from "./store";
+import { cleanTalk, setSummary, TALK, TALK_MAX, type TalkInput, talksOf } from "./talk";
+import { TalkThread } from "./thread";
 import {
   activeWorkout,
   type Equip,
@@ -114,8 +120,8 @@ function Stepper({
 }
 
 /**
- * 重訓（DEV-146 重排）：由上往下是「這台記一組」→ 教練說 → 挑器材 → 這次已經做的（進行中＋收操）。
- * 常用的在最上面，已經做完的紀錄放最下面，記越多組也不會把挑器材擠下去（FIT-19）。
+ * 重訓（DEV-146 重排）：由上往下是「這台記一組」（底下是這次跟秘書的對話，FIT-21）→ 教練說 → 挑器材 →
+ * 這次已經做的（進行中＋收操）。常用的在最上面，已經做完的紀錄放最下面，記越多組也不會把挑器材擠下去（FIT-19）。
  */
 export function Strength({
   workouts,
@@ -148,6 +154,32 @@ export function Strength({
     return l?.set.feel || "剛好";
   });
   const [fb, setFb] = useState<string[]>([]);
+  // 這組想跟秘書說的話（可空）；記這組時一起送，秘書的回覆寫回紀錄、出現在表單下面（FIT-21）。
+  const [say, setSay] = useState("");
+  // 組記好了、那句卻沒存到：留著這句，錯誤下面給「再送這句」，不用（也不該）再按一次「記這組」。
+  const [unsent, setUnsent] = useState<TalkInput | null>(null);
+  const activeId = active?.id;
+  const loadMine = useCallback(() => loadTalks(activeId), [activeId]);
+  const talks = useLoad(loadMine);
+  const reloadTalks = talks.reload;
+  // 進行中那筆換了（開了新的、收操了）：重讀那一筆的對話（第一次由 useLoad 自己讀）。
+  const shownFor = useRef(activeId);
+  useEffect(() => {
+    if (shownFor.current === activeId) return;
+    shownFor.current = activeId;
+    reloadTalks();
+  }, [activeId, reloadTalks]);
+  // 名冊只在進頁時讀一次（不用跟著運動資料一直重讀）。
+  const [names, setNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let live = true;
+    void loadHelperNames().then((n) => {
+      if (live) setNames(n);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // 錯誤是哪一區出的：記一組（表單）或進行中那張卡（收操、刪最後一組）；寫在按的那顆按鈕旁邊（FIT-12）。
@@ -221,8 +253,10 @@ export function Strength({
         await patchWorkout(plan.stale.id, staleCloseFields(plan.stale, workouts, eqm, today));
       }
       let id: string;
+      let setNo = 1;
       if (plan.active) {
         id = plan.active.id;
+        setNo = plan.active.sets.length + 1;
         await patchWorkout(id, { sets: [...plan.active.sets, rec] });
       } else {
         id = await addWorkout(() => ({
@@ -238,7 +272,34 @@ export function Strength({
       setFb(feedback(fresh, id, eqm, today));
       setDone("");
       reload();
+      setUnsent(null);
+      // 這組有想跟秘書說的：組已經記好了，再記這句、傳話給她（不打字＝跟以前一樣）。
+      const text = cleanTalk(say);
+      if (text) {
+        setSay("");
+        await sendSay({
+          at: atStr(now),
+          workout: id,
+          set: setNo,
+          equipment: sel,
+          summary: setSummary(rec, bodyweight ? unit : ""),
+          text,
+        });
+      }
     });
+
+  // 存那句並傳話；存不進去就留著（unsent）讓他按「再送這句」。
+  const sendSay = async (t: TalkInput) => {
+    try {
+      await sendTalk(t);
+      setUnsent(null);
+    } catch (e) {
+      setUnsent(t);
+      throw new Error(`這組記好了，想說的話沒存到：${reasonOf(e)}`);
+    } finally {
+      talks.reload();
+    }
+  };
 
   const removeLast = () =>
     run(async () => {
@@ -246,8 +307,13 @@ export function Strength({
       if (active.sets.length <= 1)
         await archiveRecord(WORKOUT, active.id); // 一組都沒有的訓練不留
       else await patchWorkout(active.id, { sets: active.sets.slice(0, -1) });
+      // 那組說的話跟著收掉（不然下一組會用同一個序號、對話裡多一句對不到組的）。
+      for (const t of talks.data ?? [])
+        if (t.workout === active.id && t.set === active.sets.length)
+          await archiveRecord(TALK, t.id);
       setFb([]);
       reload();
+      talks.reload();
     }, "active");
 
   const finish = () =>
@@ -352,6 +418,20 @@ export function Strength({
           </div>
           <span className="text-sm font-medium">這組感覺</span>
           <Segmented ariaLabel="這組感覺" options={feelOptions} value={feel} onChange={setFeel} />
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="font-medium">想跟秘書說的（可空）</span>
+            <input
+              data-testid="set-talk-text"
+              value={say}
+              onChange={(e) => setSay(e.target.value)}
+              readOnly={busy}
+              maxLength={TALK_MAX}
+              enterKeyHint="send"
+              autoComplete="off"
+              placeholder="左肩有點卡、這組太輕…"
+              className={inputCls}
+            />
+          </label>
           <Button type="submit" variant="primary" disabled={busy}>
             記這組
           </Button>
@@ -360,6 +440,22 @@ export function Strength({
             <p role="alert" className="text-sm text-danger">
               {error}
             </p>
+          ) : null}
+          {unsent ? (
+            <Button
+              disabled={busy}
+              onClick={() => void run(() => sendSay(unsent))}
+              className="self-start"
+            >
+              再送這句
+            </Button>
+          ) : null}
+          {/* 這次訓練跟秘書的對話：收操後沒有進行中的訓練就不列（FIT-21）。 */}
+          {active && talks.error ? (
+            <LoadFailed what="跟秘書的對話" onRetry={talks.reload} variant="inline" />
+          ) : null}
+          {active && talks.data ? (
+            <TalkThread talks={talksOf(talks.data, active.id)} names={names} />
           ) : null}
         </form>
       ) : null}

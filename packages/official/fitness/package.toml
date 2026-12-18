@@ -1,4 +1,4 @@
-# 官方套件：運動（REQ-127）。純資料套件：三種資料（訓練、器材、筆記）、三個頁面。
+# 官方套件：運動（REQ-127）。純資料套件：四種資料（訓練、器材、筆記、記一組時跟秘書說的話）、三個頁面。
 # 資料經 vault（D-28）：秘書用 `evergenie data …`，頁面用 @evergenie/sdk-web 的 api.vault；沒有套件自己的 RPC。
 # 2026-10-27 起秘書不在這裡：飲食、運動、身體由同一位「健康」秘書負責（health 套件，REQ-236）；身體數據拆成 body 套件。
 schema = 1
@@ -30,6 +30,13 @@ kind = "note"
 schema = "schemas/note.toml"
 ids = "seq"
 prefix = "N-"
+
+# 記一組時跟秘書說的「這組的感覺」與她的回覆（DEV-181，FIT-21）：頁面記下來、傳話給健康秘書，她用 `evergenie data set` 寫回 reply。
+[[contributes.data]]
+kind = "talk"
+schema = "schemas/talk.toml"
+ids = "seq"
+prefix = "T-"
 
 [[contributes.page]]
 id = "log"

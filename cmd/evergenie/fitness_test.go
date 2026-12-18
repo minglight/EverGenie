@@ -17,6 +17,7 @@ func TestFitnessKindsRegistered(t *testing.T) {
 		"fitness.workout", "訓練", "W-<數字>",
 		"fitness.equipment", "器材", "E-<數字>",
 		"fitness.note", "訓練筆記", "N-<數字>",
+		"fitness.talk", "這組的感覺", "T-<數字>",
 		"enum(重訓|跑步|划船|游泳|騎車)", "enum(進行中|完成)", "enum(自由式|蛙式|仰式|蝶式|混合)",
 	} {
 		if !strings.Contains(kinds, want) {
@@ -82,6 +83,21 @@ func TestFitnessKindsRegistered(t *testing.T) {
 	note := `{"title":"十月訓練計畫","date":"2026-10-25","pinned":true}`
 	if id := strings.TrimSpace(hgOK(t, sock, "data", "add", "fitness.note", "--json", note)); !strings.HasPrefix(id, "N-") {
 		t.Fatalf("note：%q", id)
+	}
+
+	// 記一組時跟秘書說的話（FIT-21）：缺 text 擋；秘書照傳話裡的指令把回覆寫回那筆。
+	if code, _, errOut := hg(t, sock, "", "data", "add", "fitness.talk", "--json", `{"date":"2026-12-18"}`); code == 0 || !strings.Contains(errOut, "text") {
+		t.Fatalf("talk 缺 text 要被擋並提到 text：%d %q", code, errOut)
+	}
+	talk := `{"date":"2026-12-18","at":"2026-12-18 19:05","workout":"` + id + `","set":2,"equipment":"棒式","summary":"棒式 徒手 30 秒（吃力）","text":"核心有點抖","agent":"health"}`
+	talkID := strings.TrimSpace(hgOK(t, sock, "data", "add", "fitness.talk", "--json", talk))
+	if !strings.HasPrefix(talkID, "T-") {
+		t.Fatalf("talk 編號：%q", talkID)
+	}
+	hgOK(t, sock, "data", "set", "fitness.talk", talkID, "--json", `{"reply":"抖是核心在出力，撐不住就先停。","reply_by":"health","replied_at":"2026-12-18 19:06"}`)
+	tf := jsonLine(t, hgOK(t, sock, "data", "get", "fitness.talk", talkID, "--json"))["fields"].(map[string]any)
+	if tf["reply_by"] != "health" || tf["set"] != 2.0 || tf["text"] != "核心有點抖" {
+		t.Fatalf("talk 回覆沒存好：%v", tf)
 	}
 	if strings.Contains(kinds, "fitness.body") {
 		t.Errorf("身體數據已經搬到 body 套件，fitness 不該再有 fitness.body：\n%s", kinds)

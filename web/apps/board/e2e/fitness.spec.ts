@@ -52,7 +52,7 @@ function client(request: APIRequestContext, base: string): Api {
     list,
     get: async (kind, id) => ((await post("vault/get", { kind, id })) as { record: Rec }).record,
     reset: async () => {
-      for (const kind of ["fitness.workout", "fitness.equipment", "fitness.note"]) {
+      for (const kind of ["fitness.workout", "fitness.equipment", "fitness.note", "fitness.talk"]) {
         for (const r of await list(kind)) await archive(kind, r.id);
       }
     },
@@ -721,5 +721,108 @@ test("TestHealthPartsCanBeTurnedOff", async ({ page, request, baseURL }) => {
     await expect(tabs.getByRole("link")).toHaveText(["飲食", "運動", "身體"]);
   } finally {
     await setEnabled("body", true);
+  }
+});
+
+// 每組可以跟秘書說這組的感覺，她的回覆像對話一樣出現在「記這組」下面（FIT-21，DEV-181）。手機 390 寬。
+// 先在沒有健康秘書的家說一句：照樣記下、寫明原因、沒有「…」；再建一位啟用中的 health：說一句看到「…」思考中，
+// 用跟 `evergenie data set` 同一條路寫回 reply，「…」換成她的回覆；不打字記一組不多出對話。
+// 排在檔案最後：它在這個 worker 的家建一位 health（收尾停用，不會消失），前面的測試看的是原本沒有健康秘書的名冊。
+test("TestSetTalkThinkingThenReply", async ({ page, request, baseURL, seed }) => {
+  const api = client(request, baseURL ?? "");
+  const owner = { name: "owner(web)" };
+  await api.reset();
+  try {
+    await api.add("fitness.equipment", { name: "坐姿划船", primary: ["背闊肌"], secondary: [] });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/p/fitness/log");
+    await page.getByRole("button", { name: "坐姿划船", exact: true }).click();
+    const form = page.getByTestId("set-form");
+    const say = form.getByLabel("想跟秘書說的（可空）");
+    await expect(say).toHaveAttribute("maxlength", "200");
+    await expect(say).toHaveAttribute("enterkeyhint", "send");
+    await form.getByLabel("重量（kg）").fill("40");
+    await form.getByLabel("次數").fill("10");
+
+    // 沒有健康秘書：照樣記下、說明原因，不轉「…」。
+    await say.fill("第一組先試試");
+    await form.getByRole("button", { name: "記這組" }).click();
+    const talks = form.getByTestId("set-talk");
+    await expect(talks).toHaveCount(1);
+    await expect(talks.nth(0).getByTestId("talk-mine")).toHaveText("第一組先試試");
+    await expect(talks.nth(0)).toContainText("坐姿划船 40 kg × 10（剛好）");
+    await expect(talks.nth(0).getByTestId("talk-note")).toHaveText(
+      "家裡沒有啟用的健康秘書，這句先記下來",
+    );
+    await expect(talks.nth(0).getByTestId("talk-thinking")).toHaveCount(0);
+    await expect(say).toHaveValue("");
+
+    // 名冊上有一位啟用中的 health（像主人自己建的職位）。
+    await seed
+      .api("/api/agents/create", { id: "health", persona: "helper", duty: "健康", by: owner })
+      .catch(() => undefined); // 已經有了（停用中）就直接啟用
+    await seed.api("/api/agents/set_field", {
+      id: "health",
+      field: "enabled",
+      value: "true",
+      by: owner,
+    });
+    await page.reload();
+    // 剛才選的器材記在瀏覽器，重新整理還在；對話也還在。
+    await expect(form.getByRole("heading", { name: "坐姿划船" })).toBeVisible();
+    await expect(talks).toHaveCount(1);
+
+    // 很長、沒有空白的一句：手機寬也不能把泡泡撐出畫面。
+    const text = `左肩有點卡${"x".repeat(120)}`;
+    await say.fill(text);
+    await say.press("Enter");
+    await expect(talks).toHaveCount(2);
+    const second = talks.nth(1);
+    await expect(second.getByTestId("talk-mine")).toHaveText(text);
+    const thinking = second.getByRole("status", { name: /思考中$/ });
+    await expect(thinking).toBeVisible();
+    await expect(second.getByTestId("talk-reply")).toHaveCount(0);
+    await expect(say).toHaveValue("");
+    const rec = (await api.list("fitness.talk")).find((r) => r.fields.text === text);
+    expect(rec, "那句要記成一筆 fitness.talk").toBeDefined();
+    expect(rec?.fields).toMatchObject({ agent: "health", set: 2, equipment: "坐姿划船" });
+    expect(rec?.fields.send_error ?? "").toBe("");
+    expect(String(rec?.fields.workout)).toMatch(/^W-\d+$/);
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+    const box = await second.getByTestId("talk-mine").boundingBox();
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+
+    // 秘書照傳話裡的指令寫回 reply（跟 `evergenie data set fitness.talk` 同一條路）：頁面自己重讀，「…」換成回覆。
+    const reply = "卡卡的話下一組先減 5 公斤，肩胛往後收再拉。";
+    await api.post("vault/patch", {
+      kind: "fitness.talk",
+      id: rec?.id,
+      set: { reply, reply_by: "health", replied_at: atOf(new Date()) },
+    });
+    await expect(second.getByTestId("talk-reply")).toHaveText(reply);
+    await expect(second.getByTestId("talk-thinking")).toHaveCount(0);
+
+    // 不打字：跟以前一樣只記這組，不多出對話。
+    await form.getByRole("button", { name: "記這組" }).click();
+    await expect(page.getByTestId("active-workout")).toContainText("進行中：3 組");
+    await expect(talks).toHaveCount(2);
+    expect(await api.list("fitness.talk")).toHaveLength(2);
+
+    // 收操後沒有進行中的訓練：對話不列。
+    await page.getByRole("button", { name: "收操" }).click();
+    await page.getByRole("button", { name: "確定收操" }).click();
+    await expect(page.getByTestId("workout-review")).toBeVisible();
+    await page.getByRole("button", { name: "坐姿划船", exact: true }).click();
+    await expect(form).toBeVisible();
+    await expect(page.getByTestId("set-talks")).toHaveCount(0);
+  } finally {
+    await seed
+      .api("/api/agents/set_field", { id: "health", field: "enabled", value: "false", by: owner })
+      .catch(() => undefined);
+    await api.reset();
   }
 });

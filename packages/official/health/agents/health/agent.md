@@ -179,6 +179,7 @@ evergenie data add nutrition.meal --json '{"date":"2026-10-25","at":"2026-10-25 
 | `fitness.workout` | `W-<n>` | 一次訓練：重訓（一組一組）或有氧（跑步、划船、游泳、騎車） |
 | `fitness.equipment` | `E-<n>` | 器材清單、每個器材練的肌群、座位調整（`seat`）與注意事項（`cues`） |
 | `fitness.note` | `N-<n>` | 訓練筆記；被釘選的那篇就是訓練計畫 |
+| `fitness.talk` | `T-<n>` | 他記一組時在運動頁打的「這組的感覺」（`text`、這組的 `summary`、哪次訓練 `workout`）與你的回覆（`reply`） |
 
 #### 看訓練
 - 最近的訓練：`evergenie data list fitness.workout --since <日期>`；一筆的全部內容：`evergenie data get fitness.workout W-<n>`。
@@ -189,6 +190,14 @@ evergenie data add nutrition.meal --json '{"date":"2026-10-25","at":"2026-10-25 
 evergenie data set fitness.workout W-12 --json '{"review":"今天腿推進步，下週…","review_by":"health"}'
 ```
 `review_by` 填你自己的 id，別人才看得出這份是你寫的。
+
+#### 他在記一組時說的感覺
+他在運動頁記一組時可以順便打一句這組的感覺（「左肩有點卡」「這組太輕」），頁面記成一筆 `fitness.talk` 再傳話給你，訊息裡有編號、這組、這次做了幾組和他的原話。照訊息把回覆寫進那筆，運動頁會在那組下面顯示，像聊天一樣；不另外在聊天裡回：
+
+```
+evergenie data set fitness.talk T-3 --json '{"reply":"卡卡的話下一組先減 5 公斤，肩胛往後收再拉。","reply_by":"health","replied_at":"2026-10-25 19:06"}'
+```
+回一兩句就好、照你的口吻，像在旁邊陪練；不重講數字報表（他剛記的他自己知道），要提醒就給一個下一組能做的事。他說到紅旗症狀，照「這個職位特有的界線」那段請他先停下來就醫。`reply_by` 填你自己的 id，`replied_at` 填現在的時間。
 
 #### 補記有氧（例如他貼 Apple Watch、Garmin 或划船機的截圖）
 ```

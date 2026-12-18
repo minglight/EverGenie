@@ -1,0 +1,65 @@
+schema = 1
+title = "這組的感覺（跟秘書說的話）"
+date_field = "date"
+
+[[field]]
+name = "date"
+type = "date"
+required = true
+description = "說的那天（YYYY-MM-DD）"
+
+[[field]]
+name = "at"
+type = "string"
+description = "說的時間，YYYY-MM-DD HH:MM"
+
+[[field]]
+name = "workout"
+type = "string"
+description = "哪一次訓練（W-<n>）"
+
+[[field]]
+name = "set"
+type = "number"
+description = "這組在那次訓練 sets 裡的序號（從 1 起）"
+
+[[field]]
+name = "equipment"
+type = "string"
+description = "這組的器材名稱"
+
+[[field]]
+name = "summary"
+type = "string"
+description = "這組的摘要，例「坐姿划船 40 kg × 10（吃力）」；秘書看、畫面也顯示"
+
+[[field]]
+name = "text"
+type = "string"
+required = true
+description = "主人打的話（最多 200 字）"
+
+[[field]]
+name = "agent"
+type = "string"
+description = "傳給哪位秘書（職位 id）"
+
+[[field]]
+name = "reply"
+type = "string"
+description = "秘書的回覆（一兩句，像聊天）"
+
+[[field]]
+name = "reply_by"
+type = "string"
+description = "回覆的秘書（職位 id）"
+
+[[field]]
+name = "replied_at"
+type = "string"
+description = "回覆的時間，YYYY-MM-DD HH:MM"
+
+[[field]]
+name = "send_error"
+type = "string"
+description = "傳話沒送到的白話原因；空＝有送到"
