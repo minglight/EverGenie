@@ -47,12 +47,12 @@ func api(e *cmdline.Env) sdk.GoalsAPI { return sdk.NewGoalsClient(e.Client) }
 
 // periodHelp 是 goal add --help 的說明（DEV-179）。
 const periodHelp = `期間目標：--period 2027（年）、2027-Q1（季）、2027-01（月），--text 寫主人的原話（一句話就好），
---criteria 寫怎樣算達成（一定要有）；標題沒給用原話第一行。同一期只能有一個進行中的，要換先結束（goal done）或請主人撤回舊的。
+--criteria 寫怎樣算達成（一定要有）；標題沒給用原話第一行。同一期可以有好幾個：不同方向（例如工作、生活）分開記，一個方向一個。
 秘書替主人記：原話和「怎樣算達成」都照抄主人在對話裡說的，加 --from_owner，直接生效；主人沒說怎樣算達成就先問他，不要自己定。
 一般的 Goal（不帶 --period）只有主人能直接開，秘書用 goal propose。
 `
 
-// show 印 Goal 的原文、狀態與 Planbook 三段純文字。
+// show 印 Goal 的原文、驗收條件、狀態（含負責的秘書）與 Planbook 純文字。
 func show(e *cmdline.Env, a []string) error {
 	p, err := cmdline.Prepare[sdk.GoalsGetRequest](e, a, cmdline.Spec{ID: true})
 	if err != nil {
@@ -66,7 +66,7 @@ func show(e *cmdline.Env, a []string) error {
 	if g == nil {
 		return fmt.Errorf("沒有找到這個 Goal")
 	}
-	_, err = fmt.Fprintf(e.Out, "【原文】%s　%s\n%s\n\n【狀態】%s\n\n【Planbook】\n%s\n", g.ID, g.Title, g.Text, g.State, g.Planbook)
+	_, err = fmt.Fprintf(e.Out, "【原文】%s　%s\n%s\n\n【驗收條件】\n%s\n\n【狀態】%s\n【負責】%s\n\n【Planbook】\n%s\n", g.ID, g.Title, g.Text, g.Criteria, g.State, strings.Join(agentsOf(g), "、"), g.Planbook)
 	return err
 }
 

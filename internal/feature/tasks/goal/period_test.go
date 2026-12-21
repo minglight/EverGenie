@@ -111,9 +111,12 @@ func TestCreatePeriodGoalNeedsCriteria(t *testing.T) {
 	if rec.Fields["period"] != "2026-10" {
 		t.Fatalf("period 要存：%v", rec.Fields)
 	}
-	// 同一期再開 → 衝突
-	if _, err := m.Create(ctx, CreateSpec{Text: "另一個", Criteria: "條件", Period: "2026-10", By: "owner(test)"}); platform.CodeOf(err) != sdk.ErrorCodeConflict {
-		t.Fatalf("同一期已經有進行中的要回衝突，得到 %v", err)
+	// 同一期可以有好幾個（工作、生活分開訂）；一字不差的才擋。
+	if _, err := m.Create(ctx, CreateSpec{Text: "另一個方向", Criteria: "條件", Period: "2026-10", By: "owner(test)"}); err != nil {
+		t.Fatalf("同一期不同方向要能再開：%v", err)
+	}
+	if _, err := m.Create(ctx, CreateSpec{Text: " " + g.Text + " ", Criteria: "條件", Period: "2026-10", By: "owner(test)"}); platform.CodeOf(err) != sdk.ErrorCodeConflict {
+		t.Fatalf("一字不差的要回衝突，得到 %v", err)
 	}
 	// 一般 Goal 還是要條件
 	if _, err := m.Create(ctx, CreateSpec{Title: "一般", Text: "一般", By: "owner(test)"}); platform.CodeOf(err) != sdk.ErrorCodeInvalid {
@@ -179,13 +182,20 @@ func TestPeriodsListsCurrentAndOverdue(t *testing.T) {
 	if len(r.Overdue) != 1 || r.Overdue[0].Period != "2026-09" || !r.Overdue[0].PeriodOver {
 		t.Fatalf("期間過了還沒結的要列出來：%+v", r.Overdue)
 	}
+	// 同一個月再訂一個方向：兩個都列、先開的在前；舊欄位給第一個。
+	if _, err := m.Create(ctx, CreateSpec{Text: "生活的目標", Criteria: "做到了", Period: "2026-10", By: "owner(test)"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = m.Periods(ctx); err != nil || len(r.Current.Months) != 2 || r.Current.Months[0].Goal.ID != "GOAL-3" || r.Current.Months[1].Goal.Text != "生活的目標" || r.Current.Month.Goal.ID != "GOAL-3" || len(asked) != 4 {
+		t.Fatalf("同一個月兩個目標：%+v %v，問了 %v", r.Current, err, asked)
+	}
 	// 過了月底：10 月的變成 overdue，月目標空了
 	h.Clock.Set(time.Date(2026, 11, 1, 9, 0, 0, 0, h.Clock.Now().Location()))
 	r, err = m.Periods(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Current.Month != nil || r.Current.Quarter == nil || len(r.Overdue) != 2 {
-		t.Fatalf("11 月 1 日：月目標要空、季還在、兩個 overdue：%+v %+v", r.Current, r.Overdue)
+	if r.Current.Month != nil || r.Current.Quarter == nil || len(r.Overdue) != 3 {
+		t.Fatalf("11 月 1 日：月目標要空、季還在、三個 overdue：%+v %+v", r.Current, r.Overdue)
 	}
 }

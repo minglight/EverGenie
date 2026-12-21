@@ -267,4 +267,21 @@ describe("今天三件與期間目標", () => {
     expect(got[0]?.loaded).toBe(true);
     expect(got[1]?.loaded).toBe(false);
   });
+  test("TestPeriodGoalsSeveralInOneMonth：同一個月的工作、生活目標都列", () => {
+    const g = (id: string) => ({
+      goal: { id, period: "2026-12" },
+      open_tasks: 0,
+      open_reminders: 0,
+    });
+    const got = periodGoalsBySite([
+      {
+        site: A,
+        data: overview({
+          period_goals: { month: g("GOAL-1"), months: [g("GOAL-1"), g("GOAL-2")] },
+        }),
+        failed: false,
+      },
+    ]);
+    expect(got[0]?.goals.map((x) => x.goal.goal?.id)).toEqual(["GOAL-1", "GOAL-2"]);
+  });
 });

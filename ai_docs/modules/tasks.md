@@ -74,9 +74,9 @@ Status: DRAFT — 2026-11-02 S8-3 合併 tasks.md、reminders.md、goals.md、jo
 
 ### goal（Goal 與 Planbook）
 - **GOL-1** — 秘書用 `Propose` 提 Goal（標題、主人原話、驗收條件），建成 `draft` 並發 `approve` 通知（「確認」「不要」）；確認變 `active`、不要變 `withdrawn`。
-- **GOL-2** — `title`、`text`、`criteria` 建好之後誰都不能改；要改就另開。
+- **GOL-2** — `title`、`text`、`criteria`、負責的秘書建好之後只有主人能改（GOL-18，DEV-183）；秘書的寫入碰不到（`save` 擋下，`INVALID`）。`period` 誰都不能改。
 - **GOL-3** — 秘書只能改 `active` Goal 的 Planbook，每次在 `planbook_log` 追加 `{at, by, note}`。
-- **GOL-4** — 只有主人能收回；負責的秘書用 `Done` 回報完成，同時發 `done` 通知給主人。
+- **GOL-4** — 只有主人能收回；負責的秘書用 `Done` 回報完成（要寫 `summary`），同時發 `done` 通知給主人。主人自己也能標完成（GOL-19）。
 - **GOL-5** — 已廢：傳話不掛 Goal、核心不附 Goal 原文；`Mentioned`、`Annotation` 拿掉。
 - **GOL-6** — `Decide(origin, from, class)` 是純函式：主人的回合 `allow`；秘書傳來的 `allow`，「一律問你」的 `ask`；認不出觸發者只能讀、其他 `deny`，理由只針對這一則。清單是 `settings/goals.toml` 的 `always_ask`（預設 `push`、`delete`、`send_external`、`spend`、`settings`），Start 時載入。
 - **GOL-7** — 任務與待辦用 `goal` 掛 Goal（規則在 TSK-10、RMD-14、D-25；含已封存的 Goal）；成員是反查，Goal 檔沒有成員清單。
@@ -84,12 +84,15 @@ Status: DRAFT — 2026-11-02 S8-3 合併 tasks.md、reminders.md、goals.md、jo
 - **GOL-9** — 主人直接開 Goal（D-39）：`Create`（`title`、`text`、`criteria`、選填 `agent`〔名字或職位 id，經 `Deps.Agents` 對成職位 id，名冊沒有 `INVALID`，空的記成 `by`〕）只有 `owner(…)` 能用，其他 `FORBIDDEN` 且什麼都不寫；建好直接 `active`，不發確認通知。舊檔的 `grants` 讀得開、略過。例外：期間目標（GOL-15）。
 - **GOL-10** — 自己登記對外面（同 TSK-21）：`Routes()` 登記 sdk `goals` 服務；`Commands()` 登記 `goal propose|add|periods|show|list|planbook|done|withdraw`；首頁段 `period_goals`（GOL-17）；沒有健檢、定時工作。測試 `TestRoutesRegisterGoalsService`、`TestHTTPWritesRequireActor`、`TestHTTPWithdrawNeedsOwner`、`TestCommandsListsAllGoalCommands`、`TestGoalCommandsOnFakes`、`TestPlanbookBodySources`、`TestUsageErrorsExitTwo`。
 - **GOL-11** — 登記通知來源（`notice.go`，APP-11）：`NoticeSources()` 回 `{goals, goal.changed, waitingNotices}`，列每個 Goal 指到的確認通知、草稿算在等；notify 拿著自己的鎖時叫它，所以只讀 vault、不拿 `m.mu`。測試 `TestNoticeSourceWaitingFollowsDraft`。
-- **GOL-12** — 主人開 Goal 指定了負責秘書時，存好後經 `Deps.Mail` 送她一則 `routine`（`from: system`、冪等鍵 `GOAL-n#assigned`）：標題、驗收條件、先寫 Planbook、做完 `goal done`。沒指定不傳；傳不出去只記 WARN。測試 `TestOwnerCreateGoalWithAgent`。
+- **GOL-12** — 主人開 Goal 指定了負責秘書時，存好後經 `Deps.Mail` 送她一則 `routine`（`from: system`、冪等鍵 `GOAL-n#assigned-<職位>-<改過的次數>`）：標題、驗收條件、先寫 Planbook、做完 `goal done`；好幾位時每位各一則（GOL-20）。沒指定不傳；傳不出去只記 WARN。測試 `TestOwnerCreateGoalWithAgent`。
 - **GOL-13** — 一定要有驗收條件（法律第 1.4 條）：`Create`、`Propose` 的 `criteria` 空白回 `INVALID`（期間目標也一樣，GOL-15）；確認通知與傳給負責秘書的話都附上，並請她自己做到、不派單給別的秘書（法律第 1.2 條）。測試 `TestGoalNeedsCriteriaAndKeepsIt`。
 - **GOL-14** — 看板「新增 Goal」（`pages/goals/NewGoal.tsx`）必填沒填就按「建立」：錯誤畫出來後焦點移到第一個沒填的欄並捲進畫面（`lib/focusInvalid.ts`）。手機抽屜表單會捲動，以前人在最下面按建立、錯誤寫在捲出去的標題欄，看起來像按了沒反應。測試 `lib/focusInvalid.spec.ts`。
-- **GOL-15** — 期間目標（DEV-179，`period.go`）：`Create` 帶 `period`（`2027`、`2027-Q1`、`2027-01`，格式不對 `INVALID` `period`）。驗收條件一樣必填（法律第 4 條，主人 2026-12-17 定；沒寫 `INVALID` `criteria`）、標題沒給用原話第一行；主人開的直接 `active`。秘書只能帶 `from_owner: true` 開期間目標：原話與驗收條件都照抄主人在對話裡說的（是不是主人的話靠秘書自己標，跟任務單 `criteria_from_owner` 一樣沒有另外查證；所以期間目標不給任何授權，見下），沒帶條件回 `INVALID`、訊息叫她先問主人「怎樣算達成」；直接 `active`、`confirmed_by: owner(chat)`；沒帶 `from_owner` 或不是期間目標的照舊 `FORBIDDEN`。期間目標不傳「指定你負責」那則話（GOL-12 不適用）。同一個 `period` 已有 `draft`／`active` 的回 `CONFLICT`，訊息說「這一期已經有目標，請主人決定要結束還是收回」（不叫秘書自己結束或收回）。`period` 開了不能改。**期間目標是方向，不是授權**：它只讓底下沒設重要的單自動算重要高（TSK-31）；不是法律第 4 條那種「主人確認過的 Goal」，掛在底下的單不算有主人的驗收條件，秘書做完照舊送驗收（TSK-14），也不因此免問主人（共用規則「為了他的 Goal 的不用再問」不適用）。測試 `TestCreatePeriodGoalNeedsCriteria`、`TestTaskOnPeriodGoalCannotSelfClose`、`TestSecretaryRecordsPeriodGoalOnlyFromOwner`、`TestGoalAddFromOwnerThroughCLI`、`TestParsePeriodFormats`。
+- **GOL-15** — 期間目標（DEV-179，`period.go`）：`Create` 帶 `period`（`2027`、`2027-Q1`、`2027-01`，格式不對 `INVALID` `period`）。驗收條件一樣必填（法律第 4 條，主人 2026-12-17 定；沒寫 `INVALID` `criteria`）、標題沒給用原話第一行；主人開的直接 `active`。秘書只能帶 `from_owner: true` 開期間目標：原話與驗收條件都照抄主人在對話裡說的（是不是主人的話靠秘書自己標，跟任務單 `criteria_from_owner` 一樣沒有另外查證；所以期間目標不給任何授權，見下），沒帶條件回 `INVALID`、訊息叫她先問主人「怎樣算達成」；直接 `active`、`confirmed_by: owner(chat)`；沒帶 `from_owner` 或不是期間目標的照舊 `FORBIDDEN`。期間目標不傳「指定你負責」那則話（GOL-12 不適用）。同一個 `period` 可以有好幾個（工作、生活這種不同方向分開訂，主人 2026-12-22，DEV-183）；只有原話一字不差、還沒結束的回 `CONFLICT`（連按兩次、排程重跑時不記兩份）。`period` 開了不能改。**期間目標是方向，不是授權**：它只讓底下沒設重要的單自動算重要高（TSK-31）；不是法律第 4 條那種「主人確認過的 Goal」，掛在底下的單不算有主人的驗收條件，秘書做完照舊送驗收（TSK-14），也不因此免問主人（共用規則「為了他的 Goal 的不用再問」不適用）。測試 `TestCreatePeriodGoalNeedsCriteria`、`TestTaskOnPeriodGoalCannotSelfClose`、`TestSecretaryRecordsPeriodGoalOnlyFromOwner`、`TestGoalAddFromOwnerThroughCLI`、`TestParsePeriodFormats`。
 - **GOL-16** — 「現在這一期」＝`state: active` 而且期間涵蓋現在（家的時區，含跨年、跨季的邊界）；`Get`／`List`／寫入的回傳帶算出來的 `period_kind`、`period_current`、`period_over`（`save` 前拿掉，不存）。期間過了不自動結束，`period_over: true` 等月初回顧問主人。`goal.Current`（套件函式，只讀 vault）給 task、reminder 算重要。測試 `TestAnnotateCurrentAndOverAtBoundaries`、`TestPeriodsOfHandlesBoundaries`。
-- **GOL-17** — `goals.periods`（CLI `goal periods`）回 `current`（年、季、月各最多一個，`{goal, open_tasks, open_reminders}`）與 `overdue`（期間過了還沒結的，舊的在前）；件數由塊在 `New` 時經 `SetOpenCounter` 接上任務單與待辦（沒結束的、沒封存的）。`Board()` 登記首頁 `period_goals`＝`current`。測試 `TestPeriodsListsCurrentAndOverdue`、`TestBoardFocusAndPeriodGoals`。
+- **GOL-17** — `goals.periods`（CLI `goal periods`）回 `current`（`years`、`quarters`、`months` 是全部、先開的在前，每個是 `{goal, open_tasks, open_reminders}`；`year`、`quarter`、`month` 是各自的第一個，留給還沒更新的看板）與 `overdue`（期間過了還沒結的，舊的在前）；件數由塊在 `New` 時經 `SetOpenCounter` 接上任務單與待辦（沒結束的、沒封存的）。`Board()` 登記首頁 `period_goals`＝`current`。測試 `TestPeriodsListsCurrentAndOverdue`、`TestBoardFocusAndPeriodGoals`。
+- **GOL-18** — 主人改內容（DEV-183，`edit.go`）：`Update` 只收 `owner(…)`（其他 `FORBIDDEN`）、只改 `active`（草稿、已結束回 `CONFLICT`）；沒給的欄位不動，標題、原文、驗收條件不能改成空白（`INVALID`）。期間目標只改原文、標題原本就是原文第一行時，標題跟著換。真的有改才在 `edits` 追加一筆改之前的值，並傳一則 `routine` 給負責的秘書（期間目標不傳）。沒有 CLI：秘書不能替主人改。測試 `TestOwnerEditsGoalAndKeepsOldContent`、`TestSecretaryCannotEditOrReopenGoal`、`TestOwnerEditValidation`、`TestPeriodGoalEditAndReopen`。
+- **GOL-19** — 主人改狀態（DEV-183）：`Done` 由主人呼叫時 `summary` 可以不寫（記「主人標成完成」），不發通知給主人自己、改成告訴負責的秘書；收回進行中的也告訴她。`Reopen`（只收主人）把 `done`／`withdrawn` 變回 `active`，原本的狀態與完成說明留在 `edits`；當初按「不要」的提案重新打開算主人現在同意（補 `confirmed_at`、`confirmed_by`）；已封存的回 `CONFLICT`。測試 `TestOwnerFinishesAndReopensGoal`、`TestReopenDeclinedProposalConfirms`、`TestArchivedGoalCannotReopen`。
+- **GOL-20** — 一個 Goal 可以有好幾位負責的秘書（主人 2026-12-22，DEV-183）：`create`、`update` 的 `agents`；`agent` 是第一位（由她用 `Done` 回報），好幾位才存 `agents`（含第一位）。每位收到的話寫明還有誰、先說好誰做什麼、Planbook 共用一份（寫之前先讀最新的）、誰回報；改人時新加的收到指定、拿掉的收到「不用再接力」、留下的收到改了什麼；其中一位回報達成時其他位也收到一則。測試 `TestGoalWithSeveralAgents`、`TestOwnerChangesGoalAgentTellsBoth`。
 
 ### job（使用者排程與夜班）
 - **SCH-1** — cron 排程，一個工作可有多個 cron；同一分鐘同一工作只觸發一次。
@@ -108,7 +111,7 @@ Status: DRAFT — 2026-11-02 S8-3 合併 tasks.md、reminders.md、goals.md、jo
 - **SCH-14** — 管理 API：`job` 的寫入只走這裡、跟載入同一套檢查（`checkJob`），有問題回 `INVALID` 不寫；`SetJob` 改開關、cron、名稱、內文（沒給的不動、空名稱或內文 `INVALID`、版本過期 `CONFLICT`）；`ListJobs` 每筆帶 `next_run` 與最近一次（SCH-16）；`RemoveJob` 自己加的（`source: user`）停用後封存，遷移／套件帶來的只停用；`RunJob` 發 `schedule.fire`、不算每日上限。
 - **SCH-15** — 系統級額度工作：`job.action` 可以是 `usage_warmup`（每天暖機）或 `limit_watch`（每 5 分鐘看額度）；沒有 `agent` 的工作觸發時 `schedule.fire` 帶 `action`，由 engine 處理（範本 `usage-warmup`、`limit-watch`）。`backup_sweep`（每週的備份掃描）由 system 塊的 backupsweep 處理（範本 `backup-sweep`，家的遷移 `2026-11-20-backup-sweep-job` 自動放一份，system BSW-1）。
 - **SCH-16** — 每個排程記最近一次的結果（`runs.go`，D-48），`ListJobs` 每筆帶 `last_run`、`last_result`、`last_reason`、`runs_today`（從沒跑過的都不帶）：到期送給秘書 → `running`；封包 `replied` → `ok`；`failed`／`interrupted` → `failed`，原因是 session 記在封包上的白話（`interrupted` 寫成「做到一半停了（<原因>）」；沒有原因就「沒送進秘書的對話」／「做到一半停了」）；送不出去（讀不到內文、`bus.Send` 失敗）→ `failed`；錯過不補、過了時段、今天次數用完 → `skipped`＋原因（補跑的那次算跑了）；系統級（沒有 `agent`）只知道觸發 → `fired`。封包的結局只改同一次觸發（冪等鍵裡的時間，比到秒），舊的那次晚到不蓋掉之後那一次。送給秘書時先記 `running` 再送（封包很快結束時結局才對得上這一次）；同一次觸發早就送過、`bus.Send` 回的封包已經結束（冪等鍵相同），直接記那個結局。`runs_today` 是家的時區當天真的送出幾次（手動跑算、略過不算），過午夜歸零。重載時丟掉已經不在的排程的紀錄。存 `runtime/jobs/last-runs.json`（暫存檔＋rename），`Start` 讀回，serve 重開不丟；讀壞了記 WARN 從空的開始。
-- **SCH-17** — 內建範本 `period-goals`（「期間目標」，DEV-179）：每月 1 號 9:00（`0 9 1 * *`，`catchup: once`），叫負責的秘書用提問（共用規則「需要主人回答時」）一題一題問主人：先問這個月想做到什麼，拿到再問怎樣算做到，兩個都有才照抄記 `goal add --period … --text … --criteria … --from_owner`（季初、年初同樣再問季、年）；主人說沒有、或沒說怎樣算做到就不記；最後回顧上一期（`goal periods` 的 `overdue`：做到了主人點頭就 `goal done`；沒做到問延續或請主人收回）。範本只在 `jobs add <職位>/<id> --template period-goals` 時加，預設沒有。測試 `TestJobsCLIRoundTrip`（範本那段）。
+- **SCH-17** — 內建範本 `period-goals`（「期間目標」，DEV-179）：每月 1 號 9:00（`0 9 1 * *`，`catchup: once`），叫負責的秘書用提問（共用規則「需要主人回答時」）一題一題問主人：先問這個月想做到什麼（不同方向可以分開訂，記好一個再問還有沒有），拿到再問怎樣算做到，兩個都有才照抄記 `goal add --period … --text … --criteria … --from_owner`（季初、年初同樣再問季、年）；主人說沒有、或沒說怎樣算做到就不記；最後回顧上一期（`goal periods` 的 `overdue`：做到了主人點頭就 `goal done`；沒做到問延續或請主人收回）。範本只在 `jobs add <職位>/<id> --template period-goals` 時加，預設沒有。測試 `TestJobsCLIRoundTrip`（範本那段）。
 
 ## NEVER
 - **TSK-N1** — 不為排程工作（早安、夜間整理、反思）開任務單。
@@ -121,7 +124,7 @@ Status: DRAFT — 2026-11-02 S8-3 合併 tasks.md、reminders.md、goals.md、jo
 - **RMD-N2** — 不自己跳問題框；要使用者回覆一律開 `confirm` 待辦。
 - **RMD-N3** — 不 import `session`、`engine`；開對話、登記等待用 `Deps.Sessions`（`Open`、`SetRoomWait`）。
 - **RMD-N4** — 見 TSK-N6。
-- **GOL-N1** — 秘書的寫入碰不到 Goal 原文：`Propose`、`Create` 以外沒有寫 `title`、`text` 的路。
+- **GOL-N1** — 秘書的寫入碰不到 Goal 原文：`Propose`、`Create` 以外，只有主人的 `Update` 會寫 `title`、`text`、`criteria`（GOL-18）。
 - **GOL-N2** — `Decide` 不讀檔、不呼叫其他模組、不看時間：同樣輸入永遠同樣結果。
 - **GOL-N3** — 不判斷「這一輪是誰觸發的」（session），也不分類動作（引擎套件）。
 - **GOL-N4** — 見 TSK-N6。
@@ -142,7 +145,7 @@ Status: DRAFT — 2026-11-02 S8-3 合併 tasks.md、reminders.md、goals.md、jo
 型別直接用 sdk 的 struct（MOD-N5）；每個子套件有 `module.go`、`service.go`、`schema.go`、`events.go`、`http.go`、`cli.go`。
 - task：sdk `TasksAPI`；Go 另有 `Reconcile`、`DueNudges`、`MarkNudged`、`AddNudge`、`Archive`、`Brief`、`SetWork`、`MigrateLegacyStatuses`。`Deps`：`Scheduler`（`Cron(ctx, id, specs, timer.CronOpt)`，`timer` 直接實作）、`Agents`、`Notify`（`Send`、`List`、`Retire`：收掉同一句問句的其他則，TSK-30）、`Bus`、`Vault`、`Clock`、`Work`（`AutoOpenWork`、`RefreshWork`）。
 - reminder：sdk `RemindersAPI`（`Snooze` 收 `3h`／`tomorrow`／`tomorrow-same`／`30m`／絕對時間）。`Deps`：`Agents`、`Notify`、`Scheduler`、`Bus`、`Vault`、`Clock`、`Sessions`（`Open`、`SetRoomWait`）、`Journal`。
-- goal：sdk `GoalsAPI`（`Propose`、`Create`、`Get`、`List`、`UpdatePlanbook`、`Done`、`Withdraw`、`Periods`）；Go 另有 `Decide`（`policy.go`）、`NoticeSources()`、`Board()`、`SetOpenCounter`；套件函式 `Read`、`CanAttach`、`Current`、`CurrentTitles`、`ParsePeriod`（task、reminder、塊用）。`Deps`：`Vault`、`Notify`、`Bus`、`Clock`、`Agents`、`Mail`。
+- goal：sdk `GoalsAPI`（`Propose`、`Create`、`Get`、`List`、`UpdatePlanbook`、`Update`、`Reopen`、`Done`、`Withdraw`、`Periods`）；Go 另有 `Decide`（`policy.go`）、`NoticeSources()`、`Board()`、`SetOpenCounter`；套件函式 `Read`、`CanAttach`、`Current`、`CurrentTitles`、`ParsePeriod`（task、reminder、塊用）。`Deps`：`Vault`、`Notify`、`Bus`、`Clock`、`Agents`、`Mail`。
 - focus：sdk `FocusAPI`（`List`、`Add`、`Remove`、`More`，TSK-35）；Go 另有 `Today`、`Board()`（首頁的 `focus`）。`Deps`：`Tasks`、`Reminders`（同塊子模組的清單，測試換假的）、`Vault`（讀期間目標）、`Clock`。指令 `focus list|add|remove|more`。
 - job：sdk `SchedulerAPI`；Go `Spec()`、`Problems()`、`ScheduledOn(ctx, agent, day)`、`Checks()`（`schedule.jobs`：有排不上的就 error 附修法）、`AgentJobIDs`／`ArchiveAgentJob`／`MoveAgentJob`（agents 塊經自己的 `Deps.Jobs` 呼叫）。`Deps`：`Bus`、`Vault`、`Timer`（`Cron`、`Next`、`Location`、`Sync`、`SetHandler`）、`Clock`、`Agents`（`RenderJob`）、`Sessions`（`RotateNightly`）。
 
@@ -158,7 +161,7 @@ Status: DRAFT — 2026-11-02 S8-3 合併 tasks.md、reminders.md、goals.md、jo
 `timer`、`vault`、`platform`、`app`（登記介面與 `cmdline`，import）。同塊：task、reminder import `tasks/goal`（只用 `CanAttach`、`Read`、`Current`、`CurrentTitles`）、`tasks/priority`（重要緊急，它只 import `platform`、`sdk` 與 toml）與 `tasks/attach`（附件的檢查與增減，D-61；它只 import `vault`、`platform`）；`tasks/focus` import `tasks/goal`（`Current`、`CurrentTitles`）與 `tasks/priority`，讀 task、reminder 經自己 `Deps` 的小 interface（塊的 `New` 接）；其他子套件彼此不 import。名冊、通知、訊息匯流排、session、引擎都不 import：各子套件在自己的 `Deps` 定義小 interface，由 `cmd/evergenie/registry.go` 接上。
 
 ## 錯誤
-都以 `ERROR_CODE_*` 回，各條 MUST 寫了什麼時候回：`INVALID`（缺必填、未知值、不合格的 cron／時段／內文、想改 Goal 原文）、`NOT_FOUND`、`CONFLICT`（不合法轉移、已結束再改、狀態不對的驗收／送驗收／Planbook、版本過期）、`FORBIDDEN`（秘書做只有主人能做的事、掛到不存在的 Goal）。
+都以 `ERROR_CODE_*` 回，各條 MUST 寫了什麼時候回：`INVALID`（缺必填、未知值、不合格的 cron／時段／內文、秘書想改 Goal 原文）、`NOT_FOUND`、`CONFLICT`（不合法轉移、已結束再改、狀態不對的驗收／送驗收／Planbook、版本過期）、`FORBIDDEN`（秘書做只有主人能做的事、掛到不存在的 Goal）。
 
 ## 不變條件
 - 結束的 `type: task` 都有 `accepted_by`、`accepted_at`、`closed_at`；`done` 的還有 `result`、`verify`、`verify_how`。
@@ -178,7 +181,7 @@ Status: DRAFT — 2026-11-02 S8-3 合併 tasks.md、reminders.md、goals.md、jo
 
 ## 設計決定
 - **D-22** — 法律第 1.4 條的做法：①一般任務秘書做完只能送「要你驗收」（附結果、驗證、驗證方式、建議結局），只有主人能通過或退回；問答類秘書可以自己結；有主人驗收條件的單，負責的秘書照條件驗過可以自己結（2026-11-01，TSK-14）。②不自動擱置：秘書每晚交代手上的進行中；超過 3 天沒動的進主人早上的「停住的單」；不做了只由主人決定（問答類除外）。③等你進入時推一次，之後每天早上摘要列出，超過 3 天再推、每 3 天一次、最多 3 次（預設 3／3／3）。否決：秘書自己勾已驗證就結；問答也要驗收。
-- **D-23** — 法律第 4 條的做法：主人說出目的，秘書提成 Goal，主人確認一次，之後秘書為它接力、不再問。原文由核心保管、確認後誰都不能改，只有主人能收回；秘書只能改 Planbook（每次留紀錄）；Goal 不寫誰做什麼。否決：Goal 由秘書轉述、寫在 Planbook（實測會漏掉主人授權的 push）。
+- **D-23** — 法律第 4 條的做法：主人說出目的，秘書提成 Goal，主人確認一次，之後秘書為它接力、不再問。原文由核心保管、確認後只有主人能改與收回（主人 2026-12-22 改，DEV-183；以前誰都不能改）；秘書只能改 Planbook（每次留紀錄）；Goal 不寫誰做什麼。否決：Goal 由秘書轉述、寫在 Planbook（實測會漏掉主人授權的 push）。
 - **D-24** — 「誰觸發的」的做法：每一輪開始，核心判斷這一輪算主人的（打字、看板、按鈕、排程、待辦）還是某位秘書的（傳話）。秘書每個動作前，引擎把動作分類（讀、寫、commit、push、刪除、對外發訊息、花錢、改設定）問核心：主人的回合與秘書傳來的話照常（傳話等於打字），但「一律問你」的 push、刪除、對外發訊息、花錢、改設定要問主人；放行時引擎不輸出東西。否決：只靠角色說明預先授權；秘書 session 不開 auto 模式。
 - **D-25** — 任務與待辦的選填 `goal`：一筆最多一個、不巢狀、可跨秘書；只要求 Goal 存在（任何狀態），不用主人確認；task、reminder 經同塊的 `goal.CanAttach` 直接讀。看板一律顯示 Goal。否決：任務群組與 Goal 並存；掛 Goal 要主人確認。
 - **D-39** — 主人在看板直接開的 Goal 直接 `active`，不跑確認通知（主人打的就是原話）；秘書提案流程（`draft` → 確認）不變；只有 `owner(…)` 能用 `goals.create`。

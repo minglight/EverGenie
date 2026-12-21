@@ -1003,7 +1003,7 @@ func TestBoardAllowsTaskCreateAndScheduler(t *testing.T) {
 }
 
 // 看板可以開 Goal（D-39、REQ-202）：goals.create 轉給 api（by 一律換成 owner(web)，由 forceIdentity 保證）；
-// 秘書提案的 propose、改 Planbook 的 update_planbook、done 不從看板來，仍是 404。
+// 改內容、標完成、重新打開也是主人的動作（DEV-183）；秘書提案的 propose、改 Planbook 的 update_planbook 不從看板來，仍是 404。
 // Guards: REQ-202
 func TestBoardAllowsGoalCreate(t *testing.T) {
 	e := newEnv(t, "")
@@ -1011,7 +1011,7 @@ func TestBoardAllowsGoalCreate(t *testing.T) {
 	if w := post(e.h, "/api/goals/options", `{}`); w.Code != http.StatusNotFound {
 		t.Fatalf("goals.options 已拿掉（DEV-95）→ %d", w.Code)
 	}
-	for _, method := range []string{"propose", "update_planbook", "done"} {
+	for _, method := range []string{"propose", "update_planbook"} {
 		if w := post(e.h, "/api/goals/"+method, `{}`); w.Code != http.StatusNotFound {
 			t.Fatalf("goals.%s → %d，看板不該開這個", method, w.Code)
 		}

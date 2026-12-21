@@ -1,4 +1,4 @@
-import { ApiError, type Goal, type PeriodKind } from "@evergenie/sdk-web";
+import { ApiError, type PeriodKind } from "@evergenie/sdk-web";
 import { cn, Field, Segmented } from "@evergenie/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -7,14 +7,15 @@ import { ActionButton } from "../../components/ActionButton";
 import { FormDialog } from "../../components/FormDialog";
 import { SiteAgentPicker, useSiteTarget } from "../../components/SitePick";
 import { SitePickChip, siteName } from "../../components/SiteTag";
-import { goalsListQuery } from "../../data/queries";
-import { homeSearch, type SiteRef } from "../../data/sites";
+import { splitAgentKey } from "../../data/agents";
+import { homeSearch } from "../../data/sites";
 import { t } from "../../i18n/zh-TW";
 import { useDraft } from "../../lib/draft";
 import { focusFirstInvalid } from "../../lib/focusInvalid";
 import { useNow } from "../../lib/now";
 import { periodKinds, periodLabel, periodOf, periodShort } from "../../lib/period";
 import { createGoal } from "./goals";
+import { toggleAgent } from "./goalText";
 
 const inputClass =
   "min-h-11 w-full rounded-xl border border-border-strong bg-bg px-3 text-base text-fg outline-none placeholder:text-muted focus-visible:outline-2 focus-visible:outline-focus";
@@ -22,7 +23,7 @@ const inputClass =
 // 「新增 Goal」（D-39、REQ-203）：手機底部抽屜、桌機對話框（FEN-24）。上面先選哪一種（DEV-179）：
 // - 期間目標（預設）：多久（月／季／年，預設月）、哪一期（這一期／下一期）、「這個月的目標」與「怎樣算達成」兩欄都必填（法律第 4 條，
 //   主人 2026-12-17 定）。標題伺服器用原話第一行；不指定秘書（期間目標是主人自己的方向，不傳話給秘書）。
-// - 一件大事：原本四欄（2026-11-01）：標題、要做到什麼（完成的樣子）、驗收條件（必填）、負責秘書（選填，再按一次取消）。
+// - 一件大事：原本四欄（2026-11-01）：標題、要做到什麼（完成的樣子）、驗收條件（必填）、負責秘書（選填、可以好幾位，再按一次取消）。
 // 授權範圍的勾選 2026-11-01 拿掉（傳話不掛 Goal 後沒有作用，DEV-95）。
 export function NewGoalDialog({
   open,
@@ -68,14 +69,6 @@ function NewGoalForm({ onClose, kind }: { onClose: () => void; kind?: PeriodKind
   );
 }
 
-/** 同一期已經有進行中（或要你同意）的目標：從那台的 Goal 清單找出來，寫給主人看是哪一個（GOL-15 的 CONFLICT）。 */
-export function existingPeriodGoal(
-  goals: readonly Goal[] | undefined,
-  period: string,
-): Goal | undefined {
-  return goals?.find((g) => g.period === period && (g.state === "active" || g.state === "draft"));
-}
-
 function PeriodGoalForm({ onClose, kind: initialKind }: { onClose: () => void; kind: PeriodKind }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -99,16 +92,6 @@ function PeriodGoalForm({ onClose, kind: initialKind }: { onClose: () => void; k
   };
   const serverFor = (field: string) => (server?.field === field ? server.text : "");
 
-  // 從那台的 Goal 清單確實抓一次（快取可能還沒有或過期），只寫標題（編號是內部代號，UXC-8）。
-  const conflictText = async (site: SiteRef) => {
-    const goals = await client.fetchQuery(goalsListQuery(site)).catch(() => undefined);
-    const old = existingPeriodGoal(goals, period);
-    const label = periodLabel(period);
-    return old?.title
-      ? t("goal.new.period.conflict", { period: label, title: old.title })
-      : t("goal.new.period.conflict.unknown", { period: label });
-  };
-
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
@@ -128,7 +111,7 @@ function PeriodGoalForm({ onClose, kind: initialKind }: { onClose: () => void; k
     try {
       await createGoal(
         client,
-        { title: "", text, criteria, agent: "", period },
+        { title: "", text, criteria, agents: [], period },
         (id) => void navigate({ to: "/goals/$id", params: { id }, search: homeSearch(site) }),
         site,
       );
@@ -137,8 +120,8 @@ function PeriodGoalForm({ onClose, kind: initialKind }: { onClose: () => void; k
       onClose();
     } catch (err) {
       if (err instanceof ApiError && err.code === "conflict") {
-        // 伺服器的字是給秘書看的指令說明；主人看白話：哪一期已經有哪個目標、怎麼換（看板上是「收回這個 Goal」）。
-        setServer({ text: await conflictText(site) });
+        // 同一期可以有好幾個，只有一字不差的才擋（GOL-15）；伺服器的字是給秘書看的，主人看白話。
+        setServer({ text: t("goal.new.period.conflict", { period: periodLabel(period) }) });
         return;
       }
       const field = err instanceof ApiError ? err.field : undefined;
@@ -242,6 +225,17 @@ function BigGoalForm({ onClose }: { onClose: () => void }) {
   const [criteria, setCriteria, clearCriteria] = useDraft("eg.draft.goals.new.criteria");
   // 負責秘書（agentKey）與建在哪台（S3-7b）：選了秘書就建在她那台；沒選是主伺服器，膠囊可以改。
   const target = useSiteTarget("");
+  // 可以好幾位（DEV-183）：第一位是 target.agent（決定建在哪台），其他的接在後面；Goal 不跨台，選了別台的就從她重新選起。
+  const [more, setMore] = useState<string[]>([]);
+  const picked = target.agent
+    ? [target.agent, ...more.filter((k) => splitAgentKey(k).site === target.site.key)]
+    : [];
+  const pick = (key: string) => {
+    const sameSite = splitAgentKey(key).site === target.site.key;
+    const next = sameSite || picked.length === 0 ? toggleAgent(picked, key) : [key];
+    target.setAgent(next[0] ?? "");
+    setMore(next.slice(1));
+  };
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [server, setServer] = useState<{ field?: string; text: string } | null>(null);
@@ -274,7 +268,7 @@ function BigGoalForm({ onClose }: { onClose: () => void }) {
     try {
       await createGoal(
         client,
-        { title, text, criteria, agent: target.agentId },
+        { title, text, criteria, agents: picked.map((key) => splitAgentKey(key).id) },
         (id) => void navigate({ to: "/goals/$id", params: { id }, search: homeSearch(site) }),
         site,
       );
@@ -351,9 +345,9 @@ function BigGoalForm({ onClose }: { onClose: () => void }) {
           <p className="text-xs leading-snug text-muted">{t("goal.new.agent.hint")}</p>
           <SiteAgentPicker
             label={t("goal.new.agent")}
-            value={target.agent}
+            value={picked}
             agents={target.agents}
-            onChange={(key) => target.setAgent(target.agent === key ? "" : key)}
+            onChange={pick}
           />
           <SitePickChip
             className="self-start"

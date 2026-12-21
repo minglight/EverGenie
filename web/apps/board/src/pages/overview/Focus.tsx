@@ -246,7 +246,7 @@ const kindLabel = {
 } as const;
 
 /**
- * 現在這一期的目標：月一行大字、季與年一行小字；點了到那個目標。一台都沒設這個月的，
+ * 現在這一期的目標：月一個一行大字（同一個月可以有好幾個，DEV-183）、季與年一行小字；點了到那個目標。一台都沒設這個月的，
  * 寫一行低調的「還沒設這個月的目標」連到新增（/goals?new=month）。幾台時各台一份、標台名（不合併）。
  */
 export function PeriodGoalsLine({ sites }: { sites: SitePeriodGoals[] }) {
@@ -261,28 +261,34 @@ export function PeriodGoalsLine({ sites }: { sites: SitePeriodGoals[] }) {
       className="flex flex-col gap-1"
     >
       {withGoals.map(({ site, goals }) => {
-        const month = goals.find((g) => g.kind === "month");
+        const months = goals.filter((g) => g.kind === "month");
         const small = goals.filter((g) => g.kind !== "month");
         return (
           <div key={site.key} className="flex flex-col">
-            {month?.goal.goal ? (
+            {months.map(({ goal }, i) => (
               <GoalLink
+                key={goal.goal?.id}
                 site={site}
-                id={month.goal.goal.id ?? ""}
+                id={goal.goal?.id ?? ""}
                 className="text-[15px] font-semibold text-fg"
               >
-                {t("period.line", { kind: t(kindLabel.month), title: month.goal.goal.title ?? "" })}
-                <SiteRefTag site={site} className="ml-1.5" />
+                {t("period.line", { kind: t(kindLabel.month), title: goal.goal?.title ?? "" })}
+                {i === 0 ? <SiteRefTag site={site} className="ml-1.5" /> : null}
               </GoalLink>
-            ) : null}
+            ))}
             {small.length > 0 ? (
               <span className="flex flex-wrap items-center gap-x-3 text-[13px] text-muted">
                 {small.map(({ kind, goal }) => (
-                  <GoalLink key={kind} site={site} id={goal.goal?.id ?? ""} className="text-muted">
+                  <GoalLink
+                    key={goal.goal?.id}
+                    site={site}
+                    id={goal.goal?.id ?? ""}
+                    className="text-muted"
+                  >
                     {t("period.line", { kind: t(kindLabel[kind]), title: goal.goal?.title ?? "" })}
                   </GoalLink>
                 ))}
-                {month ? null : <SiteRefTag site={site} />}
+                {months.length > 0 ? null : <SiteRefTag site={site} />}
               </span>
             ) : null}
           </div>

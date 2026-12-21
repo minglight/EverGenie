@@ -29,8 +29,17 @@ type ProposeSpec struct {
 type CreateSpec struct {
 	Title, Text, Criteria string
 	Agent                 string
+	Agents                []string // 好幾位一起負責（DEV-183）：接在 Agent 後面，重複的略過
 	Period                string
 	FromOwner             bool
+	By                    string
+}
+
+// UpdateSpec 是主人改 Goal 的內容（DEV-183）：nil＝不動；Agents 空清單＝不指定負責的秘書。By 一定要是主人。
+type UpdateSpec struct {
+	ID                    string
+	Title, Text, Criteria *string
+	Agents                *[]string
 	By                    string
 }
 type Goals interface {
@@ -39,6 +48,8 @@ type Goals interface {
 	Get(context.Context, string) (Goal, error)
 	List(context.Context, []sdk.GoalState) ([]Goal, error)
 	UpdatePlanbook(context.Context, string, string, string, string) (Goal, error)
+	Update(context.Context, UpdateSpec) (Goal, error)
+	Reopen(context.Context, string, string) (Goal, error)
 	Done(context.Context, string, string, string) (Goal, error)
 	Withdraw(context.Context, string, string) (Goal, error)
 	Periods(context.Context) (*sdk.GoalsPeriodsResponse, error)
@@ -220,7 +231,7 @@ var (
 	_ app.BoardProvider = (*Module)(nil)
 )
 
-// Board 登記首頁的 period_goals：現在這一期的年、季、月期間目標與底下沒結束的件數（GOL-18）。
+// Board 登記首頁的 period_goals：現在這一期的年、季、月期間目標與底下沒結束的件數（GOL-17）。
 func (m *Module) Board() []app.BoardPart {
 	return []app.BoardPart{{Key: "period_goals", Load: func(ctx context.Context) (any, error) {
 		r, err := m.Periods(ctx)

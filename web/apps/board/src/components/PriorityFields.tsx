@@ -14,7 +14,7 @@ import {
 import { levelKeys } from "../lib/priority";
 import { editInputClass } from "./EditForm";
 
-// 設重要、「什麼時候要好？」的控制項（DEV-179）：任務單詳情（含看板右邊的面板）、新增任務的「更多選項」、
+// 設重要、「什麼時候要好？」的控制項（DEV-179）：任務單詳情（含看板右邊的面板）、新增任務（重要在輸入框下面、期限在「更多選項」）、
 // 任務單與待辦的「編輯」表單、待辦詳情共用。值怎麼送由呼叫端決定（表單收進草稿、詳情頁直接存）。
 // 緊急不讓主人選高中低（主人 2026-12-17）：用期限四個按鈕，伺服器照到期時間自動算；手動的高中低留在 CLI 與 API。
 
@@ -24,7 +24,10 @@ export function ImportanceField({
   onChange,
   auto = false,
   disabled = false,
+  inline = false,
 }: {
+  /** 一行版：名稱跟按鈕同一行、不寫規則（新增任務的輸入框下面，DEV-183）。 */
+  inline?: boolean;
   /** 存檔的值；空字串＝沒設。 */
   value: PriorityLevel | "";
   onChange: (next: PriorityLevel | "") => void;
@@ -33,10 +36,13 @@ export function ImportanceField({
   disabled?: boolean;
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-[13px] font-semibold">{t("priority.importance")}</span>
+    <div className={inline ? "flex items-center gap-2.5" : "flex flex-col gap-1.5"}>
+      <span className={inline ? "shrink-0 text-[13px] text-muted" : "text-[13px] font-semibold"}>
+        {t("priority.importance")}
+      </span>
       <Segmented<PriorityLevel | "">
         ariaLabel={t("priority.importance")}
+        className={inline ? "w-full max-w-60" : undefined}
         value={value}
         onChange={(next) => {
           if (disabled) return;
@@ -47,14 +53,16 @@ export function ImportanceField({
           label: t(`priority.level.${k}`),
         }))}
       />
-      <p className="text-xs leading-snug text-muted">
-        {auto && value === "" ? (
-          <span data-testid="importance-auto" className="block font-medium text-accent">
-            {t("priority.importance.auto")}
-          </span>
-        ) : null}
-        {t("priority.importance.rule")}
-      </p>
+      {inline ? null : (
+        <p className="text-xs leading-snug text-muted">
+          {auto && value === "" ? (
+            <span data-testid="importance-auto" className="block font-medium text-accent">
+              {t("priority.importance.auto")}
+            </span>
+          ) : null}
+          {t("priority.importance.rule")}
+        </p>
+      )}
     </div>
   );
 }

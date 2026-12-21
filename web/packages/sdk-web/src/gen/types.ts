@@ -975,6 +975,7 @@ export interface Goal {
   text?: string;
   criteria?: string;
   agent?: string;
+  agents?: string[];
   state?: GoalState;
   notice?: string;
   confirmed_at?: string;
@@ -984,6 +985,7 @@ export interface Goal {
   summary?: string;
   planbook?: string;
   planbook_log?: PlanbookEntry[];
+  edits?: GoalEdit[];
   by?: string;
   created_at?: string;
   updated_at?: string;
@@ -993,6 +995,18 @@ export interface Goal {
   period_over?: boolean;
 }
 
+export interface GoalEdit {
+  at?: string;
+  by?: string;
+  changed?: string[];
+  title?: string;
+  text?: string;
+  criteria?: string;
+  agents?: string[];
+  state?: GoalState;
+  summary?: string;
+}
+
 export type GoalState = "draft" | "active" | "done" | "withdrawn";
 
 export interface GoalsCreateRequest {
@@ -1000,6 +1014,7 @@ export interface GoalsCreateRequest {
   text?: string;
   criteria?: string;
   agent?: string;
+  agents?: string[];
   period?: string;
   from_owner?: boolean;
   by?: Actor;
@@ -1055,6 +1070,15 @@ export interface GoalsProposeResponse {
   goal?: Goal;
 }
 
+export interface GoalsReopenRequest {
+  id?: string;
+  by?: Actor;
+}
+
+export interface GoalsReopenResponse {
+  goal?: Goal;
+}
+
 export interface GoalsUpdatePlanbookRequest {
   id?: string;
   body?: string;
@@ -1063,6 +1087,19 @@ export interface GoalsUpdatePlanbookRequest {
 }
 
 export interface GoalsUpdatePlanbookResponse {
+  goal?: Goal;
+}
+
+export interface GoalsUpdateRequest {
+  id?: string;
+  title?: string;
+  text?: string;
+  criteria?: string;
+  agents?: string[];
+  by?: Actor;
+}
+
+export interface GoalsUpdateResponse {
   goal?: Goal;
 }
 
@@ -1913,6 +1950,9 @@ export interface PeriodGoals {
   year?: PeriodGoal;
   quarter?: PeriodGoal;
   month?: PeriodGoal;
+  years?: PeriodGoal[];
+  quarters?: PeriodGoal[];
+  months?: PeriodGoal[];
 }
 
 export type PeriodKind = "year" | "quarter" | "month";

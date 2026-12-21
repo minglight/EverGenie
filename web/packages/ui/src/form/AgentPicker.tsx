@@ -11,22 +11,24 @@ export interface AgentOption {
 
 export interface AgentPickerProps {
   agents: AgentOption[];
-  value: string;
+  /** 選到的那位；可以選好幾位時給陣列（按一位要加還是拿掉由呼叫端決定）。 */
+  value: string | readonly string[];
   onChange: (id: string) => void;
   /** 群組名稱（讀屏軟體用）。 */
   label: string;
   className?: string;
 }
 
-// 秘書用頭像選擇器（FEN-17）：一排頭像＋人名，單選。
+// 秘書用頭像選擇器（FEN-17）：一排頭像＋人名；單選，Goal 的負責秘書可以多選（DEV-183）。
 export function AgentPicker({ agents, value, onChange, label, className }: AgentPickerProps) {
+  const picked = typeof value === "string" ? [value] : value;
   return (
     <fieldset
       className={cn("m-0 flex min-w-0 flex-wrap gap-1.5 border-0 p-0", className)}
       aria-label={label}
     >
       {agents.map((a) => {
-        const on = a.id === value;
+        const on = picked.includes(a.id);
         return (
           <button
             key={a.id}

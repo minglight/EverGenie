@@ -181,13 +181,13 @@ func TestOwnerCreatesGoalActive(t *testing.T) {
 	if err != nil || got.Text != "把三月的報表整理好" || got.Title != "整理報表" {
 		t.Fatalf("stored goal: %+v %v", got, err)
 	}
-	// 原文建立後誰都不能改（GOL-2 不變）。
+	// 原文建立後秘書的寫入碰不到（GOL-2；主人自己改走 Update，見 edit_test.go）。
 	old, r, err := m.load(ctx, g.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	old.Text = "改過的"
-	if _, err := m.save(ctx, old, r, "owner(web)"); platform.CodeOf(err) != sdk.ErrorCodeInvalid {
+	if _, err := m.save(ctx, old, r, "code"); platform.CodeOf(err) != sdk.ErrorCodeInvalid {
 		t.Fatal("owner goal text was editable")
 	}
 	// 一建好就算進行中：Planbook 可以寫。
@@ -508,7 +508,7 @@ func TestOwnerCreateGoalWithAgent(t *testing.T) {
 		t.Fatalf("sent: %d", len(mail.sent))
 	}
 	e := mail.sent[0]
-	if e.To != "code" || e.Kind != sdk.EnvelopeKindRoutine || e.Route != sdk.EnvelopeRouteCore || e.IdempotencyKey != g.ID+"#assigned" ||
+	if e.To != "code" || e.Kind != sdk.EnvelopeKindRoutine || e.Route != sdk.EnvelopeRouteCore || e.IdempotencyKey != g.ID+"#assigned-code-0" ||
 		!strings.Contains(e.Body, g.ID) || !strings.Contains(e.Body, "合併") || !strings.Contains(e.Body, "把測試家併進正式家") || strings.Contains(e.Body, "授權") {
 		t.Fatalf("envelope: %+v", e)
 	}
@@ -525,7 +525,7 @@ func TestOwnerCreateGoalWithAgent(t *testing.T) {
 	}
 }
 
-// 法律第 4 條（2026-11-01）：Goal 一定要有驗收條件，開了之後跟原文一樣不能改。
+// 法律第 4 條（2026-11-01）：Goal 一定要有驗收條件，開了之後跟原文一樣秘書不能改。
 func TestGoalNeedsCriteriaAndKeepsIt(t *testing.T) {
 	m, _, _, _ := fixture(t)
 	ctx := context.Background()

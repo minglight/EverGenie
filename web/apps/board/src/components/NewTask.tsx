@@ -49,7 +49,7 @@ export interface NewTaskProps {
 }
 
 // 任務單頁頂端的一行開單（FEN-15、FEN-17、FEN-24；REQ-186）：打一行、選一位秘書、Enter 就開單。
-// 類型、詳細說明、Goal 收在「更多選項」；手機用底部抽屜，桌機在輸入框下方展開。新單是待做，到單上按「開始做」才開工（DEV-124）。
+// 重要高／中／低直接在輸入框下面（DEV-183，主人要新增時就能選）；類型、期限、詳細說明、Goal 收在「更多選項」；手機用底部抽屜，桌機在輸入框下方展開。新單是待做，到單上按「開始做」才開工（DEV-124）。
 export function NewTask({ onCreated, autoFocus }: NewTaskProps) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -63,7 +63,7 @@ export function NewTask({ onCreated, autoFocus }: NewTaskProps) {
   // 秘書用 agentKey（別台是「台名/職位 id」）：單開在那位秘書所在的台（S3-7b）。
   const { one } = useAgentFilter();
   const [type, setType] = useState<TaskType>("task");
-  // 重要與什麼時候要好（DEV-179）：收在「更多選項」，不選就是沒設（秘書照規則判斷、伺服器照到期算）。
+  // 重要與什麼時候要好（DEV-179）：不選就是沒設（秘書照規則判斷、伺服器照到期算）。
   const now = useNow();
   const [importance, setImportance] = useState<PriorityLevel | "">("");
   const [due, setDue] = useState<DueDraft>(NO_DUE);
@@ -153,7 +153,7 @@ export function NewTask({ onCreated, autoFocus }: NewTaskProps) {
       const field = err instanceof ApiError ? err.field : undefined;
       if (field && FIELDS.includes(field)) {
         setFieldError({ [field]: err instanceof ApiError ? err.message : "" });
-        if (field !== "title") openPanel("more");
+        if (field !== "title" && field !== "importance") openPanel("more");
       } else {
         const reason = err instanceof ApiError ? err.message : t("settings.error.generic");
         setFieldError({ _: t("tasks.new.failed", { reason }) });
@@ -236,21 +236,18 @@ export function NewTask({ onCreated, autoFocus }: NewTaskProps) {
         )}
       </Field>
     ) : null;
-  const priorityFields = (
-    <>
-      <ImportanceField value={importance} onChange={setImportance} />
-      <TaskDueField
-        value={due}
-        onChange={setDue}
-        now={now}
-        error={fieldError.due_at || fieldError.urgency}
-      />
-      {fieldError.importance ? (
-        <p role="alert" className="text-xs text-danger">
-          {fieldError.importance}
-        </p>
-      ) : null}
-    </>
+  const importanceError = fieldError.importance ? (
+    <p role="alert" className="text-xs text-danger">
+      {fieldError.importance}
+    </p>
+  ) : null;
+  const dueField = (
+    <TaskDueField
+      value={due}
+      onChange={setDue}
+      now={now}
+      error={fieldError.due_at || fieldError.urgency}
+    />
   );
   const goalField = (
     <Field label={t("tasks.new.goal")} hint={t("tasks.new.goal.hint")} error={fieldError.goal}>
@@ -331,6 +328,10 @@ export function NewTask({ onCreated, autoFocus }: NewTaskProps) {
             <SendIcon className="size-5" aria-hidden="true" />
           </button>
         </div>
+        <div data-testid="task-new-importance" className="border-t border-border px-3.5 py-2">
+          <ImportanceField inline value={importance} onChange={setImportance} />
+          {importanceError}
+        </div>
         <FileDraftList drafts={drafts} className="border-t border-border px-3.5 py-2.5" />
         <div className="flex flex-wrap items-center gap-1.5 border-t border-border px-3.5 py-2.5">
           <button
@@ -391,7 +392,7 @@ export function NewTask({ onCreated, autoFocus }: NewTaskProps) {
         {desktop && panel === "more" ? (
           <div className="hg-rise flex flex-col gap-4 border-t border-border px-3.5 py-3">
             {typeField}
-            {priorityFields}
+            {dueField}
             {criteriaField}
             {bodyField}
             {goalField}
@@ -422,7 +423,9 @@ export function NewTask({ onCreated, autoFocus }: NewTaskProps) {
             </Field>
             {agentField}
             {typeField}
-            {priorityFields}
+            <ImportanceField value={importance} onChange={setImportance} />
+            {importanceError}
+            {dueField}
             {criteriaField}
             {bodyField}
             <div className="flex flex-col gap-1.5">

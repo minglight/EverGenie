@@ -21,7 +21,7 @@ Status: DRAFT — 2026-10-23（P0-S2），2026-11-02 S8-5 精簡，pending autho
 | 法律第 1 條（1.1～1.8） | 所有秘書共用的做事方法：叫就做（職位不是權限的界線；開發只在開發家）、自己做完不派單、每張單要有驗收條件（1.4：有主人給的條件，秘書照它驗過自己結，否則送「要你驗收」由主人結）、記憶只有本人寫、傳話等於打字、哪些事先問主人、一律守的界線（1.8：提問一次只問一題、單選） | 核心內建的共用規則 `internal/base/agent/rules/shared.md`；[tasks](modules/tasks.md) D-22 |
 | 法律第 2 條 | 檔案是正本：一筆資料一個 `.md`、欄位放 YAML 標頭、關聯用 `[[編號]]`；`runtime/` 放執行期的東西、不算資料、可以刪 | [vault](conventions/vault.md) D-8 |
 | 法律第 3 條 | 拿掉還能跑的是套件、不是核心；核心不認得任何套件與 AI 平台，平台的名詞只出現在引擎套件；3.1 是「主人的東西與升級」 | [architecture.md](architecture.md) D-9；[user-features](conventions/user-features.md)「主人的東西與升級」 |
-| 法律第 4 條 | Goal 只有主人能開（主人自己開，或叫秘書代寫，寫好就生效；秘書不能自己提）、要有驗收條件；跟它的需求有關的事都等於主人授權，但無法退回而且對外的事仍要先問主人；每一輪先認是誰觸發的 | [tasks](modules/tasks.md) D-23、D-24（「誰觸發的」）；[session](modules/session.md) SES-21 |
+| 法律第 4 條 | Goal 只有主人能開（主人自己開，或叫秘書代寫，寫好就生效；秘書不能自己提）、要有驗收條件；生效後內容只有主人能改；跟它的需求有關的事都等於主人授權，但無法退回而且對外的事仍要先問主人；每一輪先認是誰觸發的 | [tasks](modules/tasks.md) D-23、D-24（「誰觸發的」）；[session](modules/session.md) SES-21 |
 | 法律第 5 條 | 給主人的推播要少、要完整：只有要主人決定或同意、等主人確認或驗收、提醒到期、每天的彙報、要主人介入的事故、好友的家傳來的話、新角色來打招呼這幾種推手機，其他放看板、對話或摘要；每則寫清楚誰、哪件事、要主人做什麼；問題沒了，通知跟著收掉 | [inbox](modules/inbox.md) D-34 |
 | 法律第 6 條 | 秘書就是 AI 平台原本的 session：載入帳號自己的設定、技能、外掛，不為了管理把它改得很奇怪 | [messaging](conventions/messaging.md)、[engine-claude](modules/engine-claude.md) |
 | 法律第 7 條 | 每台電腦一個家，資料只寫自己的家；家與家不同步、不連線，秘書不跨家指派（好友傳話只送一則給對方主人看的訊息）；看板可以直接連各家；備份用 git（2026-12-15）：文字一個 repo、照片影片一個 repo，預設只在這台；主人自己打開後文字的可以推到主人的私人遠端，照片影片不推、秘密檔不進 repo，此外不做跨台備份 | [platform](modules/platform.md) PLT-1；git 備份見 [system](modules/system.md) GBK-n；看板連各家見 [add-board-site](runbooks/add-board-site.md) |

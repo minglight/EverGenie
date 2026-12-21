@@ -26,10 +26,11 @@ import {
   type GoalCount,
   type GoalView,
   goalCountsQuery,
-  goalProposer,
+  goalProposers,
   goalViewCounts,
   goalViews,
   groupGoals,
+  matchGoal,
 } from "./goals";
 import { openedByOwner, stateKey, stateTone } from "./goalText";
 import { NewGoalDialog } from "./NewGoal";
@@ -46,7 +47,7 @@ const emptyKeys = {
   ended: ["goals.empty.ended", "goals.empty.ended.hint"],
 } as const satisfies Record<GoalView, readonly [TextKey, TextKey]>;
 
-const proposer = goalProposer;
+const proposers = goalProposers;
 
 // 好幾台的同一段合起來排：跟 groupGoals 一樣，進行中、要你同意看最近更新，已結束看結束時間，新的在前（同時間照台的順序）。
 function mergeOrder(rows: OnSite<Goal>[], view: GoalView): OnSite<Goal>[] {
@@ -74,7 +75,7 @@ function GoalRow({ goal, site, count }: { goal: Goal; site: Site; count: GoalCou
   const state = goal.state ?? "active";
   const by = openedByOwner(goal)
     ? t("goal.by.owner")
-    : t("goal.by.agent", { name: view(goal.agent || goal.by).name });
+    : t("goal.by.agent", { name: view(goal.by).name });
   const time = relativeAgo(
     (state === "done" || state === "withdrawn" ? goal.ended_at : "") ||
       goal.updated_at ||
@@ -153,7 +154,7 @@ export function GoalsPage() {
   const all = groups[view];
   const viewCounts = useMemo(() => goalViewCounts(groups, picked), [groups, picked]);
   const rows = useMemo(
-    () => all.filter(({ site, item }) => matchAgent(picked, proposer(item), site.key)),
+    () => all.filter(({ site, item }) => matchGoal(picked, item, site.key)),
     [all, picked],
   );
   // 秘書篩選列的徽章：這個檢視裡每位秘書提的 Goal 數。
@@ -161,7 +162,7 @@ export function GoalsPage() {
     const out: Record<string, number> = {};
     for (const p of parts) {
       const mine = all.filter((r) => r.site.key === p.site.key).map((r) => r.item);
-      Object.assign(out, countByAgent(mine, proposer, p.site.key));
+      Object.assign(out, countByAgent(mine, proposers, p.site.key));
     }
     return out;
   }, [parts, all]);

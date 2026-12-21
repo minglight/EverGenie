@@ -15,7 +15,7 @@ import (
 	"github.com/minglight/evergenie/sdk"
 )
 
-// 期間目標（DEV-179，GOL-15～GOL-18）：Goal 多一個選填的 period，年 2027、季 2027-Q1、月 2027-01。
+// 期間目標（DEV-179，GOL-15～GOL-17）：Goal 多一個選填的 period，年 2027、季 2027-Q1、月 2027-01。
 // 層級不存 parent：月在季裡、季在年裡，用日期算。「現在這一期」＝period 涵蓋現在（家的時區）而且 state 是 active。
 
 var periodPattern = regexp.MustCompile(`^(\d{4})(?:-Q([1-4])|-(0[1-9]|1[0-2]))?$`)
@@ -72,7 +72,7 @@ func annotate(g *sdk.Goal, now time.Time) {
 	g.PeriodOver = active && !now.Before(end)
 }
 
-// Current 讀現在這一期的期間目標（年、季、月各最多一個；同一期有好幾個進行中的舊資料取最早開的）。
+// Current 讀現在這一期的期間目標（同一期可以有好幾個，先開的在前，DEV-183）。
 // 給同塊的 task、reminder 算「掛在現在這一期」用：直接讀 vault、不拿 Goal 模組的鎖。now 要已經轉成家的時區。
 func Current(ctx context.Context, fromVault interface {
 	List(context.Context, string, vault.Query) ([]vault.Record, error)
@@ -82,7 +82,6 @@ func Current(ctx context.Context, fromVault interface {
 		return nil, err
 	}
 	var out []*sdk.Goal
-	seen := map[sdk.PeriodKind]bool{}
 	sort.SliceStable(rs, func(i, j int) bool { return idNumber(rs[i].ID) < idNumber(rs[j].ID) })
 	for _, r := range rs {
 		if field(r, "period") == "" || field(r, "state") != string(sdk.GoalStateActive) {
@@ -93,8 +92,7 @@ func Current(ctx context.Context, fromVault interface {
 			continue // 壞掉的 Goal 不影響任務單與待辦的讀取
 		}
 		annotate(g, now)
-		if g.PeriodCurrent && !seen[g.PeriodKind] {
-			seen[g.PeriodKind] = true
+		if g.PeriodCurrent {
 			out = append(out, g)
 		}
 	}
@@ -174,21 +172,30 @@ func (m *Module) periods(ctx context.Context) (*sdk.GoalsPeriodsResponse, error)
 		}
 	}
 	for _, g := range current {
-		pg := &sdk.PeriodGoal{Goal: g, OpenTasks: int32(tasks[g.ID]), OpenReminders: int32(reminders[g.ID])}
+		pg := sdk.PeriodGoal{Goal: g, OpenTasks: int32(tasks[g.ID]), OpenReminders: int32(reminders[g.ID])}
 		switch g.PeriodKind {
 		case sdk.PeriodKindYear:
-			out.Current.Year = pg
+			out.Current.Years = append(out.Current.Years, pg)
 		case sdk.PeriodKindQuarter:
-			out.Current.Quarter = pg
+			out.Current.Quarters = append(out.Current.Quarters, pg)
 		case sdk.PeriodKindMonth:
-			out.Current.Month = pg
+			out.Current.Months = append(out.Current.Months, pg)
 		}
 	}
+	out.Current.Year, out.Current.Quarter, out.Current.Month = first(out.Current.Years), first(out.Current.Quarters), first(out.Current.Months)
 	return out, nil
 }
 
-// checkPeriod 檢查新的期間目標：格式對、同一期沒有別的草稿或進行中的（有就 CONFLICT，請主人決定要結束還是收回舊的；不叫秘書自己動手）。
-func (m *Module) checkPeriod(ctx context.Context, period string) error {
+func first(goals []sdk.PeriodGoal) *sdk.PeriodGoal {
+	if len(goals) == 0 {
+		return nil
+	}
+	return &goals[0]
+}
+
+// checkPeriod 檢查新的期間目標：格式對、同一期沒有一字不差的（連按兩次、排程重跑時才不會記兩份，回 CONFLICT）。
+// 同一期不限個數：工作、生活這種不同方向分開訂（主人 2026-12-22）。
+func (m *Module) checkPeriod(ctx context.Context, period, text string) error {
 	if _, _, _, err := ParsePeriod(period, m.loc); err != nil {
 		return err
 	}
@@ -197,8 +204,8 @@ func (m *Module) checkPeriod(ctx context.Context, period string) error {
 		return err
 	}
 	for _, g := range all {
-		if g.Period == period {
-			return platform.Conflict(period + " 這一期已經有目標 " + g.ID + "「" + g.Title + "」，請主人決定要結束還是收回舊的")
+		if g.Period == period && strings.TrimSpace(g.Text) == strings.TrimSpace(text) {
+			return platform.Conflict(period + " 這一期已經有一樣的目標 " + g.ID + "「" + g.Title + "」，不用再記一次")
 		}
 	}
 	return nil

@@ -23,6 +23,8 @@ var Routes = []Route{
 	{Service: "goals", Method: "get", Path: "/api/goals/get", Request: "GoalsGetRequest", Response: "GoalsGetResponse"},
 	{Service: "goals", Method: "list", Path: "/api/goals/list", Request: "GoalsListRequest", Response: "GoalsListResponse"},
 	{Service: "goals", Method: "update_planbook", Path: "/api/goals/update_planbook", Request: "GoalsUpdatePlanbookRequest", Response: "GoalsUpdatePlanbookResponse"},
+	{Service: "goals", Method: "update", Path: "/api/goals/update", Request: "GoalsUpdateRequest", Response: "GoalsUpdateResponse"},
+	{Service: "goals", Method: "reopen", Path: "/api/goals/reopen", Request: "GoalsReopenRequest", Response: "GoalsReopenResponse"},
 	{Service: "goals", Method: "done", Path: "/api/goals/done", Request: "GoalsDoneRequest", Response: "GoalsDoneResponse"},
 	{Service: "goals", Method: "withdraw", Path: "/api/goals/withdraw", Request: "GoalsWithdrawRequest", Response: "GoalsWithdrawResponse"},
 	{Service: "goals", Method: "periods", Path: "/api/goals/periods", Request: "GoalsPeriodsRequest", Response: "GoalsPeriodsResponse"},

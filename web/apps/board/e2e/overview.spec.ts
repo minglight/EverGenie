@@ -76,6 +76,8 @@ test("TestWideTodaySelectionInURL", async ({ page, seed, isMobile }, info) => {
   await page.getByTestId("today-keys-help").click();
   await expect(page.getByRole("dialog", { name: "快速鍵" })).toContainText("同意／驗收");
   await page.keyboard.press("Escape");
+  // 等視窗真的關掉、焦點還回去，不然下面的 J 會按在還沒關完的視窗上（偶發沒過）。
+  await expect(page.getByRole("dialog", { name: "快速鍵" })).toHaveCount(0);
   // J／K 移動選取；重新整理後還在。
   await page.getByRole("group", { name: /J K/ }).focus();
   await page.keyboard.press("j");

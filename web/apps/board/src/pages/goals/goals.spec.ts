@@ -1,7 +1,9 @@
 import { ApiError, api, type Goal } from "@evergenie/sdk-web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { apiFor, type SiteRef } from "../../data/sites";
+import { goalDraftErrors, goalDraftOf, goalPatch } from "./GoalEdit";
 import {
+  goalProposers,
   goalRoomFirstMessage,
   goalRoomName,
   goalRoomQuery,
@@ -9,6 +11,7 @@ import {
   goalViewCounts,
   goalViewOf,
   groupGoals,
+  matchGoal,
   openGoalRoom,
 } from "./goals";
 
@@ -115,6 +118,35 @@ describe("別台的 Goal 在那台聊", () => {
       "code-goal-3",
     ]);
     expect(goalRoomQuery("code-goal-3").queryKey).toEqual(["goal-room", "code-goal-3"]);
+  });
+});
+
+describe("好幾位負責的秘書（DEV-183）", () => {
+  test("篩選任何一位都看得到；沒指定的看開的人", () => {
+    const both = goal("GOAL-1", "active", { agent: "work", agents: ["work", "code"] });
+    expect(matchGoal(["work"], both, "")).toBe(true);
+    expect(matchGoal(["code"], both, "")).toBe(true);
+    expect(matchGoal(["life"], both, "")).toBe(false);
+    expect(matchGoal([], both, "")).toBe(true);
+    expect(
+      goalProposers(goal("GOAL-2", "active", { agent: "owner(web)", by: "owner(web)" })),
+    ).toEqual(["owner(web)"]);
+  });
+  test("編輯只送改過的：順序也算、全部拿掉送空清單", () => {
+    const before = goalDraftOf({
+      title: "搬家",
+      text: "搬",
+      criteria: "清空",
+      agent: "work",
+      agents: ["work", "code"],
+    });
+    expect(before.agents).toEqual(["work", "code"]);
+    expect(goalPatch(before, { ...before })).toEqual({});
+    expect(goalPatch(before, { ...before, agents: [] })).toEqual({ agents: [] });
+    expect(goalPatch(before, { ...before, text: " 搬到新家 " })).toEqual({ text: "搬到新家" });
+    expect(goalDraftErrors(before, { ...before, criteria: " " })).toHaveProperty("criteria");
+    const legacy = { ...before, criteria: "" };
+    expect(goalDraftErrors(legacy, legacy)).toEqual({});
   });
 });
 

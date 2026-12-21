@@ -110,19 +110,13 @@ func (m *Module) Create(ctx context.Context, s CreateSpec) (Goal, error) {
 		return nil, platform.Invalid("criteria", criteriaHint)
 	}
 	if period != "" {
-		if err := m.checkPeriod(ctx, period); err != nil {
+		if err := m.checkPeriod(ctx, period, s.Text); err != nil {
 			return nil, err
 		}
 	}
-	agent := strings.TrimSpace(s.Agent)
-	if agent == "" {
-		agent = s.By
-	} else if m.d.Agents != nil {
-		id, ok := m.d.Agents.Resolve(ctx, agent)
-		if !ok {
-			return nil, platform.Invalid("agent", "名冊上沒有這位秘書")
-		}
-		agent = id
+	agents, err := m.resolveAgents(ctx, append([]string{s.Agent}, s.Agents...), s.By)
+	if err != nil {
+		return nil, err
 	}
 	id, err := m.d.Vault.NextID(ctx, "goal")
 	if err != nil {
@@ -133,32 +127,16 @@ func (m *Module) Create(ctx context.Context, s CreateSpec) (Goal, error) {
 	if !owner {
 		confirmedBy = ownerInChat // 秘書照抄主人在對話裡說的期間目標：確認的來源是主人本人，記下的人在 by
 	}
-	g := &sdk.Goal{ID: id, Title: strings.TrimSpace(s.Title), Text: s.Text, Criteria: strings.TrimSpace(s.Criteria), Agent: agent, State: sdk.GoalStateActive, PlanbookLog: []sdk.PlanbookEntry{}, CreatedAt: now, ConfirmedAt: now, ConfirmedBy: confirmedBy, Period: period}
+	g := &sdk.Goal{ID: id, Title: strings.TrimSpace(s.Title), Text: s.Text, Criteria: strings.TrimSpace(s.Criteria), State: sdk.GoalStateActive, PlanbookLog: []sdk.PlanbookEntry{}, CreatedAt: now, ConfirmedAt: now, ConfirmedBy: confirmedBy, Period: period}
+	setAgents(g, agents)
 	g, err = m.save(ctx, g, vault.Record{}, s.By)
 	if err != nil {
 		return nil, err
 	}
 	m.publish(ctx, g, s.By)
-	// 期間目標是主人自己的方向，不是要秘書接力的大事：不傳「指定你負責」那則話。
-	if agent != s.By && period == "" {
-		m.tellAgent(ctx, g)
-	}
+	// 期間目標是主人自己的方向，不是要秘書接力的大事：不傳「指定你負責」那則話（tell 擋掉）。
+	m.tellAssigned(ctx, g, agentsOf(g), s.By)
 	return g, nil
-}
-
-// tellAgent 把主人指定的 Goal 傳給負責的秘書（GOL-12）：routine 封包、走核心派送（她不在線就排隊、照現有方式叫醒），
-// 秘書之間的傳話不掛 Goal（2026-11-01 作者）；這則只是告訴她有這個 Goal。Goal 已經存好了，傳不出去只記 WARN、不讓開 Goal 失敗。
-func (m *Module) tellAgent(ctx context.Context, g *sdk.Goal) {
-	if m.d.Mail == nil {
-		return
-	}
-	body := "［" + g.ID + "］主人開了一個 Goal，指定你負責：「" + g.Title + "」\n要做到什麼：" + g.Text + "\n" +
-		criteriaLine(g) +
-		"請自己做到達成（要分頭做就開 subagent，不派單給別的秘書）；先把步驟與進度寫進 Planbook（evergenie goal planbook " + g.ID + "），做完用 goal done 回報。"
-	_, err := m.d.Mail.Send(ctx, &sdk.Envelope{Kind: sdk.EnvelopeKindRoutine, Route: sdk.EnvelopeRouteCore, From: "system", To: g.Agent, Body: body, IdempotencyKey: g.ID + "#assigned"})
-	if err != nil && m.log != nil {
-		m.log.Warn("Goal 沒傳給負責的秘書", "goal", g.ID, "agent", g.Agent, "error", err)
-	}
 }
 
 // criteriaLine 是傳話與通知裡的「驗收條件」那一行；舊 Goal 沒有就不寫。
@@ -246,8 +224,12 @@ func (m *Module) Done(ctx context.Context, id, summary, by string) (Goal, error)
 	if g.State != sdk.GoalStateActive {
 		return nil, platform.Conflict("只能完成進行中的 Goal")
 	}
+	owner := platform.IsOwner(by)
 	if strings.TrimSpace(summary) == "" {
-		return nil, platform.Invalid("summary", "請填寫完成說明")
+		if !owner {
+			return nil, platform.Invalid("summary", "請填寫完成說明")
+		}
+		summary = ownerDoneSummary
 	}
 	g.State = sdk.GoalStateDone
 	g.Summary = summary
@@ -258,6 +240,15 @@ func (m *Module) Done(ctx context.Context, id, summary, by string) (Goal, error)
 		return nil, err
 	}
 	m.publish(ctx, g, by)
+	for _, agent := range agentsOf(g) {
+		if !owner && agent != by { // 一起負責的也要知道不用再做了
+			m.tell(ctx, g, agent, "done", by+" 回報這個 Goal 達成了，不用再接力。")
+		}
+	}
+	if owner { // 主人自己標的：不用通知他，改成告訴負責的秘書（DEV-183）
+		m.tellChange(ctx, g, "done", "主人把這個 Goal 標成完成了，不用再接力。")
+		return g, nil
+	}
 	if _, err := m.d.Notify.Send(ctx, &sdk.Notification{Category: sdk.CategoryDone, Title: g.Title, Context: summary, Agent: by, By: by}); err != nil {
 		return g, err
 	}
@@ -279,6 +270,7 @@ func (m *Module) Withdraw(ctx context.Context, id, by string) (Goal, error) {
 	if g.State == sdk.GoalStateWithdrawn {
 		return g, nil
 	}
+	wasActive := g.State == sdk.GoalStateActive
 	g.State = sdk.GoalStateWithdrawn
 	g.EndedAt = m.d.Clock.Now().In(m.loc)
 	g.EndedBy = by
@@ -287,5 +279,8 @@ func (m *Module) Withdraw(ctx context.Context, id, by string) (Goal, error) {
 		return nil, err
 	}
 	m.publish(ctx, g, by)
+	if wasActive {
+		m.tellChange(ctx, g, "withdrawn", "主人收回了這個 Goal，不用再接力。")
+	}
 	return g, nil
 }

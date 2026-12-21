@@ -296,6 +296,12 @@ func (c *goalsClient) List(ctx context.Context, req *GoalsListRequest) (*GoalsLi
 func (c *goalsClient) UpdatePlanbook(ctx context.Context, req *GoalsUpdatePlanbookRequest) (*GoalsUpdatePlanbookResponse, error) {
 	return Invoke[GoalsUpdatePlanbookRequest, GoalsUpdatePlanbookResponse](ctx, c.c, "/api/goals/update_planbook", req)
 }
+func (c *goalsClient) Update(ctx context.Context, req *GoalsUpdateRequest) (*GoalsUpdateResponse, error) {
+	return Invoke[GoalsUpdateRequest, GoalsUpdateResponse](ctx, c.c, "/api/goals/update", req)
+}
+func (c *goalsClient) Reopen(ctx context.Context, req *GoalsReopenRequest) (*GoalsReopenResponse, error) {
+	return Invoke[GoalsReopenRequest, GoalsReopenResponse](ctx, c.c, "/api/goals/reopen", req)
+}
 func (c *goalsClient) Done(ctx context.Context, req *GoalsDoneRequest) (*GoalsDoneResponse, error) {
 	return Invoke[GoalsDoneRequest, GoalsDoneResponse](ctx, c.c, "/api/goals/done", req)
 }

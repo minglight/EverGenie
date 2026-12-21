@@ -475,6 +475,7 @@ interface TaskFull extends TaskRecord {
   title: string;
   agent: string;
   type: string;
+  importance?: string;
   body?: string;
   by?: string;
   created_at?: string;
@@ -570,6 +571,20 @@ test("TestBoardCreateTaskMoreOptions", async ({ page, seed, isMobile }) => {
   expect(task?.type).toBe("ask");
   expect(task?.body).toBe(body);
   expect(task?.status).toBe("idea");
+});
+
+// DEV-183：新增任務不用展開「更多選項」就能選重要；選了就帶進單，開完單清掉。
+test("TestBoardCreateTaskWithImportance", async ({ page, seed, isMobile }) => {
+  const title = `重要的單 ${rand()}`;
+  await page.goto("/tasks");
+  await newInput(page).fill(title);
+  const importance = page.getByTestId("task-new-importance").getByRole("group", { name: "重要" });
+  await importance.getByRole("button", { name: "高" }).click();
+  await pickAgent(page, "Builder");
+  await sendNew(page, isMobile);
+  await expect(page.getByText(/已開任務單 SEC-\d+ 給Builder/)).toBeVisible();
+  expect((await findTask(seed, title))?.importance).toBe("high");
+  await expect(importance.locator('[aria-pressed="true"]')).toHaveCount(0);
 });
 
 // DEV-104／TSK-28：開單時貼截圖、選檔案當附件；傳好才能開單，開完單上就有、輸入框下的附件清掉。

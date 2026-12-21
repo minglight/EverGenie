@@ -64,6 +64,8 @@ func TestHTTPWritesRequireActor(t *testing.T) {
 			return &sdk.GoalsCreateRequest{Criteria: "測試驗收條件", Title: "x", Text: "y", By: by}
 		},
 		"/api/goals/update_planbook": func(by *sdk.Actor) any { return &sdk.GoalsUpdatePlanbookRequest{ID: "GOAL-1", By: by} },
+		"/api/goals/update":          func(by *sdk.Actor) any { return &sdk.GoalsUpdateRequest{ID: "GOAL-1", By: by} },
+		"/api/goals/reopen":          func(by *sdk.Actor) any { return &sdk.GoalsReopenRequest{ID: "GOAL-1", By: by} },
 		"/api/goals/done":            func(by *sdk.Actor) any { return &sdk.GoalsDoneRequest{ID: "GOAL-1", Summary: "s", By: by} },
 		"/api/goals/withdraw":        func(by *sdk.Actor) any { return &sdk.GoalsWithdrawRequest{ID: "GOAL-1", By: by} },
 	}

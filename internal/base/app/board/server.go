@@ -32,10 +32,10 @@ var allowedAPI = map[string]map[string]bool{
 	"notify":    set("list", "get", "mark_read", "archive", "answer", "get_prefs", "set_prefs", "watch", "push_key", "subscribe_push", "unsubscribe_push", "push_test", "presence", "resolve_nudge"), // presence、resolve_nudge：不吵的通知（P7-6）；送提醒（nudge）不從看板來
 	"tasks":     set("list", "get", "waiting", "stale", "accept", "archive", "reject", "update", "close", "create"),
 	"reminders": set("create", "get", "list", "update", "snooze", "done", "doing", "cancel"),
-	"goals":     set("list", "get", "withdraw", "create"), // create：主人在看板直接開 Goal（D-39，REQ-200）；by 一律換成看板身分，秘書提案不從看板來
-	"focus":     set("list", "add", "remove", "more"),     // 今天三件（DEV-180）：放進來、換一件、再挑一件；by 一律換成看板身分（主人）
-	"policy":    set("list", "get", "decide", "revoke"),   // 權限申請頁（Q7）：by 一律換成看板身分（主人），送申請不從看板來
-	"bus":       set("send", "get", "subscribe"),          // subscribe：只限 boardTopics（看板的即時更新，REQ-389）
+	"goals":     set("list", "get", "withdraw", "create", "update", "done", "reopen"), // 主人在看板開（D-39，REQ-200）、改內容、標完成、重新打開（DEV-183）；by 一律換成看板身分，秘書提案不從看板來
+	"focus":     set("list", "add", "remove", "more"),                                 // 今天三件（DEV-180）：放進來、換一件、再挑一件；by 一律換成看板身分（主人）
+	"policy":    set("list", "get", "decide", "revoke"),                               // 權限申請頁（Q7）：by 一律換成看板身分（主人），送申請不從看板來
+	"bus":       set("send", "get", "subscribe"),                                      // subscribe：只限 boardTopics（看板的即時更新，REQ-389）
 	// 規矩頁（S7）：主人改、還原、採用或退回；送提案（propose）只給秘書，不從看板來。
 	"rules": set("list", "get", "save", "history", "version", "restore", "proposals", "decide"),
 	// 設定頁補齊（P6-2b）：套件管理（不含 hello，那是附程式套件行程的呼叫）、秘書啟用與帳號、權限等級、電腦。

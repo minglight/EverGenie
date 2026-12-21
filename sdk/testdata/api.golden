@@ -675,11 +675,13 @@ ForkInfo.ForkedAt time.Time forked_at,omitempty
 ForkInfo.Of string of,omitempty
 Goal struct
 Goal.Agent string agent,omitempty
+Goal.Agents []string agents,omitempty
 Goal.By string by,omitempty
 Goal.ConfirmedAt time.Time confirmed_at,omitempty
 Goal.ConfirmedBy string confirmed_by,omitempty
 Goal.CreatedAt time.Time created_at,omitempty
 Goal.Criteria string criteria,omitempty
+Goal.Edits []sdk.GoalEdit edits,omitempty
 Goal.EndedAt time.Time ended_at,omitempty
 Goal.EndedBy string ended_by,omitempty
 Goal.ID string id,omitempty
@@ -695,9 +697,20 @@ Goal.Summary string summary,omitempty
 Goal.Text string text,omitempty
 Goal.Title string title,omitempty
 Goal.UpdatedAt time.Time updated_at,omitempty
+GoalEdit struct
+GoalEdit.Agents []string agents,omitempty
+GoalEdit.At time.Time at,omitempty
+GoalEdit.By string by,omitempty
+GoalEdit.Changed []string changed,omitempty
+GoalEdit.Criteria string criteria,omitempty
+GoalEdit.State sdk.GoalState state,omitempty
+GoalEdit.Summary string summary,omitempty
+GoalEdit.Text string text,omitempty
+GoalEdit.Title string title,omitempty
 GoalState string
 GoalsCreateRequest struct
 GoalsCreateRequest.Agent string agent,omitempty
+GoalsCreateRequest.Agents []string agents,omitempty
 GoalsCreateRequest.By *sdk.Actor by,omitempty
 GoalsCreateRequest.Criteria string criteria,omitempty
 GoalsCreateRequest.FromOwner bool from_owner,omitempty
@@ -732,6 +745,11 @@ GoalsProposeRequest.Text string text,omitempty
 GoalsProposeRequest.Title string title,omitempty
 GoalsProposeResponse struct
 GoalsProposeResponse.Goal *sdk.Goal goal,omitempty
+GoalsReopenRequest struct
+GoalsReopenRequest.By *sdk.Actor by,omitempty
+GoalsReopenRequest.ID string id,omitempty
+GoalsReopenResponse struct
+GoalsReopenResponse.Goal *sdk.Goal goal,omitempty
 GoalsUpdatePlanbookRequest struct
 GoalsUpdatePlanbookRequest.Body string body,omitempty
 GoalsUpdatePlanbookRequest.By *sdk.Actor by,omitempty
@@ -739,6 +757,15 @@ GoalsUpdatePlanbookRequest.ID string id,omitempty
 GoalsUpdatePlanbookRequest.Note string note,omitempty
 GoalsUpdatePlanbookResponse struct
 GoalsUpdatePlanbookResponse.Goal *sdk.Goal goal,omitempty
+GoalsUpdateRequest struct
+GoalsUpdateRequest.Agents *[]string agents,omitempty
+GoalsUpdateRequest.By *sdk.Actor by,omitempty
+GoalsUpdateRequest.Criteria *string criteria,omitempty
+GoalsUpdateRequest.ID string id,omitempty
+GoalsUpdateRequest.Text *string text,omitempty
+GoalsUpdateRequest.Title *string title,omitempty
+GoalsUpdateResponse struct
+GoalsUpdateResponse.Goal *sdk.Goal goal,omitempty
 GoalsWithdrawRequest struct
 GoalsWithdrawRequest.By *sdk.Actor by,omitempty
 GoalsWithdrawRequest.ID string id,omitempty
@@ -1343,8 +1370,11 @@ PeriodGoal.OpenReminders int32 open_reminders
 PeriodGoal.OpenTasks int32 open_tasks
 PeriodGoals struct
 PeriodGoals.Month *sdk.PeriodGoal month,omitempty
+PeriodGoals.Months []sdk.PeriodGoal months,omitempty
 PeriodGoals.Quarter *sdk.PeriodGoal quarter,omitempty
+PeriodGoals.Quarters []sdk.PeriodGoal quarters,omitempty
 PeriodGoals.Year *sdk.PeriodGoal year,omitempty
+PeriodGoals.Years []sdk.PeriodGoal years,omitempty
 PeriodKind string
 PermissionLevel string
 PermissionMode string

@@ -2,6 +2,7 @@ import {
   ApiError,
   type Goal,
   type GoalState,
+  type GoalsUpdateRequest,
   type Reminder,
   type Task,
   type TaskStatus,
@@ -11,6 +12,7 @@ import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import { matchAgent } from "../../data/agentFilter";
 import { apiFor, PRIMARY, type SiteRef, siteKey } from "../../data/sites";
 import { t } from "../../i18n/zh-TW";
+import { goalAgents } from "./goalText";
 
 // Goal 頁的資料（REQ-203；D-39）。所有 Goal 一次抓（量很小），分段在畫面上切。
 // 每台各一份（S3-7b）：查詢的 key 經 siteKey 帶台名（主伺服器跟 S3 之前一樣），動作送到 Goal 所在的台。
@@ -43,8 +45,16 @@ export function groupGoals(goals: readonly Goal[]): Record<GoalView, Goal[]> {
   return out;
 }
 
-/** 篩選與徽章看「誰提的」：Goal 的負責秘書，沒有就是開的人。 */
-export const goalProposer = (g: Goal) => g.agent || g.by;
+/** 篩選與徽章看「誰的」：Goal 的每一位負責秘書（DEV-183 起可以好幾位），沒有就是開的人。 */
+export function goalProposers(g: Goal): string[] {
+  const agents = goalAgents(g);
+  return agents.length > 0 ? agents : g.by ? [g.by] : [];
+}
+
+/** 這個 Goal 在不在秘書篩選裡：任何一位負責的對上就算。 */
+export function matchGoal(picked: readonly string[], g: Goal, site: string): boolean {
+  return picked.length === 0 || goalProposers(g).some((a) => matchAgent(picked, a, site));
+}
 
 /**
  * 分段按鈕上的數字（「進行中 N」…）：跟下面的清單同一個秘書篩選（WEB-98），只看一位時寫她的件數；沒選人就是全部。
@@ -55,9 +65,7 @@ export function goalViewCounts(
 ): Record<GoalView, number> {
   const out: Record<GoalView, number> = { active: 0, draft: 0, ended: 0 };
   for (const v of goalViews) {
-    out[v] = groups[v].filter(({ site, item }) =>
-      matchAgent(picked, goalProposer(item), site.key),
-    ).length;
+    out[v] = groups[v].filter(({ site, item }) => matchGoal(picked, item, site.key)).length;
   }
   return out;
 }
@@ -150,13 +158,13 @@ export interface NewGoalInput {
   text: string;
   /** 驗收條件：怎樣算達成（必填，法律第 4 條）。 */
   criteria: string;
-  /** 負責的秘書（職位 id）；空的＝不指定。 */
-  agent: string;
+  /** 負責的秘書（職位 id），可以好幾位、第一位由她回報；空的＝不指定。 */
+  agents: string[];
   /** 期間目標（DEV-179）：2027、2027-Q1、2027-01；空的＝一般 Goal。標題可以空（伺服器用原話第一行）。 */
   period?: string;
 }
 
-/** 主人直接開 Goal（D-39）：建好就是進行中。`site`＝建在哪台（預設主伺服器；`input.agent` 是那台的職位 id）。 */
+/** 主人直接開 Goal（D-39）：建好就是進行中。`site`＝建在哪台（預設主伺服器；`input.agents` 是那台的職位 id）。 */
 export async function createGoal(
   client: QueryClient,
   input: NewGoalInput,
@@ -167,7 +175,9 @@ export async function createGoal(
     title: input.title.trim() || undefined,
     text: input.text.trim(),
     criteria: input.criteria.trim(),
-    agent: input.agent || undefined,
+    // agent 也送：還沒更新的那台只認得 agent，不送的話指定的秘書會無聲消失。
+    agent: input.agents[0],
+    agents: input.agents.length > 0 ? input.agents : undefined,
     period: input.period || undefined,
   });
   const goal = res.goal;
@@ -191,6 +201,40 @@ export async function withdrawGoal(
 ): Promise<void> {
   await apiFor(site).goals.withdraw({ id: goal.id ?? "" });
   showToast(t("goal.toast.withdrawn", { id: goal.id ?? "" }));
+  refreshGoals(client, site);
+}
+
+/** 主人把 Goal 標成完成（DEV-183）；完成說明可以不寫。 */
+export async function finishGoal(
+  client: QueryClient,
+  goal: Goal,
+  summary: string,
+  site: SiteRef = PRIMARY,
+): Promise<void> {
+  await apiFor(site).goals.done({ id: goal.id ?? "", summary: summary || undefined });
+  showToast(t("goal.toast.done", { id: goal.id ?? "" }));
+  refreshGoals(client, site);
+}
+
+/** 主人把已完成或已收回的 Goal 重新打開（DEV-183）。 */
+export async function reopenGoal(
+  client: QueryClient,
+  goal: Goal,
+  site: SiteRef = PRIMARY,
+): Promise<void> {
+  await apiFor(site).goals.reopen({ id: goal.id ?? "" });
+  showToast(t("goal.toast.reopened", { id: goal.id ?? "" }));
+  refreshGoals(client, site);
+}
+
+/** 主人改 Goal 的內容（DEV-183）：只送改過的欄位。 */
+export async function updateGoal(
+  client: QueryClient,
+  goal: Goal,
+  patch: Omit<GoalsUpdateRequest, "id" | "by">,
+  site: SiteRef = PRIMARY,
+): Promise<void> {
+  await apiFor(site).goals.update({ id: goal.id ?? "", ...patch });
   refreshGoals(client, site);
 }
 

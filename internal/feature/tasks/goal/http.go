@@ -45,7 +45,7 @@ func (s *service) Create(ctx context.Context, req *sdk.GoalsCreateRequest) (*sdk
 	if err != nil {
 		return nil, s.fail(err)
 	}
-	g, err := s.m.Create(ctx, CreateSpec{Title: req.Title, Text: req.Text, Criteria: req.Criteria, Agent: req.Agent, Period: req.Period, FromOwner: req.FromOwner, By: name})
+	g, err := s.m.Create(ctx, CreateSpec{Title: req.Title, Text: req.Text, Criteria: req.Criteria, Agent: req.Agent, Agents: req.Agents, Period: req.Period, FromOwner: req.FromOwner, By: name})
 	if err != nil {
 		return nil, s.fail(err)
 	}
@@ -78,6 +78,30 @@ func (s *service) UpdatePlanbook(ctx context.Context, req *sdk.GoalsUpdatePlanbo
 		return nil, s.fail(err)
 	}
 	return &sdk.GoalsUpdatePlanbookResponse{Goal: g}, nil
+}
+
+func (s *service) Update(ctx context.Context, req *sdk.GoalsUpdateRequest) (*sdk.GoalsUpdateResponse, error) {
+	name, err := platform.ActorName(req.By)
+	if err != nil {
+		return nil, s.fail(err)
+	}
+	g, err := s.m.Update(ctx, UpdateSpec{ID: req.ID, Title: req.Title, Text: req.Text, Criteria: req.Criteria, Agents: req.Agents, By: name})
+	if err != nil {
+		return nil, s.fail(err)
+	}
+	return &sdk.GoalsUpdateResponse{Goal: g}, nil
+}
+
+func (s *service) Reopen(ctx context.Context, req *sdk.GoalsReopenRequest) (*sdk.GoalsReopenResponse, error) {
+	name, err := platform.ActorName(req.By)
+	if err != nil {
+		return nil, s.fail(err)
+	}
+	g, err := s.m.Reopen(ctx, req.ID, name)
+	if err != nil {
+		return nil, s.fail(err)
+	}
+	return &sdk.GoalsReopenResponse{Goal: g}, nil
 }
 
 func (s *service) Done(ctx context.Context, req *sdk.GoalsDoneRequest) (*sdk.GoalsDoneResponse, error) {

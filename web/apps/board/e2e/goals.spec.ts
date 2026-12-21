@@ -96,13 +96,13 @@ test("TestBoardCreatesGoal @smoke", async ({ page, seed }) => {
   expect(goal.notice ?? "").toBe("");
   expect(goal.agent ?? "").not.toMatch(/^owner\(/);
 
-  // 詳情：原文唯讀，沒有任何可以編輯的欄位。
+  // 詳情：平常是閱讀版面，要改按「編輯」（只有主人能改，DEV-183）。
   await created.click();
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
   await expect(page.getByTestId("goal-text")).toHaveText(text);
   await expect(page.getByTestId("goal-grants")).toHaveCount(0);
   await expect(page.locator("article textarea, article input")).toHaveCount(0);
-  await expect(page.getByText("確認後內容不能改")).toBeVisible();
+  await expect(page.getByText("只有你能改")).toBeVisible();
   await expect(page.locator("article")).toContainText(agentName);
   // 底下沒有等你或等外部的單：說沒卡住。
   await expect(page.getByTestId("goal-blockers-none")).toBeVisible();
@@ -190,10 +190,122 @@ test("TestGoalWithdrawNeedsConfirm", async ({ page, seed }) => {
   await page.getByRole("button", { name: "確定收回" }).click();
   await expect.poll(async () => (await goalOf(seed, goal.id)).state).toBe("withdrawn");
   await expect(page.getByText(`已收回 ${goal.id}`)).toBeVisible();
-  // 收回後詳情沒有動作，清單的「已結束」找得到。
+  // 收回後只剩「重新打開」，清單的「已結束」找得到。
   await expect(page.getByRole("button", { name: "收回這個 Goal" })).toHaveCount(0);
   await page.goto("/goals?view=ended");
   await expect(row(page, goal.id)).toContainText("已收回");
+});
+
+// DEV-183：主人手動標完成（要再按一次確定、說明選填）、再重新打開。
+test("TestOwnerFinishesAndReopensGoal", async ({ page, seed }) => {
+  const goal = await ownerGoal(seed, `手動完成的 ${rand()}`);
+  await page.goto(`/goals/${goal.id}`);
+  await page.getByRole("button", { name: "標成完成" }).click();
+  const ask = page.getByRole("region", { name: "標成完成" });
+  await expect(ask).toContainText(goal.title);
+  await ask.getByLabel("完成說明（選填）").fill("都整理好了");
+  await ask.getByRole("button", { name: "確定完成" }).click();
+  await expect.poll(async () => (await goalOf(seed, goal.id)).state).toBe("done");
+  await expect(page.locator(`article[data-goal-state="done"]`)).toContainText("都整理好了");
+  await expect(page.getByRole("button", { name: "編輯" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "重新打開" }).click();
+  await expect.poll(async () => (await goalOf(seed, goal.id)).state).toBe("active");
+  await expect(page.getByRole("button", { name: "標成完成" })).toBeVisible();
+});
+
+// DEV-183：負責秘書可以選好幾位；詳情列出全部，編輯可以拿掉一位。
+test("TestGoalWithSeveralAgents", async ({ page, seed }) => {
+  const title = `一起做的 ${rand()}`;
+  await page.goto("/goals");
+  await page.getByRole("button", { name: "新增 Goal" }).click();
+  const dialog = newDialog(page);
+  await dialog.getByRole("button", { name: "一件大事" }).click();
+  await dialog.getByLabel("標題", { exact: true }).fill(title);
+  await dialog.getByLabel("要做到什麼（完成的樣子）").fill("兩位一起");
+  await dialog.getByLabel("驗收條件（怎樣算達成）").fill("都做完");
+  const picker = dialog.getByRole("group", { name: "負責秘書" });
+  await picker.getByRole("button", { name: "Builder" }).click();
+  await picker.getByRole("button", { name: "Helper" }).click();
+  await expect(picker.locator('[aria-pressed="true"]')).toHaveCount(2);
+  await dialog.getByRole("button", { name: "開始這個 Goal" }).click();
+  await expect(dialog).toHaveCount(0);
+  const link = page.getByRole("link", { name: new RegExp(title) });
+  const id = (await link.getAttribute("data-goal")) ?? "";
+  const agentsOf = async () =>
+    (await seed.api<{ goal: { agent?: string; agents?: string[] } }>("/api/goals/get", { id }))
+      .goal;
+  expect(await agentsOf()).toMatchObject({ agent: "code", agents: ["code", "life"] });
+  await link.click();
+  await expect(page.locator("article")).toContainText("Builder、Helper");
+
+  await page.getByRole("button", { name: "編輯" }).click();
+  const edit = page.getByRole("dialog", { name: "編輯 Goal" });
+  await edit
+    .getByRole("group", { name: "負責秘書" })
+    .getByRole("button", { name: "Builder" })
+    .click();
+  await edit.getByRole("button", { name: "儲存" }).click();
+  await expect(edit).toHaveCount(0);
+  await expect.poll(async () => (await agentsOf()).agent).toBe("life");
+  expect((await agentsOf()).agents ?? []).toHaveLength(0);
+});
+
+// DEV-183：原本負責的秘書停用了，編輯裡還是看得到她、拿得掉，換成別人。
+test("TestGoalEditReplacesDisabledAgent", async ({ page, seed }) => {
+  const made = await seed.api<{ goal: { id: string } }>("/api/goals/create", {
+    title: `換人的 ${rand()}`,
+    text: "換一位",
+    criteria: "換好",
+    agents: ["life"],
+    by: { name: "owner(test)" },
+  });
+  // 只改這一頁看到的名冊，不動共用的測試家。
+  await page.route("**/api/web/get_roster", async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { agents: { id: string; enabled?: boolean }[] };
+    for (const a of body.agents) if (a.id === "life") a.enabled = false;
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.goto(`/goals/${made.goal.id}`);
+  await page.getByRole("button", { name: "編輯" }).click();
+  const picker = page
+    .getByRole("dialog", { name: "編輯 Goal" })
+    .getByRole("group", { name: "負責秘書" });
+  await expect(picker.locator('[aria-pressed="true"]')).toHaveText(/Helper/);
+  await picker.getByRole("button", { name: "Helper" }).click();
+  await picker.getByRole("button", { name: "Builder" }).click();
+  await page.getByRole("button", { name: "儲存" }).click();
+  await expect(page.getByRole("dialog", { name: "編輯 Goal" })).toHaveCount(0);
+  const after = await seed.api<{ goal: { agent?: string; agents?: string[] } }>("/api/goals/get", {
+    id: made.goal.id,
+  });
+  expect(after.goal.agent).toBe("code");
+  expect(after.goal.agents ?? []).toHaveLength(0);
+});
+
+// DEV-183：主人改內容；秘書改不了；改之前的內容留在修改紀錄。
+test("TestOwnerEditsGoal", async ({ page, seed }) => {
+  const goal = await ownerGoal(seed, `要改的 ${rand()}`);
+  await expect(
+    seed.api("/api/goals/update", { id: goal.id, text: "秘書改的", by: { name: "code" } }),
+  ).rejects.toThrow(/403/);
+  await page.goto(`/goals/${goal.id}`);
+  await page.getByRole("button", { name: "編輯" }).click();
+  const dialog = page.getByRole("dialog", { name: "編輯 Goal" });
+  const text = `新的目標 ${rand()}`;
+  await dialog.getByLabel("驗收條件（怎樣算達成）").fill("");
+  await dialog.getByLabel("要做到什麼（完成的樣子）").fill(text);
+  await dialog.getByRole("button", { name: "儲存" }).click();
+  await expect(dialog.getByText("請寫驗收條件：怎樣算達成")).toBeVisible();
+  await dialog.getByLabel("驗收條件（怎樣算達成）").fill("新的條件");
+  await dialog.getByRole("button", { name: "儲存" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("goal-text")).toHaveText(text);
+  await expect(page.getByTestId("goal-criteria")).toHaveText("新的條件");
+  await page.getByText("修改紀錄 1 次").click();
+  await expect(page.getByTestId("goal-edits")).toContainText(goal.text);
+  await expect(page.getByTestId("goal-edits")).toContainText("測試驗收條件");
 });
 
 // Guards: REQ-203
@@ -425,7 +537,7 @@ test("TestGoalChatOpensDedicatedRoom", async ({ page, seed }) => {
 });
 
 // DEV-179：期間目標的簡單表單（這個月的目標＋怎樣算達成，兩個都必填）；
-// 今天頁「還沒設這個月的目標」連過來；設好後今天頁與 Goal 頁上面看得到；同一期再設寫白話的衝突。
+// 今天頁「還沒設這個月的目標」連過來；設好後今天頁與 Goal 頁上面看得到；同一期可以再設別的方向。
 test("TestBoardCreatesPeriodGoal", async ({ page, seed }) => {
   // 同一個 worker 的家共用：先收回這個月已有的期間目標（重跑時才不會撞）。
   const now = new Date();
@@ -472,12 +584,22 @@ test("TestBoardCreatesPeriodGoal", async ({ page, seed }) => {
   await expect(page.getByTestId("today-period-goals")).toContainText(`這個月：${text}`);
   await expect(page.getByTestId("period-none")).toHaveCount(0);
 
-  // 同一期再設：白話說哪一期已經有哪個目標、怎麼換。
-  await page.goto("/goals?new=month");
-  const again = newDialog(page);
-  await again.getByLabel("這個月的目標", { exact: true }).fill("另一個目標");
-  await again.getByLabel("怎樣算達成", { exact: true }).fill("條件");
-  await again.getByRole("button", { name: "設定這個目標" }).click();
-  await expect(again.getByTestId("goal-period-error")).toContainText("已經有目標了");
-  await expect(again.getByTestId("goal-period-error")).toContainText(text);
+  // 同一個月再訂一個方向（DEV-183，例：工作與生活分開）：兩個都在；一模一樣的才擋。
+  const setAgain = async (goalText: string) => {
+    await page.goto("/goals?new=month");
+    const form = newDialog(page);
+    await form.getByLabel("這個月的目標", { exact: true }).fill(goalText);
+    await form.getByLabel("怎樣算達成", { exact: true }).fill("條件");
+    await form.getByRole("button", { name: "設定這個目標" }).click();
+    return form;
+  };
+  const other = `每週運動三次 ${rand()}`;
+  await expect(await setAgain(other)).toHaveCount(0);
+  await expect(page.getByTestId("goals-current")).toContainText(text);
+  await expect(page.getByTestId("goals-current")).toContainText(other);
+  await page.goto("/");
+  await expect(page.getByTestId("today-period-goals")).toContainText(`這個月：${text}`);
+  await expect(page.getByTestId("today-period-goals")).toContainText(`這個月：${other}`);
+  const dup = await setAgain(other);
+  await expect(dup.getByTestId("goal-period-error")).toContainText("一模一樣的目標");
 });

@@ -59,15 +59,16 @@ export function matchAgent(picked: readonly string[], agentId?: string, site = "
 /** 每位秘書在這份資料裡有幾筆，key 是 agentKey（沒有秘書的資料不算；同一位角色的幾個職位算在同一張卡）。 */
 export function countByAgent<T>(
   items: readonly T[],
-  agentOf: (item: T) => string | undefined,
+  agentOf: (item: T) => string | readonly string[] | undefined,
   site = "",
 ): Record<string, number> {
   const out: Record<string, number> = {};
   for (const item of items) {
     const raw = agentOf(item);
-    if (!raw) continue;
-    const key = agentKey(site, primaryOf(raw, site));
-    out[key] = (out[key] ?? 0) + 1;
+    // 好幾位負責的（Goal，DEV-183）每位各算一筆；同一張卡的兩個職位只算一次。
+    const ids = (typeof raw === "string" ? [raw] : (raw ?? [])).filter((id) => id !== "");
+    for (const key of new Set(ids.map((id) => agentKey(site, primaryOf(id, site)))))
+      out[key] = (out[key] ?? 0) + 1;
   }
   return out;
 }

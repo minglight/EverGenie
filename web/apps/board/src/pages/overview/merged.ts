@@ -136,8 +136,10 @@ export function periodGoalsBySite(parts: readonly SiteOverview[]): SitePeriodGoa
     const pg = p.data?.period_goals;
     const goals: { kind: PeriodKind; goal: PeriodGoal }[] = [];
     for (const kind of ["month", "quarter", "year"] as const) {
-      const g = pg?.[kind];
-      if (g?.goal) goals.push({ kind, goal: g });
+      // 同一期可以有好幾個（DEV-183）；還沒更新的別台只給第一個（month／quarter／year）。
+      const one = pg?.[kind];
+      const all = pg?.[`${kind}s`] ?? (one ? [one] : []);
+      for (const g of all) if (g.goal) goals.push({ kind, goal: g });
     }
     return { site: p.site, goals, loaded: p.data !== undefined };
   });

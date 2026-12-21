@@ -3,6 +3,7 @@ package goal
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,12 +19,14 @@ func goalSpec() vault.Spec {
 	sc := vault.Spec{Kind: "goal", Fields: []vault.Field{
 		{Name: "title", Type: vault.String, Required: true}, {Name: "text", Type: vault.String, Required: true},
 		{Name: "criteria", Type: vault.String}, // 驗收條件：新開的一定有（service 擋）；2026-11-01 之前的舊 Goal 沒有
+		{Name: "agents", Type: vault.List},     // 好幾位一起負責時的全部（DEV-183），第一位就是 agent；只有一位不存
 		{Name: "agent", Type: vault.String, Required: true}, {Name: "state", Type: vault.Enum, Required: true, Enum: []string{"draft", "active", "done", "withdrawn"}},
 		{Name: "notice", Type: vault.Link, LinkKind: "message", RequiredIf: func(r vault.Record) bool { return field(r, "state") == "draft" }}, // 主人自己開的 Goal 沒有確認通知（D-39）
 		{Name: "confirmed_at", Type: vault.DateTime, RequiredIf: confirmed}, {Name: "confirmed_by", Type: vault.String, RequiredIf: confirmed},
 		{Name: "ended_at", Type: vault.DateTime, RequiredIf: ended}, {Name: "ended_by", Type: vault.String, RequiredIf: ended},
 		{Name: "summary", Type: vault.String, RequiredIf: func(r vault.Record) bool { return field(r, "state") == "done" }},
 		{Name: "planbook_log", Type: vault.List, Required: true, Default: []any{}},
+		{Name: "edits", Type: vault.List},    // 主人改過的紀錄（DEV-183）：改了什麼、改之前的值；沒改過就沒有
 		{Name: "period", Type: vault.String}, // 期間目標（DEV-179）：2027、2027-Q1、2027-01；格式由 service 檢查
 	}}
 	sc.ClosedFunc = func(r vault.Record) (bool, time.Time) {
@@ -93,11 +96,17 @@ func (m *Module) save(ctx context.Context, g Goal, r vault.Record, by string) (G
 		if err != nil {
 			return nil, err
 		}
-		if old.Title != g.Title || old.Text != g.Text {
-			return nil, platform.Invalid("text", "Goal 原文不能改，要改請另開一個 Goal")
-		}
-		if old.Criteria != g.Criteria {
-			return nil, platform.Invalid("criteria", "Goal 的驗收條件不能改，要改請另開一個 Goal")
+		// 法律第 4 條：生效後的原文與驗收條件只有主人能改（DEV-183）；秘書的寫入碰不到。
+		if !platform.IsOwner(by) {
+			if old.Title != g.Title || old.Text != g.Text {
+				return nil, platform.Invalid("text", "Goal 原文只有主人能改")
+			}
+			if old.Criteria != g.Criteria {
+				return nil, platform.Invalid("criteria", "Goal 的驗收條件只有主人能改")
+			}
+			if !slices.Equal(agentsOf(old), agentsOf(g)) {
+				return nil, platform.Invalid("agent", "負責的秘書只有主人能改")
+			}
 		}
 		if old.Period != g.Period {
 			return nil, platform.Invalid("period", "期間目標的期間不能改，要改請另開一個")

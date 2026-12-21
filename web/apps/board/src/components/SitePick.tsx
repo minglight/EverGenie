@@ -123,7 +123,7 @@ export function SiteAgentPicker({
   label,
 }: {
   agents: readonly SiteAgents[];
-  value: string;
+  value: string | readonly string[];
   onChange: (key: string) => void;
   label: string;
 }) {
