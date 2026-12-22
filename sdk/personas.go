@@ -177,6 +177,7 @@ type PersonasTestRequest struct {
 	Model string   `json:"model,omitempty"` // 空＝座位的模型
 	Card  string   `json:"card,omitempty"`  // 草稿卡的全文（看板編輯中還沒存的內容）；空＝讀存好的卡
 	Style string   `json:"style,omitempty"` // a、b、c、d、custom；空＝目前設定
+	By    *Actor   `json:"by,omitempty"`
 }
 
 type PersonasTestResponse struct {

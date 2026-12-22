@@ -220,7 +220,7 @@ func cmdPropose(e *cmdline.Env, a []string) error {
 		var data []byte
 		if file == "-" {
 			data, err = io.ReadAll(io.LimitReader(e.In, MaxTextBytes+1))
-		} else {
+		} else if err = cmdline.CheckLocalFile(file); err == nil {
 			data, err = os.ReadFile(file)
 		}
 		if err != nil {

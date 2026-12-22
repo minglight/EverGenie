@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/minglight/evergenie/internal/base/app/cmdline"
 	"github.com/minglight/evergenie/internal/base/platform"
 )
 
@@ -49,8 +50,12 @@ func extractHomeFlag(args []string) (string, []string, error) {
 	return abs, rest, nil
 }
 
-// useHomeFlag 套用 --home：設成 $EVERGENIE_HOME，回剩下的參數。
+// useHomeFlag 套用 --home：設成 $EVERGENIE_HOME，回剩下的參數。家長鎖上的對話（cmdline.ParentalLocked）寫了 --home
+// 一律回錯，不管是哪個指令（CLI-5）。
 func useHomeFlag(args []string, setenv func(k, v string) error) ([]string, error) {
+	if cmdline.ParentalLocked() && hasHomeFlag(args) {
+		return nil, fmt.Errorf("%s", cmdline.ParentalLockedOtherHome)
+	}
 	home, rest, err := extractHomeFlag(args)
 	if err != nil {
 		return nil, fmt.Errorf("%s", errMessage(err))
@@ -61,6 +66,16 @@ func useHomeFlag(args []string, setenv func(k, v string) error) ([]string, error
 		}
 	}
 	return rest, nil
+}
+
+// hasHomeFlag：參數裡任何位置有 --home 或 --home=。
+func hasHomeFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--home" || strings.HasPrefix(a, "--home=") {
+			return true
+		}
+	}
+	return false
 }
 
 func errMessage(err error) string {

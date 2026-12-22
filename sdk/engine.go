@@ -98,6 +98,14 @@ type EngineStartRequest struct {
 	ResumeSessionID  string          `json:"resume_session_id,omitempty"` // 空表示新的 context
 	FirstMessage     string          `json:"first_message,omitempty"`
 	HostEndpoint     string          `json:"host_endpoint,omitempty"` // 核心的 EngineHostService 位址（unix socket）；引擎用它回報事件
+	// Locked：家長鎖上了這個家（home.toml [parental] locked）。引擎只放行名單上的動作，不管權限等級，也不套主人核准過的規則（Rules）；
+	// 開的對話要帶環境變數 EnvParentalLocked=1（指令列看到它就不准換到別的家、不准以家長身分下指令）。
+	Locked bool `json:"locked,omitempty"`
+	// Web：鎖上時秘書可不可以上網（home.toml [parental] web）。false＝搜尋與讀網頁都不行。沒鎖時不帶。
+	Web bool `json:"web,omitempty"`
+	// WebDomains：Web 開著時只准讀這些網站（[parental] web_domains；每個是一個網域，子網域另外列），搜尋不開（搜尋結果限不了網域）。
+	// 空＝不限網站、搜尋也開（主題靠秘書的規則）。
+	WebDomains []string `json:"web_domains,omitempty"`
 }
 
 type EngineStartResponse struct {

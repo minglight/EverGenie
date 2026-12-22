@@ -3,6 +3,8 @@ package requests
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -437,6 +439,34 @@ func TestNoticeAnswerDecides(t *testing.T) {
 		if s != sdk.PolicyStatusPending && got.DecidedBy != "owner(notice)" {
 			t.Errorf("%s decided by %q", id, got.DecidedBy)
 		}
+	}
+}
+
+// 家長鎖上時從通知按「核准」「拒絕」都不動作，申請留在待審（看板上回答的可能是孩子；DEV-182 第二輪 M-A）。
+func TestNoticeAnswerIgnoredWhenParentalLocked(t *testing.T) {
+	m, h, _, _, _ := fixture(t)
+	a, _ := m.Request(ctx, ruleReq("~/Workspace/amy/a"), "code")
+	c, _ := m.Request(ctx, ruleReq("~/Workspace/amy/c"), "code")
+	path := filepath.Join(h.Dir, "home.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, []byte("\n[parental]\nlocked = true\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range []struct{ id, text string }{{a.Notice, "核准"}, {c.Notice, "拒絕"}} {
+		if err := m.handleAnswer(ctx, &sdk.BusSubscribeResponse{Topic: "notice.answered", Payload: map[string]any{"id": ev.id, "text": ev.text, "via": "button", "by": "owner(web)"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{a.ID, c.ID} {
+		if got, err := m.Get(ctx, id); err != nil || got.Status != sdk.PolicyStatusPending {
+			t.Errorf("%s 鎖上時要留在待審：%v %v", id, got, err)
+		}
+	}
+	if len(m.ActiveRules("code")) != 0 {
+		t.Error("鎖上時不能套用")
 	}
 }
 

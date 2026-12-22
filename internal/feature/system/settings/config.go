@@ -46,8 +46,8 @@ func (s *service) SetConfig(ctx context.Context, req *sdk.SystemSetConfigRequest
 	return &sdk.SystemSetConfigResponse{Key: req.Key, Value: value, Backup: backup}, nil
 }
 
-// GetMode 讀介面模式（home.toml 的 mode，沒寫就是 simple），加上家的身分（env、標籤、電腦代號，看板標出是哪個家）
-// 與看板連多台要的版本、介面等級、對外網址。只讀。
+// GetMode 讀介面模式（home.toml 的 mode，沒寫就是 simple），加上家的身分（env、標籤、電腦代號，看板標出是哪個家）、
+// 看板連多台要的版本、介面等級、對外網址，與家長鎖（[parental]）。只讀。
 func (s *service) GetMode(ctx context.Context, req *sdk.SystemGetModeRequest) (*sdk.SystemGetModeResponse, error) {
 	home, err := s.home()
 	if err != nil {
@@ -60,6 +60,7 @@ func (s *service) GetMode(ctx context.Context, req *sdk.SystemGetModeRequest) (*
 	return &sdk.SystemGetModeResponse{
 		Mode: sdk.HomeMode(h.Mode), ChatDisplay: sdk.ChatDisplay(h.ChatDisplay), Env: sdk.HomeEnv(h.Runtime.Env), Label: h.Label(), Machine: h.Runtime.Machine, UserName: h.User.Name,
 		Version: platform.Version(), BoardAPI: sdk.BoardAPILevel, PublicURL: h.PublicBase(),
+		Parental: &sdk.HomeParental{Locked: h.Parental.Locked, Manager: h.Parental.ManagerName()}, // 家長鎖（DEV-182）：看板照它收起改不了的設定
 	}, nil
 }
 

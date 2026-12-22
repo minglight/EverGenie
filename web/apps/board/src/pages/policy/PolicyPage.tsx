@@ -5,6 +5,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { ShieldAlert } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 import { ActionButton } from "../../components/ActionButton";
+import { ParentalNotice } from "../../components/ParentalNotice";
 import { Pill } from "../../components/Pill";
 import { SiteProblems } from "../../components/SiteNotice";
 import { ItemSiteTag } from "../../components/SiteTag";
@@ -18,6 +19,7 @@ import {
   useAcrossSites,
 } from "../../data/acrossSites";
 import { useAgents } from "../../data/agents";
+import { useParental } from "../../data/parental";
 import { apiFor, type Site, siteKey } from "../../data/sites";
 import { type TextKey, t } from "../../i18n/zh-TW";
 import { clockText, parseIso, relativeAgo } from "../../lib/format";
@@ -282,7 +284,22 @@ function byNewest(rows: OnSite<PolicyRequest>[]): OnSite<PolicyRequest>[] {
 }
 
 // 權限申請（REQ-169、D-26）：?view= 待審／已授權／紀錄；核准、拒絕、撤銷都由主人在這裡按。
+// 家長鎖上（DEV-182）：核准秘書的權限申請只有家長能做，這頁只畫「這個家由誰管理」那一行（伺服器也會擋）。
 export function PolicyPage() {
+  const parental = useParental();
+  const desktop = useIsDesktop();
+  if (!parental.locked) return <PolicyList />;
+  return (
+    <div className="mx-auto flex max-w-[720px] flex-col gap-3.5 px-4 pt-3 pb-7">
+      {desktop ? (
+        <h1 className="pt-6 text-2xl font-bold tracking-[-0.01em]">{t("page.policy")}</h1>
+      ) : null}
+      <ParentalNotice manager={parental.manager} />
+    </div>
+  );
+}
+
+function PolicyList() {
   const desktop = useIsDesktop();
   const navigate = useNavigate();
   const client = useQueryClient();

@@ -113,6 +113,11 @@ func cliStatus(e *cmdline.Env, args []string) error {
 
 // target 把指令的 <檔> 變成請求裡的欄位：這台電腦上有這個檔就用路徑，不然當成 backup status 列的檔名。
 func target(e *cmdline.Env, arg string) (kind, name, path string, err error) {
+	if _, serr := os.Stat(arg); serr == nil {
+		if err := cmdline.CheckLocalFile(arg); err != nil {
+			return "", "", "", err
+		}
+	}
 	if info, serr := os.Stat(arg); serr == nil && info.Mode().IsRegular() {
 		abs, aerr := filepath.Abs(arg)
 		if aerr != nil {

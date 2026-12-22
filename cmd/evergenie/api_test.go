@@ -96,7 +96,10 @@ func TestEverySDKRouteIsMounted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux, ok := m.api.Handler().(*http.ServeMux)
+	// 外面包了家長鎖那一層（app 卡 APP-14），路徑交給誰照裡面的 ServeMux 回答。
+	mux, ok := m.api.Handler().(interface {
+		Handler(*http.Request) (http.Handler, string)
+	})
 	if !ok {
 		t.Fatalf("HTTP 入口掛載失敗：%T", m.api.Handler())
 	}

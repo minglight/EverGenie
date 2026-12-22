@@ -97,7 +97,8 @@ func (e *Engine) Command(ctx context.Context, req *sdk.EngineCommandRequest) (*s
 		}
 	}
 	pastedAt := e.now()
-	if err := e.d.Tmux.Paste(name, text); err != nil {
+	// 核心自己下的平台指令：照原樣（不換全形，ECL-32）。
+	if err := e.d.Tmux.Paste(name, cleanPaste(text)); err != nil {
 		return &sdk.EngineCommandResponse{Reason: "paste"}, nil
 	}
 	e.sleep(pasteEnterDelay)

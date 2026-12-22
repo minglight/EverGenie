@@ -145,6 +145,9 @@ func packagesSetExtension(e *cmdline.Env, a []string) error {
 	case hasValue:
 		req.Value = map[string]any{"value": o.vals["value"]}
 	case hasFile:
+		if err := cmdline.CheckLocalFile(o.vals["file"]); err != nil {
+			return err
+		}
 		raw, err := os.ReadFile(o.vals["file"])
 		if err != nil {
 			return fmt.Errorf("讀不到檔案 %s", o.vals["file"])

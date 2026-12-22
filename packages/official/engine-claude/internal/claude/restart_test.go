@@ -78,8 +78,8 @@ func TestDeliverEscapesLeadingBang(t *testing.T) {
 		t.Fatalf("要送出：%+v %v", r, err)
 	}
 	got := v.tmux.actions()[0]
-	if got.Op != "paste" || got.Arg != " "+text {
-		t.Fatalf("開頭的 ! 前面要補空白：%+v", got)
+	if got.Op != "paste" || got.Arg != "！[IMG_8613.jpeg](/share/x.jpeg)" {
+		t.Fatalf("開頭的 ! 要換成全形：%+v", got)
 	}
 	if safeLeading("你好 !") != "你好 !" {
 		t.Fatal("不是開頭的 ! 不動")

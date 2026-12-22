@@ -93,7 +93,10 @@ func (a *adapter) Start(ctx context.Context, s StartSpec) (Started, error) {
 	if a.config != nil {
 		req.EngineConfig = a.config
 	}
-	if a.rules != nil && req.Agent != "" {
+	// 家長鎖上時不帶主人核准過的規則（DEV-182）：以前核准過的寬鬆規則不留著；引擎看到 Locked 也不套。
+	if req.Locked {
+		req.Rules = nil
+	} else if a.rules != nil && req.Agent != "" {
 		req.Rules = a.rules(req.Agent)
 	}
 	r, e := a.api.Start(ctx, &req)

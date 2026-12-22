@@ -19,6 +19,45 @@ const (
 	EnvBundledPersonas  = "EVERGENIE_BUNDLED_PERSONAS"  // 跟著程式的公開角色卡（那一版程式資料夾裡官方套件 personas 的 cards/，唯讀；PRS-25）
 )
 
+// EnvCoreBin 是正在跑的核心執行檔的完整路徑（核心開引擎時設，DEV-182）。引擎開對話時把它所在的資料夾放在 PATH 最前面，
+// 秘書下的 `evergenie` 才一定是這個核心，不是 PATH 上別的版本（別的版本不認得家長鎖的限制）。
+const EnvCoreBin = "EVERGENIE_CORE_BIN"
+
+// EnvParentalLocked 是家長鎖上的秘書對話帶的環境變數（值 "1"；EngineStartRequest.Locked 時引擎設）。指令列看到它就不准
+// --home、不准連到別的家、不准以家長身分下指令；引擎的權限檢查看到它，出錯一律擋。
+const EnvParentalLocked = "EVERGENIE_PARENTAL_LOCKED"
+
+// ParentalReadableDirs 是家長鎖上時秘書能讀的家最上層資料夾（DEV-182），另外加附件資料夾（SharesDir）。其他最上層的
+// 東西（home.toml 與它的備份、settings、secrets、runtime、任何 .bak-…）都不能讀。核心判斷能讀、能分享的檔與引擎的讀檔名單共用這一份。
+func ParentalReadableDirs() []string { return []string{"vault", "personas", "packages", "media"} }
+
+// ParentalDeniedNames 是可讀範圍裡仍然不能讀的檔名（DEV-182）：看起來像密鑰、金鑰、備份的。路徑裡任何一段符合就不行，
+// 比對不分大小寫（ParentalDeniedName）。核心與引擎共用。
+func ParentalDeniedNames() []string {
+	return []string{".env*", "*.key", "*.pem", "*.p12", "*.bak-*", "id_*"}
+}
+
+// ParentalDeniedName：一段檔名（或資料夾名）符合 ParentalDeniedNames 的任一個。
+func ParentalDeniedName(name string) bool {
+	name = strings.ToLower(name)
+	for _, p := range ParentalDeniedNames() {
+		if ok, _ := filepath.Match(p, name); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// ParentalDeniedPath：rel（相對可讀資料夾的路徑）裡有一段符合 ParentalDeniedName。
+func ParentalDeniedPath(rel string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if seg != "" && ParentalDeniedName(seg) {
+			return true
+		}
+	}
+	return false
+}
+
 // DownloadFixedDir 是下載版的「固定位置」資料夾名（DEV-155）：每一版發行檔的 fixed/、程式資料夾的 <app>/fixed/。
 // 放要一直待在同一個路徑、內容沒變就不能換的檔；核心升級時把新版的放過去（system 卡 UPD-15），引擎從這裡找它附帶的程式。
 // 核心與引擎（另一個 Go 模組，只 import sdk）都用這個名字，不自己寫字串。

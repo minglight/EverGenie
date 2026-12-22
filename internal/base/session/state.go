@@ -522,10 +522,23 @@ func (m *Module) prepareOpen(ctx context.Context, spec OpenSpec, force bool) (*l
 	if cwd == "" {
 		cwd = m.workdir()
 	}
+	parental := m.parental.Get(m.home)
+	if parental.Locked {
+		// 家長鎖：一律開在家本身（不用 [sessions] workdir，也不用看板或指令指定的資料夾）。別的資料夾會載入那裡的專案設定
+		// （放行規則、自動執行的設定），等於繞過鎖；秘書能讀的範圍也只到家（引擎套件的說明卡）。
+		cwd = m.home
+	}
 	remote, _ := table["remote_access"].(bool)
 	remote = remote && (req.Kind == sdk.SessionKindResident || (req.Kind == sdk.SessionKindWork && task != nil))
 	config, _ := table["engine_config"].(map[string]any)
 	start := &sdk.EngineStartRequest{Name: req.Name, Agent: req.Agent, Cwd: cwd, Account: account, EngineConfig: config, PermissionLevel: m.permissionLevel(req.Agent), Model: text(r.Fields, "model"), Effort: text(r.Fields, "effort"), Instructions: instructions, RemoteAccess: remote, FirstMessage: req.FirstMessage, HostEndpoint: platform.RuntimeDir(m.home, "sockets", "api.sock")}
+	// 家長鎖（DEV-182）：鎖上時引擎只放行名單上的動作，不管權限等級、不套核准過的規則；開的時候讀，改了要重開對話才算。
+	if p := parental; p.Locked {
+		start.Locked, start.Web = true, p.Web // 上網與網站名單只在鎖上時帶（沒鎖照權限等級，不另限）
+		if p.Web {
+			start.WebDomains = p.WebDomains
+		}
+	}
 	if remote {
 		start.RemoteAccessName = remoteAccessName(m.remotePerson(ctx, req.Agent, person), m.config.Label())
 		if task != nil {

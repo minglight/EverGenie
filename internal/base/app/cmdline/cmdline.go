@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -17,6 +18,9 @@ import (
 
 // DefaultBy 是沒有 $EVERGENIE_AGENT 時的操作者身分（人在 shell 下指令）。
 const DefaultBy = "owner(cli)"
+
+// lockedBy 是家長鎖上的對話沒有 $EVERGENIE_AGENT 時的身分：不是主人、不是 system（核心照秘書擋）。
+const lockedBy = "locked-session"
 
 // IO 是指令的標準輸入輸出。
 type IO struct {
@@ -107,6 +111,60 @@ func OtherHome() (string, bool) {
 	return filepath.Clean(home), true
 }
 
+// ParentDelegate：秘書對另一個家下指令（OtherHome），而那個家的 [parental] manager_homes 列了這位秘書自己的家
+// （她帶的 $EVERGENIE_API_SOCKET 就是那個家長家的 socket）、manager_agents 沒寫或列了她的職位時回 true：
+// 這次以家長身分（owner(cli)）下指令（DEV-182，CLI-5）。孩子家自己的秘書 socket 是孩子的家，不會命中；沒列的家、
+// 沒列的職位照舊用秘書身分；家長鎖上的對話（ParentalLocked）一律不算。
+func ParentDelegate() bool {
+	target, other := OtherHome()
+	agent := sdk.Getenv("EVERGENIE_AGENT")
+	if !other || agent == "" || ParentalLocked() {
+		return false
+	}
+	h, err := platform.LoadHome(target)
+	if err != nil || !h.Parental.ManagerAgent(agent) {
+		return false
+	}
+	sock := sdk.Getenv("EVERGENIE_API_SOCKET")
+	for _, m := range h.Parental.ManagerHomes {
+		if mh := platform.ExpandHome(m); mh != "" && samePath(sock, homeSocket(mh)) {
+			return true
+		}
+	}
+	return false
+}
+
+// ParentalLocked：這次指令是家長鎖上的秘書對話下的（$EVERGENIE_PARENTAL_LOCKED=1，引擎開鎖上的對話時設，秘書改不了）。
+// 這時不准 --home、不准連到別的家、不算家長（CLI-5）。
+func ParentalLocked() bool { return sdk.Getenv(sdk.EnvParentalLocked) == "1" }
+
+// ParentalLockedOtherHome 是鎖上的對話想連到別的家時的錯誤訊息。
+const ParentalLockedOtherHome = "這個對話在家長鎖上的家裡，只能用自己的家：不能用 --home 或連到別的家。"
+
+// ParentalLockedFile 是鎖上的對話用讀檔旗標讀家外面的檔時的錯誤訊息。
+const ParentalLockedFile = "這個對話在家長鎖上的家裡，讀檔的旗標只能讀這個家裡的檔（或用 - 從標準輸入讀）：%s"
+
+// CheckLocalFile 在指令讀本機檔之前呼叫（--file、--body-file、--card…，CLI-5）：沒鎖上不管；家長鎖上的對話只准 `-`
+// （標準輸入）或照連結解開後在家裡、不在密鑰／settings／暫存底下的檔（platform.ParentalReadable，跟分享檔案同一條）。
+// 路徑先把 `~` 換成家目錄、不是完整路徑就接在目前資料夾後面再比；不知道是哪個家也不准。
+func CheckLocalFile(file string) error {
+	if !ParentalLocked() || file == "-" {
+		return nil
+	}
+	p := platform.ExpandTilde(file)
+	if !filepath.IsAbs(p) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return fmt.Errorf(ParentalLockedFile, file)
+		}
+		p = filepath.Join(wd, p)
+	}
+	if !platform.ParentalReadable(p, sdk.Getenv("EVERGENIE_HOME")) {
+		return fmt.Errorf(ParentalLockedFile, file)
+	}
+	return nil
+}
+
 // Dial 依環境變數連 API；找不到 socket 的線索時回 nil（Run 會在需要連線時印白話訊息）。
 func Dial() *sdk.Client {
 	if p := SocketPath(); p != "" {
@@ -120,7 +178,16 @@ func Dial() *sdk.Client {
 // 錯誤訊息直接顯示 API 回的白話 message，沒有堆疊（CLI-1）。
 func Run(ctx context.Context, args []string, client *sdk.Client, stdio IO, cmds map[string]Command, footer string) int {
 	e := &Env{Ctx: ctx, Client: client, By: sdk.Getenv("EVERGENIE_AGENT"), In: stdio.In, Out: stdio.Out, Err: stdio.Err}
-	if e.By == "" {
+	if ParentalLocked() {
+		// 家長鎖上的對話（CLI-5）：只連自己的家，身分一定是秘書（沒有職位也不當主人）。
+		if _, other := OtherHome(); other {
+			fmt.Fprintln(e.Err, ParentalLockedOtherHome)
+			return 1
+		}
+		if e.By == "" {
+			e.By = lockedBy
+		}
+	} else if e.By == "" || ParentDelegate() {
 		e.By = DefaultBy
 	}
 	if e.In == nil {

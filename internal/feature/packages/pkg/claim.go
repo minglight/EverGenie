@@ -322,6 +322,15 @@ func (m *Module) handleClaimAnswer(ctx context.Context, payload map[string]any) 
 		m.warn("認領職位的通知被非主人回答，不動作")
 		return nil
 	}
+	// 家長鎖上（DEV-182，PLT-30）：看板上回答通知的可能是孩子，認領職位（改哪個角色負責）要家長在自己的家做。
+	// 不動作、留在「問過了」，記一行 log（看板那層 notify.answer 已先回 403，這裡是第二道）。
+	m.mu.Lock()
+	home := m.home
+	m.mu.Unlock()
+	if p := m.parental.Get(home); p.Locked {
+		m.warn("這個家由" + p.ManagerName() + "管理：認領職位的通知被回答，家長鎖上，不動作")
+		return nil
+	}
 	sync, claim := m.claimHosts()
 	if sync == nil || claim == nil {
 		return nil

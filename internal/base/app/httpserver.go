@@ -27,6 +27,8 @@ type HTTPServer struct {
 	server *http.Server
 	ln     net.Listener
 	done   chan struct{}
+
+	parental platform.ParentalWatch // 家長鎖（parental.go）：每個請求看 home.toml 鎖了沒
 }
 
 // HTTPDeps：Clock 可以是 nil（用系統時鐘）；測試用假時鐘。
@@ -141,8 +143,8 @@ func (s *HTTPServer) Handler() http.Handler {
 	return mux
 }
 
-// mux 把 mounts 掛到同一個 http.ServeMux，加上 "/" 的找不到處理。呼叫時要持有 s.mu。
-func (s *HTTPServer) mux() (*http.ServeMux, error) {
+// mux 把 mounts 掛到同一個 http.ServeMux，加上 "/" 的找不到處理，外面包家長鎖那一層（parental.go）。呼叫時要持有 s.mu。
+func (s *HTTPServer) mux() (http.Handler, error) {
 	mux := http.NewServeMux()
 	for _, mt := range s.mounts {
 		if err := sdk.MountMethods(mux, mt.Service, mt.Impl, mt.Methods); err != nil {
@@ -150,7 +152,7 @@ func (s *HTTPServer) mux() (*http.ServeMux, error) {
 		}
 	}
 	mux.Handle("/", sdk.NotFoundHandler())
-	return mux, nil
+	return s.parentalGate(mux), nil
 }
 
 // listenUnix 換掉殘留的 socket 檔，只在本機 socket 上監聽（不是 socket 的檔案不動）。

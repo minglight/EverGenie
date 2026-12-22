@@ -8,7 +8,9 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { ActionButton } from "../../components/ActionButton";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { PageTabs } from "../../components/PageTabs";
+import { ParentalNotice } from "../../components/ParentalNotice";
 import { LoadingBlock, NotFoundBlock } from "../../components/StateViews";
+import { useParental } from "../../data/parental";
 import { t } from "../../i18n/zh-TW";
 import { useIsDesktop } from "../../lib/media";
 import { reasonOf } from "../../lib/reason";
@@ -45,6 +47,8 @@ export function PersonaPage() {
   const query = useQuery(personaQuery(slug));
   const pages = useSlotPages(SLOT_PERSONA_TAB);
   const navigate = useNavigate();
+  // 家長鎖上（DEV-182）：頂端一行說明；介紹只看內文、看擔任哪個職位，不能換、不能匯出。
+  const parental = useParental();
   const setItem = useCallback(
     (id: string) =>
       void navigate({
@@ -130,8 +134,8 @@ export function PersonaPage() {
         ) : current === INTRO_TAB ? (
           <div key={slug} className="flex flex-col gap-4" data-testid="persona-tab-intro">
             <PersonaIntro card={card} body={query.data.body ?? ""} onDirty={setDirty} />
-            <PersonaSeats card={card} />
-            <ExportOne card={card} />
+            <PersonaSeats card={card} locked={parental.locked} />
+            {parental.locked ? null : <ExportOne card={card} />}
           </div>
         ) : page ? (
           <div data-testid="persona-tab" data-tab={page.id}>
@@ -148,6 +152,7 @@ export function PersonaPage() {
   }
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pt-3 pb-7">
+      {parental.locked ? <ParentalNotice manager={parental.manager} /> : null}
       {content}
       <ConfirmDialog
         open={blocker.status === "blocked"}
@@ -170,7 +175,7 @@ export function PersonaPage() {
  * （跟「職位與秘書」同一個 API），原本擔任那個職位的角色就空出來。設計中、被蓋住、暫時不能指派的卡不給選（D-31）。
  * 職位寫名字（職責第一段，WEB-107），不寫 id。
  */
-function PersonaSeats({ card }: { card: PersonaCard }) {
+function PersonaSeats({ card, locked }: { card: PersonaCard; locked: boolean }) {
   const client = useQueryClient();
   const agents = useQuery(agentSettingsQuery).data?.agents;
   const slug = card.slug ?? "";
@@ -212,7 +217,7 @@ function PersonaSeats({ card }: { card: PersonaCard }) {
             : t("settings.personas.card.noSeat")}
         </p>
       </div>
-      {canAssign ? (
+      {locked ? null : canAssign ? (
         <>
           <Field label={t("settings.personas.seat.pick")} hint={t("settings.personas.seat.hint")}>
             {(control) => (

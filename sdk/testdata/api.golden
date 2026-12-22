@@ -555,6 +555,7 @@ EngineStartRequest.EngineConfig map[string]interface {} engine_config,omitempty
 EngineStartRequest.FirstMessage string first_message,omitempty
 EngineStartRequest.HostEndpoint string host_endpoint,omitempty
 EngineStartRequest.Instructions string instructions,omitempty
+EngineStartRequest.Locked bool locked,omitempty
 EngineStartRequest.Model string model,omitempty
 EngineStartRequest.Name string name,omitempty
 EngineStartRequest.PermissionLevel sdk.PermissionLevel permission_level,omitempty
@@ -562,6 +563,8 @@ EngineStartRequest.RemoteAccess bool remote_access
 EngineStartRequest.RemoteAccessName string remote_access_name,omitempty
 EngineStartRequest.ResumeSessionID string resume_session_id,omitempty
 EngineStartRequest.Rules []sdk.PolicyRule rules,omitempty
+EngineStartRequest.Web bool web,omitempty
+EngineStartRequest.WebDomains []string web_domains,omitempty
 EngineStartResponse struct
 EngineStartResponse.Attach string attach,omitempty
 EngineStartResponse.Effort string effort,omitempty
@@ -788,6 +791,9 @@ HomeBackupSection.ID string id,omitempty
 HomeBackupSection.Label string label,omitempty
 HomeEnv string
 HomeMode string
+HomeParental struct
+HomeParental.Locked bool locked
+HomeParental.Manager string manager,omitempty
 HomeRestoreResult struct
 HomeRestoreResult.At time.Time at
 HomeRestoreResult.BackupCreatedAt time.Time backup_created_at
@@ -1275,6 +1281,7 @@ PackagePreviewResponse.Version string version,omitempty
 PackagePreviewResponse.Warnings []string warnings,omitempty
 PackagePreviewResponse.Writes []string writes,omitempty
 PackageReloadRequest struct
+PackageReloadRequest.By *sdk.Actor by,omitempty
 PackageReloadRequest.ID string id,omitempty
 PackageReloadResponse struct
 PackageReloadResponse.Packages []sdk.Package packages,omitempty
@@ -1540,6 +1547,7 @@ PersonasSetStyleResponse.CustomExists bool custom_exists
 PersonasSetStyleResponse.Level string level,omitempty
 PersonasSetStyleResponse.Text string text,omitempty
 PersonasTestRequest struct
+PersonasTestRequest.By *sdk.Actor by,omitempty
 PersonasTestRequest.Card string card,omitempty
 PersonasTestRequest.Model string model,omitempty
 PersonasTestRequest.Only []string only,omitempty
@@ -2111,6 +2119,7 @@ SystemGetModeResponse.Env sdk.HomeEnv env,omitempty
 SystemGetModeResponse.Label string label,omitempty
 SystemGetModeResponse.Machine string machine,omitempty
 SystemGetModeResponse.Mode sdk.HomeMode mode,omitempty
+SystemGetModeResponse.Parental *sdk.HomeParental parental,omitempty
 SystemGetModeResponse.PublicURL string public_url,omitempty
 SystemGetModeResponse.UserName string user_name,omitempty
 SystemGetModeResponse.Version string version,omitempty
@@ -2706,8 +2715,10 @@ enum.EngineEventTypeTurnFailed turn_failed
 enum.EngineEventTypeTurnStarted turn_started
 enum.EngineNoPlatformMessage AI 平台沒有附說明
 enum.EnvBundledPersonas EVERGENIE_BUNDLED_PERSONAS
+enum.EnvCoreBin EVERGENIE_CORE_BIN
 enum.EnvMedia EVERGENIE_MEDIA
 enum.EnvOfficialPersonas EVERGENIE_OFFICIAL_PERSONAS
+enum.EnvParentalLocked EVERGENIE_PARENTAL_LOCKED
 enum.EnvPrefix EVERGENIE_
 enum.EnvState EVERGENIE_STATE
 enum.EnvelopeKindAnswer answer

@@ -732,6 +732,13 @@ func (m *Module) checkAction(ctx context.Context, name string, class sdk.ActionC
 	if verdict == sdk.ActionVerdictDeny && m.log != nil {
 		m.log.Info("委派動作未獲授權", "session", name, "from", t.From, "class", class, "tool", tool)
 	}
+	// 家長鎖（DEV-182）：鎖上的家，秘書不管誰叫的都不能改設定（權限、帳號、家的設定、核准申請…）；引擎那層之外的保險。
+	if p := m.parental.Get(m.home); p.Locked && class == sdk.ActionClassSettings {
+		verdict, reason = sdk.ActionVerdictDeny, platform.ParentalMessage(p)
+		if m.log != nil {
+			m.log.Info("家長鎖上，擋下改設定的動作", "session", name, "tool", tool)
+		}
+	}
 	// 擋下與改成問主人的都記下來（evergenie trust denied、Q7 的權限申請引用它）。
 	if (verdict == sdk.ActionVerdictDeny || verdict == sdk.ActionVerdictAsk) && m.home != "" {
 		d := sdk.DeniedAction{At: m.d.Clock.Now(), Session: name, Agent: sess.Agent, From: t.From, Origin: t.Origin, Class: class, Tool: tool, Verdict: verdict, Reason: reason}

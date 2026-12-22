@@ -303,6 +303,7 @@ type PackageUninstallResponse struct {
 
 type PackageReloadRequest struct {
 	ID string `json:"id,omitempty"` // 空表示全部
+	By *Actor `json:"by,omitempty"`
 }
 
 type PackageReloadResponse struct {

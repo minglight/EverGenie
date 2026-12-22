@@ -108,6 +108,12 @@ Status: DRAFT — 設計 2026-10-23（P0-S5），pending author review. 共通�
 | `update.core` | string | 否 | （執行檔所在的 repo） | EverGenie 程式（git repo，或下載版的程式資料夾，DEV-155）的位置，`~` 會展開；沒找到程式就顯示「這台不是用安裝程式裝的，沒辦法自動升級」 |
 | `update.source` | string | 否 | （編進執行檔的，現在是空的） | 下載版（沒有 git 的程式資料夾，DEV-155）找新版的版本清單 `manifest.json` 的網址，照下載來源的規則（platform 卡 PLT-25）：`https://<主機>…`；`http://` 只收本機（`127.0.0.1`、`localhost`、`[::1]`，測試用）；測試也可以用 `file:///…`；沒寫用 `scripts/dist.sh --source` 編進執行檔的。寫錯回 `Invalid`（`update.source`）。原始碼版不看它 |
 | `upgrade.channel` | enum | 否 | `stable` | `stable`、`nightly` |
+| `parental.locked` | bool | 否 | `false` | 家長鎖（DEV-182，platform PLT-30、board WEB-203、engine-claude ECL-72）：`true`＝孩子在看板上只能聊天、記待辦、做習慣，改秘書能做什麼的方法看板與核心都回 403；秘書的對話只能用固定的名單。看板與核心每個請求重讀，秘書的對話要重開才換。主人怎麼用：`evergenie docs show guides/parental-lock.md` |
+| `parental.web` | bool | 否 | `false` | 鎖上時秘書可不可以上網（engine-claude ECL-72）：`false`＝搜尋、讀網頁都不行；`true`＝可以（主題靠秘書的規則，程式不判斷）。沒鎖時不看 |
+| `parental.manager_homes` | list of string | 否 | `[]` | 家長自己的家（資料夾完整路徑，可寫 `~/…`）：那個家的秘書在同一台電腦上對這個家下指令（`EVERGENIE_HOME` 指到這裡）時，指令列把她當成家長（`owner(cli)`，app CLI-5），家長跟自己的秘書說一句就能改孩子的家。這個家自己的秘書、這個家鎖上的對話永遠不算。不是完整路徑回 `Invalid`（`parental.manager_homes`，說第幾項） |
+| `parental.manager_agents` | list of string | 否 | `[]` | 選填：`manager_homes` 那些家裡哪些職位算家長（職位 id，例 `life`）；沒寫＝那些家的任何秘書都算。不是職位 id 格式（小寫英文開頭，後面小寫英數字與 `-`）、重複、或沒寫 `manager_homes` 回 `Invalid`（`parental.manager_agents`） |
+| `parental.web_domains` | list of string | 否 | `[]` | `web = true` 時只准讀這些網站、搜尋關掉；空＝不限網站。一項一個網域（例 `kids.example.org`），轉小寫、去前後空白；子網域另外列；不收 `http://`、路徑、萬用字元、空白、只有一段的名字、重複，錯了回 `Invalid`（`parental.web_domains`，訊息說第幾項）。有寫但 `web` 沒開也回 `Invalid` |
+| `parental.manager` | string | 否 | `家長` | 被擋時寫「這個家由〈這個〉管理」；前後空白拿掉、最多 20 個字、不能換行，不合格回 `Invalid`（`parental.manager`） |
 
 ### 家的標籤
 `<owner>-<machine>`，`env = "dev"` 時加 `@dev`（例 `amy-home`、`amy-home@dev`）；`platform.Home.Label()`。用在：常駐秘書的遠端存取名稱 `<角色名>-<標籤>`（工作 session 再接 `-<單號>`）、看板標題旁的標籤（`system.get_mode` 回 `env`、`label`）。

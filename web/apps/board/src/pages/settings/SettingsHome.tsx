@@ -1,9 +1,11 @@
 import { cn } from "@evergenie/ui";
 import { Link, Navigate } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
+import { ParentalNotice } from "../../components/ParentalNotice";
+import { useParental } from "../../data/parental";
 import { type TextKey, t } from "../../i18n/zh-TW";
 import { useIsDesktop } from "../../lib/media";
-import { settingsCategories, tabLabel, useTucked } from "./SettingsLayout";
+import { tabLabel, useTucked, visibleSettingsCategories } from "./SettingsLayout";
 
 const rowCls = cn(
   "flex min-h-[52px] items-center justify-between gap-3 px-4 text-[15px] font-medium text-fg",
@@ -38,13 +40,15 @@ function Group({ label, children }: { label: TextKey; children: React.ReactNode 
 export function SettingsHome() {
   const desktop = useIsDesktop();
   const tucked = useTucked();
+  const parental = useParental();
   if (desktop) return <Navigate to="/settings/notify" replace />;
   return (
     <div
       data-testid="settings-home"
       className="mx-auto flex max-w-[640px] flex-col gap-5 px-4 pt-1 pb-8"
     >
-      {settingsCategories.map((cat) => (
+      {parental.locked ? <ParentalNotice manager={parental.manager} /> : null}
+      {visibleSettingsCategories(parental.locked).map((cat) => (
         <Group key={cat.label} label={cat.label}>
           {cat.tabs.map((id) => (
             <Row key={id} to={`/settings/${id}`} label={t(tabLabel[id])} />

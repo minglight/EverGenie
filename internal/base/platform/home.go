@@ -123,6 +123,9 @@ type Home struct {
 	Tasks struct {
 		KeepReviewOpen bool `toml:"keep_review_open"`
 	} `toml:"tasks"`
+	// Parental 是家長鎖（[parental]，DEV-182）：家長替孩子建的家鎖上後，看板與秘書都改不了「秘書能做什麼」，
+	// 只有在這台電腦上直接下指令（owner(cli)）才改得動。沒有這段＝沒鎖（跟以前一樣）。見 parental.go。
+	Parental Parental `toml:"parental"`
 	// Admin 是建角色包的設定：核心只讀 public_personas（`personas pack build` 只收這些人的卡、頭像、公開版衣櫃、目錄卡，REQ-283；
 	// 沒寫＝不建角色包，也表示這個家不是角色包的來源、會去同步別人發的包）。其他欄位（repo、dev_home、release_state）
 	// 是 admin 套件自己讀的，核心不認得（2026-10-31 搬出核心，GOAL-2）。
@@ -400,6 +403,9 @@ func (h *Home) validate() error {
 		return err
 	}
 	if err := h.validateWeb(); err != nil {
+		return err
+	}
+	if err := h.Parental.validate(); err != nil {
 		return err
 	}
 

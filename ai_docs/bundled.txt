@@ -14,3 +14,4 @@ schemas/persona.md            # 角色卡的格式（套件帶自己的角色時
 schemas/job.md                # 排程的格式（套件帶排程樣板 [[contributes.job]] 時照這份寫）
 schemas/note.md               # 全家共用的主題筆記：放哪、檔頭、每行留名、分類、索引、誰能寫
 guides/billing-and-accounts.md  # 費用與帳號：要不要錢、額度用完、要重新登入、帳單有問題時怎麼跟主人說
+guides/parental-lock.md      # 家長鎖：給小朋友的家怎麼鎖、鎖了秘書能做什麼、家長怎麼改秘書

@@ -83,7 +83,7 @@ func supervised(t *testing.T) (*Module, *fake.Engine, *platform.FakeClock, *int,
 			t.Error("wrong executable")
 		}
 		joined := strings.Join(env, "\n")
-		for _, key := range []string{"EVERGENIE_HOME=", "EVERGENIE_API_SOCKET=", "EVERGENIE_ENGINE_SOCKET="} {
+		for _, key := range []string{"EVERGENIE_HOME=", "EVERGENIE_API_SOCKET=", "EVERGENIE_ENGINE_SOCKET=", "EVERGENIE_CORE_BIN="} {
 			if !strings.Contains(joined, key) {
 				t.Error("missing environment", key)
 			}
@@ -592,5 +592,32 @@ func TestEnvironmentCarriesLayout(t *testing.T) {
 		if seen[name] != 1 {
 			t.Errorf("%s 出現 %d 次", name, seen[name])
 		}
+	}
+}
+
+// TestEnvironmentCarriesCoreBin（DEV-182，ENG-21）：引擎行程拿到這個核心自己的執行檔（外面帶進來的同名變數換掉），
+// 引擎開對話時放 PATH 最前面；拿不到就不帶。
+func TestEnvironmentCarriesCoreBin(t *testing.T) {
+	t.Setenv("EVERGENIE_CORE_BIN", "/somewhere/old/evergenie")
+	old := coreExecutable
+	t.Cleanup(func() { coreExecutable = old })
+	m := New(Deps{})
+	m.SetHome(t.TempDir())
+	count := func(env []string) (n int, value string) {
+		for _, v := range env {
+			if name, val, _ := strings.Cut(v, "="); name == "EVERGENIE_CORE_BIN" {
+				n++
+				value = val
+			}
+		}
+		return
+	}
+	coreExecutable = func() string { return "/opt/core/evergenie" }
+	if n, v := count(m.environment("/e.sock")); n != 1 || v != "/opt/core/evergenie" {
+		t.Fatalf("要帶核心自己的執行檔一次：%d %q", n, v)
+	}
+	coreExecutable = func() string { return "" }
+	if n, _ := count(m.environment("/e.sock")); n != 0 {
+		t.Fatal("拿不到就不帶（也不留外面帶進來的）")
 	}
 }

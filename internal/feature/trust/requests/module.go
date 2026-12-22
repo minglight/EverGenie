@@ -60,6 +60,7 @@ type Module struct {
 	d          Deps
 	mu         sync.Mutex
 	home       string
+	parental   platform.ParentalWatch // 家長鎖（DEV-182）：鎖上時從通知按核准／拒絕不動作（handleAnswer）
 	loc        *time.Location
 	log        *slog.Logger
 	registered bool

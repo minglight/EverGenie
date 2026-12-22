@@ -446,6 +446,9 @@ func dataAdd(e *cmdline.Env, args []string) error {
 	}
 	body := ""
 	if p := o.vals["body-file"]; p != "" {
+		if err := cmdline.CheckLocalFile(p); err != nil {
+			return err
+		}
 		b, err := os.ReadFile(p)
 		if err != nil {
 			return fmt.Errorf("讀不了 --body-file 指的檔案：%s", p)

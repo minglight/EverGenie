@@ -59,6 +59,7 @@ type Module struct {
 	mu         sync.Mutex
 	notesMu    sync.Mutex                          // 主題筆記的寫入與索引重產一次一件（notes.go）
 	core       func() string                       // EverGenie repo 在哪（SetCoreFinder）；nil＝不知道
+	parental   platform.ParentalWatch              // 家長鎖（DEV-182）：鎖上時秘書指令最後加家長規則（ParentalRule）
 	appends    func(agentID string) []PromptAppend // 套件補充（SetPromptAppends）；nil＝沒有
 	duties     func(ref string) (string, bool)     // 官方職責（SetOfficialDuties）；nil＝讀不到
 	src        PersonaSource                       // 名冊讀角色的唯一入口（SetPersonaSource；角色庫是業務模組 feature/agents/persona，由 registry 注入）

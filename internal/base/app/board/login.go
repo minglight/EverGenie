@@ -758,6 +758,9 @@ func (m *Module) serveAuth(w http.ResponseWriter, r *http.Request) {
 		writeStatusError(w, http.StatusUnauthorized, loginNeeded)
 		return
 	}
+	if m.parentalAuthBlocked(w, name) {
+		return
+	}
 	var serr error
 	switch name {
 	case "set_password":

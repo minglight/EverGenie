@@ -194,14 +194,27 @@ func startProcess(ctx context.Context, path string, env []string) (*process, err
 func (m *Module) environment(socket string) []string {
 	layout := platform.LayoutFor(m.home)
 	own := append([]string{"EVERGENIE_HOME=" + m.home, "EVERGENIE_API_SOCKET=" + layout.Runtime("sockets", "api.sock"), "EVERGENIE_ENGINE_SOCKET=" + socket}, layout.Env()...)
+	// 這個核心自己的執行檔（sdk.EnvCoreBin）：引擎開對話時放 PATH 最前面，秘書下的 evergenie 就是這個核心（ENG 說明卡）。
+	if exe := coreExecutable(); exe != "" {
+		own = append(own, sdk.EnvCoreBin+"="+exe)
+	}
 	env := []string{}
-	strip := sdk.EnvPrefixes(append([]string{"EVERGENIE_STATE=", "EVERGENIE_MEDIA=", "EVERGENIE_OFFICIAL_PERSONAS=", "EVERGENIE_BUNDLED_PERSONAS="}, own...)...) // 第 1 版沒有佈局變數，外面帶進來的也要拿掉；改名前的舊名一起拿掉
+	strip := sdk.EnvPrefixes(append([]string{"EVERGENIE_STATE=", "EVERGENIE_MEDIA=", "EVERGENIE_OFFICIAL_PERSONAS=", "EVERGENIE_BUNDLED_PERSONAS=", sdk.EnvCoreBin + "="}, own...)...) // 第 1 版沒有佈局變數，外面帶進來的也要拿掉；改名前的舊名一起拿掉
 	for _, v := range os.Environ() {
 		if !ownsEnv(strip, v) {
 			env = append(env, v)
 		}
 	}
 	return append(env, own...)
+}
+
+// coreExecutable 是正在跑的核心執行檔（os.Executable）；拿不到回空字串（引擎那邊：沒鎖照舊用 PATH，鎖上不開對話）。
+var coreExecutable = func() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return exe
 }
 
 // ownsEnv：v（NAME=值）的名字是不是 own 裡已經有的。

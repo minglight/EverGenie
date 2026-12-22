@@ -288,16 +288,27 @@ type engEnv struct {
 	host   *fakeHost
 	e      *Engine
 	ids    int
+	// coreBin 是假的核心執行檔（<暫存>/core/evergenie），環境帶 EVERGENIE_CORE_BIN 指到它；environ 是引擎看到的環境（測試可改）。
+	coreBin string
+	environ []string
 }
 
 func newEngEnv(t *testing.T) *engEnv {
 	t.Helper()
 	v := &engEnv{t: t, home: t.TempDir(), cfgDir: t.TempDir(), clock: newFakeClock(), host: &fakeHost{}}
 	v.tmux = newFakeTmux(v.clock)
+	v.coreBin = filepath.Join(t.TempDir(), "core", sdk.ProductName)
+	if err := os.MkdirAll(filepath.Dir(v.coreBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(v.coreBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	v.environ = append(append([]string(nil), hostEnviron...), sdk.EnvCoreBin+"="+v.coreBin)
 	v.e = NewEngine(EngineDeps{
 		Home: v.home, HookBin: "/opt/hg/evergenie-engine-claude", APISocket: filepath.Join(v.home, "runtime", "sockets", "api.sock"),
 		Tmux: v.tmux, Host: v.host, Now: v.clock.Now, Sleeper: v.clock.Sleep,
-		Environ: func() []string { return append([]string(nil), hostEnviron...) },
+		Environ: func() []string { return append([]string(nil), v.environ...) },
 		NewID: func() string {
 			v.ids++
 			return "00000000-0000-4000-8000-00000000000" + string(rune('0'+v.ids))

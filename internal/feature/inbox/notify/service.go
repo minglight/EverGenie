@@ -193,6 +193,28 @@ func cleanLink(n Notice) error {
 	return nil
 }
 
+// parentalLinks：家長鎖上（platform PLT-30，DEV-182）而發通知的不是主人、也不是 system 時（沒寫是誰也算秘書），
+// 通知的網址（url）與圖片（image）只收站內路徑（/ 開頭，含 /share/ 的附件）：外部網址點下去就繞過了上網的網站名單
+// （NTF-12 同一類）。不合格回 403＋家長訊息。只在 API 入口（秘書下的 notify）查；核心模組自己發的不經這裡。
+func (m *Module) parentalLinks(who, url, image string) error {
+	if platform.IsOwnerOrSystem(who) || (url == "" && image == "") {
+		return nil
+	}
+	m.mu.Lock()
+	home := m.home
+	m.mu.Unlock()
+	p := m.parental.Get(home)
+	if !p.Locked {
+		return nil
+	}
+	for _, u := range []string{url, image} {
+		if u = strings.TrimSpace(u); u != "" && !siteLocalPath(u) {
+			return platform.Forbidden("這個家由" + p.ManagerName() + "管理：秘書的通知只能連到看板裡的頁面或分享的檔案（/ 開頭），不能連外部網址。")
+		}
+	}
+	return nil
+}
+
 func siteLocalPath(u string) bool {
 	if !strings.HasPrefix(u, "/") || strings.ContainsAny(u, " \t\r\n\\") {
 		return false
@@ -373,6 +395,13 @@ const maxShareBytes = 25 << 20
 // Share copies a file into runtime/share so the board can serve it at /share/<name>.
 // The file is read outside m.mu; only the ready check and the write hold the lock.
 func (m *Module) Share(ctx context.Context, path string) (Attachment, error) {
+	return m.ShareAs(ctx, path, "system")
+}
+
+// ShareAs 同 Share，agent 是分享的人。家長鎖上（platform PLT-30）而分享的不是主人、也不是 system 時（沒寫是誰也算秘書，
+// 最嚴），只收 platform.ParentalReadable 的檔案：照連結解開後在家裡（含附件資料夾），家的密鑰、settings、暫存不收
+// （DEV-182，NTF 說明卡）。分享出去的檔案孩子在看板上看得到，不能讓秘書把家以外的檔案搬進來。
+func (m *Module) ShareAs(ctx context.Context, path, agent string) (Attachment, error) {
 	m.mu.Lock()
 	err := m.ready(ctx)
 	home := m.home
@@ -384,6 +413,11 @@ func (m *Module) Share(ctx context.Context, path string) (Attachment, error) {
 	m.mu.Unlock()
 	if err != nil {
 		return nil, err
+	}
+	if !platform.IsOwnerOrSystem(agent) {
+		if p := m.parental.Get(home); p.Locked && !platform.ParentalReadable(path, home) {
+			return nil, platform.Forbidden("這個家由" + p.ManagerName() + "管理：秘書只能分享這個家裡的檔案。")
+		}
 	}
 	data, err := readShareable(path, home, secrets)
 	if err != nil {

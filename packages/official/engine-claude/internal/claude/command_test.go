@@ -226,11 +226,30 @@ func TestDeliverEscapesLeadingSlash(t *testing.T) {
 	if r, err := v.e.Deliver(context.Background(), &sdk.EngineDeliverRequest{Session: "health", Text: text}); err != nil || !r.Delivered {
 		t.Fatalf("要送出：%+v %v", r, err)
 	}
-	if got := v.tmux.callsOf("paste"); len(got) != 1 || got[0].Arg != " "+text {
-		t.Fatalf("開頭的 / 前面要補空白：%+v", got)
+	if got := v.tmux.callsOf("paste"); len(got) != 1 || got[0].Arg != "／clear 這個指令是做什麼的？" {
+		t.Fatalf("開頭的 / 要換成全形：%+v", got)
 	}
-	if safeLeading("看 /tmp") != "看 /tmp" {
-		t.Fatal("不是開頭的 / 不動")
+	// 平台送出前會去掉開頭的空白，補空白擋不住（2.1.355 實測）：先拿掉開頭的空白與換行再看第一個字。
+	for in, want := range map[string]string{
+		"/export x":      "／export x",
+		" /model sonnet": "／model sonnet",
+		"\n/permissions": "／permissions",
+		"\u3000\t /x":    "／x",
+		"\uFEFF/x":       "／x",
+		"!x":             "！x",
+		"#x":             "＃x",
+		"  你好":           "你好",
+		"看 /tmp":         "看 /tmp",
+		"第 #1":           "第 #1",
+		"／已經是全形":         "／已經是全形",
+	} {
+		if got := safeLeading(in); got != want {
+			t.Errorf("safeLeading(%q) = %q，要 %q", in, got, want)
+		}
+	}
+	// 回答權限詢問、鎖上的對話也一樣（sendText）。
+	if got := v.e.sendText("health", "\r\n /permissions"); got != "／permissions" {
+		t.Errorf("sendText 要先清再換：%q", got)
 	}
 }
 

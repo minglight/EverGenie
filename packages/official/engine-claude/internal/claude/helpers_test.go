@@ -117,6 +117,8 @@ type hookEnv struct {
 	// moving：true 時 Sleep 會讓時鐘往前走（測重試的剩下時間與上限）；預設時鐘停在 fixedNow。
 	moving bool
 	now    time.Time
+	// env：蓋過或加上的環境變數（值空＝沒設）。
+	env map[string]string
 }
 
 func newHookEnv(t *testing.T) *hookEnv {
@@ -128,6 +130,9 @@ func (e *hookEnv) deps() HookDeps {
 	vars := map[string]string{
 		"EVERGENIE_HOME": e.home, "EVERGENIE_API_SOCKET": filepath.Join(e.home, "api.sock"), "EVERGENIE_SESSION": "code",
 		"HOME": "/Users/tester", "CLAUDE_CONFIG_DIR": "/Users/tester/.claude-acct",
+	}
+	for k, v := range e.env {
+		vars[k] = v
 	}
 	if !e.moving {
 		return HookDeps{Host: e.host, Getenv: func(k string) string { return vars[k] }, Now: func() time.Time { return fixedNow }, Sleep: func(time.Duration) {}}

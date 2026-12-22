@@ -129,7 +129,8 @@ func TestPhoneStatusLocalIsDecidedByServer(t *testing.T) {
 		if strings.Contains(name, "別台看板跨站") || strings.Contains(name, "別的網站") {
 			continue // 這兩種由跨站檢查另外處理
 		}
-		for _, body := range []string{`{"local":true}`, `{"LOCAL":true}`, `{"Local":true,"local":true}`} {
+		// 大小寫不同的重複 key（`{"Local":true,"local":true}`）整個回 400（duplicateJSONKeys，TestBoardRejectsDuplicateJSONKeys）。
+		for _, body := range []string{`{"local":true}`, `{"LOCAL":true}`} {
 			if local(phonePost(e.h, "/api/web/get_phone", body, loopback, headers...)) {
 				t.Errorf("%s／%s：不是本機卻被當成本機", name, body)
 			}

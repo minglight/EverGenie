@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Tmux 是引擎碰終端機的唯一介面（真的實作呼叫 `tmux -L <socket>`；測試用假的）。
@@ -251,7 +252,35 @@ func (t *ExecTmux) writeLaunchScript(env, argv []string) (string, error) {
 	return path, nil
 }
 
+// cleanPaste 是送進 tmux 的文字唯一的清理（ECL-73）：拿掉 C0 控制字元（保留 \n、\t；\r\n 與單獨的 \r 換成 \n）、
+// DEL、C1 控制字元與不是 UTF-8 的位元組。文字是用括號貼上（paste-buffer -p）送的，內容裡的 ESC[201~ 會提早結束貼上、
+// 後面變成真的按鍵（例：進 ! 模式跑殼指令，繞過權限名單與 check hook），所以所有家、所有貼上的路徑都先過這裡。
+func cleanPaste(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	var b strings.Builder
+	b.Grow(len(text))
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
+		i += size
+		switch {
+		case r == utf8.RuneError && size == 1:
+			continue // 不是 UTF-8（例：單獨的 0x9b，8 位元的 CSI）
+		case r == '\r':
+			b.WriteByte('\n')
+		case r == '\n' || r == '\t':
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// Paste 用括號貼上送文字；送之前一律 cleanPaste（呼叫的人也清過，這裡再清一次，換別的呼叫路徑也不會漏）。
 func (t *ExecTmux) Paste(name, text string) error {
+	text = cleanPaste(text)
 	socket := t.socketFor(name)
 	buf := "hg-" + t.random()
 	if _, err := t.call(socket, text, "load-buffer", "-b", buf, "-"); err != nil {

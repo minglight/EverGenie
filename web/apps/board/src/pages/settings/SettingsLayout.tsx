@@ -2,7 +2,9 @@ import { cn } from "@evergenie/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { ParentalNotice } from "../../components/ParentalNotice";
 import { withSectionTitles } from "../../components/SectionTabs";
+import { useParental } from "../../data/parental";
 import { menuQuery } from "../../data/queries";
 import { type TextKey, t } from "../../i18n/zh-TW";
 import { useIsDesktop } from "../../lib/media";
@@ -29,6 +31,18 @@ export const settingsCategories: { label: TextKey; tabs: SettingsTab[] }[] = [
   { label: "settings.cat.advanced", tabs: ["packages", "machine", "health", "log"] },
 ];
 
+/** 家長鎖上時（DEV-182）孩子還能用的分頁：通知、顯示、裝置推播；其他都是改秘書、這台電腦的設定，不出現。 */
+export const parentalTabs: SettingsTab[] = ["notify", "display", "devices"];
+
+/**
+ * 這個家看得到的設定分頁（單一正本：桌機的分頁清單、手機的設定首頁、指令面板都用它）。
+ * 沒鎖＝全部；家長鎖上＝只剩常用的 parentalTabs。
+ */
+export function visibleSettingsCategories(locked: boolean): typeof settingsCategories {
+  if (!locked) return settingsCategories;
+  return [{ label: "settings.cat.basic", tabs: parentalTabs }];
+}
+
 /** 每個分頁的名稱；指令面板也用它讓人打「通知」找到「設定 · 通知」（WEB-101）。 */
 export const tabLabel: Record<SettingsTab, TextKey> = {
   notify: "settings.tab.notify",
@@ -47,9 +61,12 @@ export const tabLabel: Record<SettingsTab, TextKey> = {
 };
 
 /** 收到設定的頁面（MNU-10）：一列一個入口；同一頁的項目只留一個。 */
+// 家長鎖上時不列（收到設定的頁面，例：權限申請，都是秘書的設定）。
 export function useTucked() {
   const { data } = useQuery(menuQuery());
+  const { locked } = useParental();
   const seen = new Set<string>();
+  if (locked) return [];
   return withSectionTitles(data?.tucked ?? []).filter((it) => {
     if (!it.section) return true;
     if (seen.has(it.section)) return false;
@@ -87,17 +104,26 @@ export interface SettingsLayoutProps {
 // 設定頁的外框：桌機左邊 220 寬的分頁清單、右邊內容最寬 640。
 // 手機沒有分頁列（DEV-156 U-12）：設定首頁 /settings 是一張清單（SettingsHome），點一列進來就是這一頁，
 // 頁首只寫這頁的名字（路由的 mobileTitle），上一頁回清單；內容從頁首下面直接開始。
+// 家長鎖上（DEV-182）：頂端多一行「這個家由誰管理」；直接打網址進被鎖的分頁，只畫那一行、不畫內容（伺服器也會擋）。
 export function SettingsLayout({ tab, intro, status, children }: SettingsLayoutProps) {
   const desktop = useIsDesktop();
+  const parental = useParental();
+  const blocked = parental.locked && !parentalTabs.includes(tab);
+  const notice = parental.locked ? <ParentalNotice manager={parental.manager} /> : null;
+  const body = blocked ? null : children;
+  const categories = visibleSettingsCategories(parental.locked);
 
   if (!desktop) {
     return (
       <div className="mx-auto flex max-w-[640px] flex-col gap-3 px-4 pt-1 pb-8">
-        <div className="flex items-start justify-between gap-3 px-1">
-          <p className="min-w-0 pt-0.5 text-[13px] leading-snug text-muted">{intro}</p>
-          {status}
-        </div>
-        {children}
+        {notice}
+        {blocked ? null : (
+          <div className="flex items-start justify-between gap-3 px-1">
+            <p className="min-w-0 pt-0.5 text-[13px] leading-snug text-muted">{intro}</p>
+            {status}
+          </div>
+        )}
+        {body}
       </div>
     );
   }
@@ -107,7 +133,7 @@ export function SettingsLayout({ tab, intro, status, children }: SettingsLayoutP
       <div className="flex w-[220px] shrink-0 flex-col gap-3">
         <h1 className="text-2xl font-bold tracking-[-0.01em]">{t("settings.title")}</h1>
         <nav aria-label={t("settings.tabs")} className="flex flex-col gap-4">
-          {settingsCategories.map((cat) => (
+          {categories.map((cat) => (
             <div key={cat.label} className="flex flex-col gap-0.5">
               <p className="px-2.5 pb-1 text-[11px] font-semibold tracking-[0.06em] text-muted">
                 {t(cat.label)}
@@ -137,12 +163,13 @@ export function SettingsLayout({ tab, intro, status, children }: SettingsLayoutP
         />
       </div>
       <div className="flex min-w-0 max-w-[640px] flex-1 flex-col gap-4">
+        {notice}
         <div className="flex min-h-9 items-end justify-between gap-4">
           <h2 className="font-display text-xl font-bold">{t(tabLabel[tab])}</h2>
-          {status}
+          {blocked ? null : status}
         </div>
-        <p className="-mt-2 px-1 text-[13px] text-muted">{intro}</p>
-        {children}
+        {blocked ? null : <p className="-mt-2 px-1 text-[13px] text-muted">{intro}</p>}
+        {body}
       </div>
     </div>
   );

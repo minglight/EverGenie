@@ -402,3 +402,51 @@ func TestDemoteHeadings(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 家長鎖上的家：秘書指令最後一節是家長規則（優先於記憶、筆記、梗本與對話），寫管理的人的稱呼；沒鎖沒有這一節（DEV-182）。
+func TestInstructionsEndWithParentalRuleWhenLocked(t *testing.T) {
+	m, h, _ := fixture(t)
+	ctx := context.Background()
+	open, err := m.Instructions(ctx, "code", "code")
+	must(t, err)
+	if strings.Contains(open, "## 家長規則") {
+		t.Fatal("沒鎖不放家長規則")
+	}
+	data, err := os.ReadFile(filepath.Join(h.Dir, "home.toml"))
+	must(t, err)
+	must(t, platform.AtomicWrite(filepath.Join(h.Dir, "home.toml"), append(data, []byte("\n[parental]\nlocked = true\nmanager = \"爸爸\"\n")...), 0600))
+	locked, err := m.Instructions(ctx, "code", "code")
+	must(t, err)
+	sections := strings.Split(locked, "\n\n---\n\n")
+	last := sections[len(sections)-1]
+	if last != "## 家長規則\n\n"+ParentalRule("爸爸") {
+		t.Fatalf("家長規則要在最後一節：%s", last)
+	}
+	for _, want := range []string{"這個家由爸爸管理", "優先於記憶、筆記、梗本", "要請爸爸改"} {
+		if !strings.Contains(last, want) {
+			t.Errorf("家長規則少了 %q", want)
+		}
+	}
+}
+
+// 家長鎖上的家：共用規則換成鎖上的短版（AGT-47）：不提開發家、改程式，也不提鎖上會被擋的指令；開發家鎖上也一樣。
+func TestInstructionsUseLockedSharedRulesWhenLocked(t *testing.T) {
+	m, h, _ := fixture(t)
+	ctx := context.Background()
+	data, err := os.ReadFile(filepath.Join(h.Dir, "home.toml"))
+	must(t, err)
+	must(t, platform.AtomicWrite(filepath.Join(h.Dir, "home.toml"), append(data, []byte("\n[runtime]\nenv = \"dev\"\n\n[parental]\nlocked = true\nmanager = \"爸爸\"\n")...), 0600))
+	m.SetCoreFinder(func() string { return "/repo/evergenie" })
+	locked, err := m.Instructions(ctx, "code", "code")
+	must(t, err)
+	for _, bad := range []string{"這是開發家", "這是正式家", "/repo/evergenie", "make ci", "sessions restart", "agents knowledge", "packages new", "upgrade", "tasks set", "customize --", "{{manager}}", strings.TrimSpace(sharedRules)[:60]} {
+		if strings.Contains(locked, bad) {
+			t.Errorf("鎖上的家不放 %q", bad)
+		}
+	}
+	for _, want := range []string{"家長鎖上的家（由爸爸管理）", "要請爸爸改", "`evergenie memory add <一行>`", "`evergenie doctor`", platform.SharesDir(h.Dir)} {
+		if !strings.Contains(locked, want) {
+			t.Errorf("鎖上的共用規則少了 %q", want)
+		}
+	}
+}

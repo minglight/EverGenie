@@ -210,6 +210,33 @@ func TestClaimOwnerYesApplies(t *testing.T) {
 	}
 }
 
+// 家長鎖上時，主人身分的回答（看板上回答的可能是孩子）也不動作：不建秘書、不啟用、留在「問過了」（DEV-182 第二輪 M-A）。
+func TestClaimAnswerIgnoredWhenParentalLocked(t *testing.T) {
+	h, roster, fc := claimEnv(t)
+	ctx := context.Background()
+	r, err := h.m.ClaimNotify(ctx, &sdk.PackageClaimNotifyRequest{ID: "garden", By: &sdk.Actor{Name: "code"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(h.home.Dir, "home.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, []byte("\n[parental]\nlocked = true\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.handleClaimAnswer(ctx, answer(r.Notice, "好，用 花仙子", "owner(web)")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := agentRow(t, roster, "garden"); ok || len(fc.enabled) != 0 {
+		t.Fatal("鎖上時從通知認領不能建秘書")
+	}
+	if s := readFile(t, filepath.Join(h.home.Dir, "settings", "packages.toml")); !strings.Contains(s, `state = "asked"`) {
+		t.Fatalf("要留在問過了：\n%s", s)
+	}
+}
+
 // 「之後再說」記下來、同一個職位不再發；「換一個」也不再發；送出時再驗，角色不能用了就不動並發系統提醒。
 // Guards: REQ-345, REQ-344
 func TestClaimLaterAndRevalidate(t *testing.T) {

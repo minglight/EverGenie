@@ -185,6 +185,9 @@ func jobsAdd(e *cmdline.Env, args []string) error {
 		return cmdline.Usagef("請用 --cron 給排程時間（可以重複），或用 --template 選範本")
 	}
 	if f := o.Vals["file"]; f != "" {
+		if err := cmdline.CheckLocalFile(f); err != nil {
+			return err
+		}
 		data, err := os.ReadFile(f)
 		if err != nil {
 			return cmdline.Usagef("讀不到指令檔 %s", f)

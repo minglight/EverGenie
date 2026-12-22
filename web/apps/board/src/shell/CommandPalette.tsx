@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 import { useAgents } from "../data/agents";
+import { useParental } from "../data/parental";
 import { overviewQuery, tasksQuery } from "../data/queries";
 import { createReminder, sayToAgent } from "../data/quick";
 import { type WaitingItem, waitingItems } from "../data/waiting";
@@ -21,7 +22,7 @@ import { fullTime } from "../lib/format";
 import { iconFor } from "../lib/icons";
 import { parseIntent } from "../lib/intent";
 import { useIsDesktop, useVisibleHeight, useVisibleTop } from "../lib/media";
-import { settingsCategories, tabLabel } from "../pages/settings/SettingsLayout";
+import { tabLabel, visibleSettingsCategories } from "../pages/settings/SettingsLayout";
 import type { FlatItem } from "./flatten";
 import { paletteListMaxHeight, paletteTop } from "./paletteLayout";
 
@@ -66,6 +67,8 @@ export function CommandPalette({ open, onOpenChange, menuItems }: CommandPalette
   const client = useQueryClient();
   const { list, view } = useAgents();
   const { data: overview } = useQuery(overviewQuery());
+  // 家長鎖上時（DEV-182）只列孩子還能用的設定分頁。
+  const { locked } = useParental();
   // 打字找任務單（編號或標題）：只在面板開著時抓還沒結束的單（2026-11-02 稽核，舊看板的搜尋找得到內容）。
   const { data: openTasks } = useQuery({ ...tasksQuery("all"), enabled: open });
   const [query, setQuery] = useState("");
@@ -202,7 +205,7 @@ export function CommandPalette({ open, onOpenChange, menuItems }: CommandPalette
     const settingsTabs: Entry[] =
       q === "" || intent.kind === "say"
         ? []
-        : settingsCategories
+        : visibleSettingsCategories(locked)
             .flatMap((c) => c.tabs)
             .map((tab) => ({ tab, name: t(tabLabel[tab]) }))
             .filter(({ name }) => matches(name.toLowerCase(), q))
@@ -260,7 +263,7 @@ export function CommandPalette({ open, onOpenChange, menuItems }: CommandPalette
     // 說出 @ 的傳話與抓到時間的新增待辦排第一個；沒抓到時間的待辦只在沒有別的結果時才出現。
     if (actions[0]?.key === "a:todo" && !todoWithTime) return rest.length === 0 ? actions : rest;
     return [...actions, ...rest];
-  }, [query, overview, openTasks, view, menuItems, navigate, onOpenChange, client, list]);
+  }, [query, overview, openTasks, view, menuItems, navigate, onOpenChange, client, list, locked]);
 
   const found = activeKey === null ? -1 : entries.findIndex((e) => e.key === activeKey);
   const current = found < 0 ? 0 : found;

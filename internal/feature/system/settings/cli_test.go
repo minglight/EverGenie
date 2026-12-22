@@ -132,6 +132,19 @@ func TestConfigCLI(t *testing.T) {
 	}
 }
 
+// 改了家長鎖（[parental]）的設定，config set 提醒重開秘書的對話；改別的不提（DEV-182）。
+func TestConfigSetParentalRemindsRotate(t *testing.T) {
+	t.Setenv("EVERGENIE_AGENT", "")
+	sys := &fakeSystem{config: map[string]string{}}
+	c := serve(t, sys)
+	if out := mustRun(t, c, "config", "set", "parental.locked", "true"); !strings.Contains(out, parentalRotateNote) {
+		t.Fatalf("改家長鎖要提醒重開對話：%q", out)
+	}
+	if out := mustRun(t, c, "config", "set", "user.timezone", `"Asia/Tokyo"`); strings.Contains(out, "家長鎖") {
+		t.Fatalf("改別的設定不提家長鎖：%q", out)
+	}
+}
+
 // backup 指令：list 列出、prune 預設只預演、--apply 才送出刪除。
 // Guards: REQ-166
 func TestBackupCommands(t *testing.T) {

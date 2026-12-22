@@ -294,3 +294,228 @@ func TestSocketPathOldV1SocketAfterRelayout(t *testing.T) {
 		t.Fatalf("第 1 版照原本的 socket：%q", got)
 	}
 }
+
+// kidHomeTOML 是測試用、讀得進來的最小一個家（孩子的家）。
+const kidHomeTOML = `[user]
+name = "小孩"
+timezone = "Asia/Taipei"
+[slots]
+default = "life"
+[slots.life]
+label = "日常"
+remind = "08:30"
+check = "18:00"
+[accounts]
+default = "main"
+[accounts.main]
+engine = "test-engine"
+[web]
+port = 8850
+`
+
+// DEV-182：家長的家的秘書對孩子的家下指令時算家長（owner(cli)）；孩子家自己的秘書、沒列的家的秘書照舊是秘書身分。
+func TestParentDelegateOnlyForListedManagerHome(t *testing.T) {
+	parent, parentState, kid, stranger := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(parent, "home.toml"), []byte("[layout]\nversion = 2\nstate = \""+parentState+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kid, "home.toml"), []byte(kidHomeTOML+"\n[parental]\nlocked = true\nmanager_homes = [\""+parent+"\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parentSock := filepath.Join(parentState, "runtime", "sockets", "api.sock")
+	var seen string
+	cmds := map[string]Command{"who": {Run: func(e *Env, _ []string) error { seen = e.By; return nil }}}
+	who := func(agent, sock, home string) string {
+		t.Helper()
+		t.Setenv("EVERGENIE_API_SOCKET", sock)
+		t.Setenv("EVERGENIE_HOME", home)
+		t.Setenv("EVERGENIE_AGENT", agent)
+		seen = ""
+		if code := Run(context.Background(), []string{"who"}, nil, IO{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}}, cmds, usage); code != 0 {
+			t.Fatalf("結束碼 %d", code)
+		}
+		return seen
+	}
+	if got := who("life", parentSock, kid); got != DefaultBy {
+		t.Fatalf("家長家的秘書對孩子的家要算家長：%q", got)
+	}
+	if !ParentDelegate() {
+		t.Fatal("ParentDelegate 要認得")
+	}
+	if got := who("science", filepath.Join(kid, "runtime", "sockets", "api.sock"), kid); got != "science" {
+		t.Fatalf("孩子家自己的秘書不能算家長：%q", got)
+	}
+	if got := who("life", filepath.Join(stranger, "runtime", "sockets", "api.sock"), kid); got != "life" {
+		t.Fatalf("沒列的家的秘書照舊是秘書：%q", got)
+	}
+	if got := who("life", parentSock, parent); got != "life" {
+		t.Fatalf("在自己的家照舊是秘書：%q", got)
+	}
+}
+
+// DEV-182：manager_agents 寫了，家長家只有列的職位算家長，其他職位照舊是秘書。
+func TestParentDelegateOnlyListedManagerAgents(t *testing.T) {
+	parent, parentState, kid := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(parent, "home.toml"), []byte("[layout]\nversion = 2\nstate = \""+parentState+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kid, "home.toml"), []byte(kidHomeTOML+"\n[parental]\nlocked = true\nmanager_homes = [\""+parent+"\"]\nmanager_agents = [\"life\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EVERGENIE_API_SOCKET", filepath.Join(parentState, "runtime", "sockets", "api.sock"))
+	t.Setenv("EVERGENIE_HOME", kid)
+	t.Setenv("EVERGENIE_AGENT", "life")
+	if !ParentDelegate() {
+		t.Fatal("列的職位要算家長")
+	}
+	t.Setenv("EVERGENIE_AGENT", "art")
+	if ParentDelegate() {
+		t.Fatal("沒列的職位不算家長")
+	}
+}
+
+// DEV-182（CLI-5）：家長鎖上的對話（EVERGENIE_PARENTAL_LOCKED=1）連到別的家一律回錯、不跑指令，也不算家長；
+// 自己的家照常，沒有職位也不當主人。
+func TestParentalLockedSessionStaysHome(t *testing.T) {
+	parent, parentState, kid := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(parent, "home.toml"), []byte("[layout]\nversion = 2\nstate = \""+parentState+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kid, "home.toml"), []byte(kidHomeTOML+"\n[parental]\nlocked = true\nmanager_homes = [\""+parent+"\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ran, seen := false, ""
+	cmds := map[string]Command{"who": {Run: func(e *Env, _ []string) error { ran, seen = true, e.By; return nil }}}
+	run := func(agent, sock, home string) (int, string) {
+		t.Helper()
+		t.Setenv("EVERGENIE_API_SOCKET", sock)
+		t.Setenv("EVERGENIE_HOME", home)
+		t.Setenv("EVERGENIE_AGENT", agent)
+		ran, seen = false, ""
+		var errOut bytes.Buffer
+		code := Run(context.Background(), []string{"who"}, nil, IO{Out: &bytes.Buffer{}, Err: &errOut}, cmds, usage)
+		return code, errOut.String()
+	}
+	t.Setenv("EVERGENIE_PARENTAL_LOCKED", "1")
+	// 孩子家鎖上的秘書想連家長的家（--home 會變成 EVERGENIE_HOME）。
+	if code, msg := run("science", filepath.Join(kid, "runtime", "sockets", "api.sock"), parent); code != 1 || ran || msg != ParentalLockedOtherHome+"\n" {
+		t.Fatalf("鎖上的對話不能連別的家：%d %v %q", code, ran, msg)
+	}
+	// 就算環境看起來像家長家的秘書，鎖上的對話也不算家長、不能連別的家。
+	if code, _ := run("life", filepath.Join(parentState, "runtime", "sockets", "api.sock"), kid); code != 1 || ran || ParentDelegate() {
+		t.Fatalf("鎖上的對話不算家長：%d %v", code, ran)
+	}
+	kidSock := filepath.Join(kid, "runtime", "sockets", "api.sock")
+	if code, _ := run("science", kidSock, kid); code != 0 || seen != "science" {
+		t.Fatalf("自己的家照常：%d %q", code, seen)
+	}
+	if code, _ := run("", kidSock, kid); code != 0 || seen == DefaultBy || seen == "" {
+		t.Fatalf("鎖上的對話沒有職位也不當主人：%d %q", code, seen)
+	}
+}
+
+// 家長鎖上的對話用讀檔旗標（--file、--body-file…）只能讀家裡的檔或 `-`：家外面、家的 settings／密鑰／暫存、
+// 指到外面的連結、`~` 開頭（家目錄在家外面）都擋；沒鎖照常（DEV-182 第二輪 H-A）。
+func TestCheckLocalFileParentalLocked(t *testing.T) {
+	home, outside := t.TempDir(), t.TempDir()
+	extra := "[secrets]\nfile = \"vault/keys.toml\"\n[accounts.main.engine_config]\nenv_file = \"" + filepath.Join(home, "personas", "env.sh") + "\"\n"
+	if err := os.WriteFile(filepath.Join(home, "home.toml"), []byte(kidHomeTOML+extra), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(p string) string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	secret := mk(filepath.Join(outside, "id_rsa"))
+	note := mk(filepath.Join(home, "vault", "notes", "a.md"))
+	pkgData := mk(filepath.Join(home, "packages", "mine", "x", "README.md"))
+	settings := mk(filepath.Join(home, "settings", "accounts.toml"))
+	runtime := mk(filepath.Join(home, "runtime", "logs", "core.log"))
+	settingsBak := mk(filepath.Join(home, "settings.bak-20261222-x", "trust.toml"))
+	secretsBak := mk(filepath.Join(home, "secrets.bak-20261222-x", "push.toml"))
+	homeBak := mk(filepath.Join(home, "home.toml.bak-20261222-x"))
+	topNote := mk(filepath.Join(home, "notes", "a.md"))
+	keys := mk(filepath.Join(home, "vault", "keys.toml"))
+	envFile := mk(filepath.Join(home, "personas", "env.sh"))
+	hard := filepath.Join(home, "vault", "notes", "copy.txt")
+	if err := os.Link(keys, hard); err != nil {
+		t.Fatal(err)
+	}
+	named := []string{}
+	for _, f := range []string{"vault/.env", "vault/.env.local", "vault/a.KEY", "media/b.pem", "packages/c.p12", "vault/old.bak-20261222-x/a.md", "vault/notes/id_rsa"} {
+		named = append(named, mk(filepath.Join(home, filepath.FromSlash(f))))
+	}
+	link := filepath.Join(home, "vault", "notes", "link")
+	if err := os.Symlink(secret, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", outside)
+	t.Setenv("EVERGENIE_HOME", home)
+	t.Chdir(home)
+	t.Setenv("EVERGENIE_PARENTAL_LOCKED", "")
+	if err := CheckLocalFile(secret); err != nil {
+		t.Fatalf("沒鎖照常：%v", err)
+	}
+	t.Setenv("EVERGENIE_PARENTAL_LOCKED", "1")
+	for _, ok := range []string{"-", note, pkgData, "vault/notes/a.md", "./vault/notes/../notes/a.md"} {
+		if err := CheckLocalFile(ok); err != nil {
+			t.Errorf("%s 要放行：%v", ok, err)
+		}
+	}
+	for _, bad := range append([]string{secret, settings, runtime, settingsBak, secretsBak, homeBak, filepath.Join(home, "home.toml"), topNote, keys, envFile, link, "~/id_rsa", "~", "~/", "~someone/id_rsa", "../" + filepath.Base(outside) + "/id_rsa", filepath.Join(home, "vault", "nope.md"), filepath.Join(home, "vault", "KEYS.toml"), hard}, named...) {
+		if err := CheckLocalFile(bad); err == nil || !strings.Contains(err.Error(), "家長鎖") {
+			t.Errorf("%s 要擋，是 %v", bad, err)
+		}
+	}
+	t.Setenv("EVERGENIE_HOME", "")
+	if err := CheckLocalFile(note); err == nil {
+		t.Error("不知道是哪個家要擋")
+	}
+}
+
+// 指令讀本機檔（os.ReadFile）之前都要先過 CheckLocalFile：掃 internal/ 與 cmd/ 裡處理指令的檔，新加的讀檔旗標漏了就會失敗。
+func TestLocalFileFlagsAreChecked(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "..")
+	// 讀的不是使用者給的路徑（套件自己的說明檔、救援指令讀程式自己的設定）。
+	skip := map[string]bool{"internal/feature/packages/pkg/docs.go": true, "cmd/evergenie/rescuecmd.go": true}
+	checked := 0
+	for _, dir := range []string{"internal", "cmd"} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			rel, _ := filepath.Rel(root, path)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			src := string(data)
+			if skip[filepath.ToSlash(rel)] || !strings.Contains(src, "*cmdline.Env") {
+				return nil
+			}
+			lines := strings.Split(src, "\n")
+			for i, line := range lines {
+				if !strings.Contains(line, "os.ReadFile(") {
+					continue
+				}
+				checked++
+				if !strings.Contains(strings.Join(lines[max(0, i-4):i+1], "\n"), "CheckLocalFile(") {
+					t.Errorf("%s:%d 讀本機檔前要先呼叫 cmdline.CheckLocalFile（家長鎖，CLI-5）", rel, i+1)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if checked < 9 {
+		t.Fatalf("只掃到 %d 個讀檔的地方，掃描的路徑可能錯了", checked)
+	}
+}

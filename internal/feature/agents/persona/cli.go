@@ -361,8 +361,11 @@ func personasTest(e *cmdline.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	req := &sdk.PersonasTestRequest{Slug: c.Slug, Seat: o.vals["seat"], Only: splitAka(o.vals["only"]), Model: o.vals["model"], Style: o.vals["style"]}
+	req := &sdk.PersonasTestRequest{Slug: c.Slug, Seat: o.vals["seat"], Only: splitAka(o.vals["only"]), Model: o.vals["model"], Style: o.vals["style"], By: &sdk.Actor{Name: e.By}}
 	if file := o.vals["card"]; file != "" {
+		if err := cmdline.CheckLocalFile(file); err != nil {
+			return err
+		}
 		data, err := os.ReadFile(expandTilde(file))
 		if err != nil {
 			return fmt.Errorf("讀不到草稿卡 %s", file)

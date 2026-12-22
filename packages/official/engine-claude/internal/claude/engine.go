@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/minglight/evergenie/sdk"
 )
@@ -361,8 +362,9 @@ func RuleTools(rules []sdk.PolicyRule) (tools, dirs []string) {
 	return tools, dirs
 }
 
-// readOnlyDenied 是唯讀等級禁用的工具（--disallowedTools）；執行指令靠 plan 模式擋。
-const readOnlyDenied = "Edit,Write,MultiEdit,NotebookEdit"
+// readOnlyDenied 是唯讀等級禁用的工具（--disallowedTools）；執行指令靠 plan 模式擋。只列平台認得的工具名
+// （MultiEdit 已經沒有了，寫了平台會警告「Deny rule MultiEdit matches no tool」）。
+const readOnlyDenied = "Edit,Write,NotebookEdit"
 
 // LevelArgs 把權限等級（full／standard／readonly）換成 Claude 的啟動參數（ECL-14）：
 // full → auto（分類器判斷），另外在 buildArgv 加 full_dirs 的改檔權限、EverGenie 指令與 cd（fullAllowed）；standard → acceptEdits（改檔自動、其他先問主人）；readonly → plan＋禁用寫檔工具。
@@ -383,9 +385,146 @@ func LevelArgs(level sdk.PermissionLevel) (mode string, extra []string, err erro
 
 var validEfforts = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
 
+// 家長鎖（ECL-72，DEV-182）：EngineStartRequest.Locked 為真時不管權限等級、不管 engine_config 的 permission_mode，
+// 一律用 dontAsk（名單外的工具直接拒絕、不問人），只放行 lockedAllowed；不帶 full_dirs 與核准過規則的資料夾，
+// 也不套主人核准過的規則（req.Rules）：以前核准過的寬鬆規則在鎖上的家不留著。
+const lockedPermissionMode = "dontAsk"
+
+// lockedAllowed 是鎖上時唯一放行的工具：讀檔、問主人，以及秘書每天要用、不改「秘書能做什麼」的 EverGenie 指令
+// （記憶、日誌、主題筆記、待辦、套件資料〔例如習慣〕、通知、分享檔案、同家傳話、看狀態與說明）。
+// 不放：customize、agents、personas、config、packages、jobs、trust、setup、policy、rules、backup、home、service、sessions、web、upgrade 這些改設定的。
+var lockedAllowed = []string{
+	"Read", "Glob", "Grep", "LS", "AskUserQuestion", "TodoWrite", "ToolSearch",
+	"Bash(evergenie status)", "Bash(evergenie roster)", "Bash(evergenie --help)",
+	"Bash(evergenie say:*)",
+	"Bash(evergenie reminders:*)",
+	"Bash(evergenie tasks list:*)", "Bash(evergenie tasks get:*)",
+	"Bash(evergenie goal list:*)", "Bash(evergenie goal show:*)", "Bash(evergenie goal planbook:*)",
+	"Bash(evergenie focus list:*)",
+	"Bash(evergenie data kinds:*)", "Bash(evergenie data list:*)", "Bash(evergenie data get:*)", "Bash(evergenie data add:*)", "Bash(evergenie data set:*)",
+	"Bash(evergenie memory show:*)", "Bash(evergenie memory add:*)", "Bash(evergenie memory write:*)", "Bash(evergenie memory note:*)",
+	"Bash(evergenie journal:*)",
+	"Bash(evergenie notes show:*)", "Bash(evergenie notes find:*)", "Bash(evergenie notes list:*)", "Bash(evergenie notes add:*)", "Bash(evergenie notes set:*)", "Bash(evergenie notes quips:*)",
+	"Bash(evergenie notify:*)", "Bash(evergenie share:*)", "Bash(evergenie voice answer:*)",
+	"Bash(evergenie docs:*)", "Bash(evergenie doctor:*)", "Bash(evergenie quota:*)",
+}
+
+// lockedDenied 是鎖上時明確禁用的：寫檔，加上改設定的 EverGenie 指令。dontAsk 本來就擋名單外的；
+// 寫成禁用是因為禁用比帳號自己設定檔裡的允許優先，帳號設定放寬過也一樣擋得住。
+// 上網（WebSearch、WebFetch）看家長的設定，見 lockedTools。
+var lockedDenied = []string{
+	"Edit", "Write", "NotebookEdit",
+	"Bash(evergenie customize:*)", "Bash(evergenie agents:*)", "Bash(evergenie personas:*)", "Bash(evergenie config:*)",
+	"Bash(evergenie packages:*)", "Bash(evergenie jobs:*)", "Bash(evergenie trust:*)", "Bash(evergenie setup:*)",
+	"Bash(evergenie policy:*)", "Bash(evergenie rules:*)", "Bash(evergenie backup:*)", "Bash(evergenie home:*)",
+	"Bash(evergenie service:*)", "Bash(evergenie sessions:*)", "Bash(evergenie web:*)", "Bash(evergenie upgrade:*)",
+	"Bash(evergenie tailscale:*)",
+}
+
+// lockedTools 是鎖上時的放行與禁用名單，上網照家長的設定（主題由秘書的規則把關，這裡不判斷）：
+//   - 沒開上網（req.Web 假）：WebFetch、WebSearch 都禁。
+//   - 開了、沒指定網站：WebSearch、WebFetch 都放行，不限網域。
+//   - 開了、指定了網站（req.WebDomains）：逐一放行 WebFetch(domain:<網域>)（dontAsk 之下名單外的網域直接被拒），
+//     WebSearch 禁（搜尋結果限不了網域）；名單上沒有一個能用的網域就連 WebFetch 也禁。
+func lockedTools(req *sdk.EngineStartRequest) (allowed, denied []string) {
+	allowed = append([]string(nil), lockedAllowed...)
+	denied = append([]string(nil), lockedDenied...)
+	switch {
+	case !req.Web:
+		denied = append(denied, "WebFetch", "WebSearch")
+	case len(req.WebDomains) == 0:
+		allowed = append(allowed, "WebSearch", "WebFetch")
+	default:
+		n := len(allowed)
+		for _, d := range req.WebDomains {
+			if d = strings.TrimSpace(d); d != "" && !strings.ContainsAny(d, ",() \t\n") {
+				allowed = append(allowed, "WebFetch(domain:"+d+")")
+			}
+		}
+		if len(allowed) == n {
+			denied = append(denied, "WebFetch")
+		}
+		denied = append(denied, "WebSearch")
+	}
+	return allowed, denied
+}
+
+// lockedReadDenies 是鎖上的對話另外帶在 --disallowedTools 的限定路徑禁讀規則（ECL-72）：輸入框的 `@路徑` 會讓平台直接讀檔、
+// 不經過 check hook，但這種規則擋得住（貼上的文字 `@` 也先換成全形，sendText；這是第二道）。照平台的路徑規則寫：`//` 開頭是
+// 完整路徑，`*`、`**` 是萬用字元。禁：家的 home.toml 與它的備份、settings、secrets、runtime、家裡任何 `.bak-…`、
+// 狀態資料夾（第 2 版；第 1 版就是家，不列）、密鑰檔與帳號的環境檔、像密鑰或備份的檔名（sdk.ParentalDeniedNames）、使用者家目錄的 .ssh、.aws、.gnupg、.config、
+// 各帳號的設定資料夾（`~/.claude*` 與這個帳號的 config_dir）。路徑有逗號或括號（會把名單切壞）的不列；家本身落在
+// 其中的也不列（不然整個家都讀不到）——這兩種只靠 check hook。
+func lockedReadDenies(home string, cfg engineConfig) []string {
+	home = filepath.Clean(home)
+	var out []string
+	covers := func(pattern string) bool { // 家或它上面的資料夾符合這條（`/**` 結尾的看資料夾本身）
+		p := strings.TrimSuffix(pattern, "/**")
+		for a := home; ; a = filepath.Dir(a) {
+			if m, _ := filepath.Match(p, a); m || a == p {
+				return true
+			}
+			if filepath.Dir(a) == a {
+				return false
+			}
+		}
+	}
+	add := func(pattern string) {
+		if strings.ContainsAny(pattern, ",()") || !filepath.IsAbs(pattern) || covers(pattern) {
+			return
+		}
+		if r := "Read(/" + filepath.ToSlash(pattern) + ")"; !slices.Contains(out, r) {
+			out = append(out, r)
+		}
+	}
+	add(filepath.Join(home, "home.toml*"))
+	for _, d := range []string{"settings", "secrets"} {
+		add(filepath.Join(home, d) + "/**")
+	}
+	// runtime：第 1 版的附件資料夾在 runtime/share（禁讀規則比放行優先），所以那一版只列 runtime 底下現有的其他東西。
+	runtime := filepath.Join(home, "runtime")
+	if share := filepath.Clean(sdk.SharesDir(home)); filepath.Dir(share) == runtime {
+		entries, _ := os.ReadDir(runtime)
+		for _, en := range entries {
+			if p := filepath.Join(runtime, en.Name()); p != share {
+				add(p)
+				add(p + "/**")
+			}
+		}
+	} else {
+		add(runtime + "/**")
+	}
+	for _, n := range sdk.ParentalDeniedNames() { // 像密鑰、金鑰、備份的檔名（核心與 check hook 同一份）
+		add(filepath.Join(home, "**", n))
+		add(filepath.Join(home, "**", n, "**"))
+	}
+	if state := filepath.Dir(sdk.RuntimeDir(home)); filepath.Clean(state) != home {
+		add(filepath.Clean(state) + "/**")
+	}
+	for _, f := range append(lockExcluded(home, cfg.EnvFile), filepath.Join(filepath.Dir(sdk.RuntimeDir(home)), "secrets")) {
+		add(f)
+		add(f + "/**")
+	}
+	if u, err := os.UserHomeDir(); err == nil && u != "" {
+		for _, d := range []string{".ssh", ".aws", ".gnupg", ".config"} {
+			add(filepath.Join(u, d) + "/**")
+		}
+		add(filepath.Join(u, ".claude*"))
+		add(filepath.Join(u, ".claude*") + "/**")
+	}
+	if cfg.ConfigDir != "" {
+		add(filepath.Clean(expandTilde(cfg.ConfigDir)) + "/**")
+	}
+	return out
+}
+
 // addDirsFor 是啟動時 --add-dir 帶的資料夾：附件資料夾、full 等級的 full_dirs、主人核准過的規則資料夾（去重、照順序）。
+// 家長鎖上時只帶附件資料夾。
 func addDirsFor(req *sdk.EngineStartRequest, cfg engineConfig, share string) []string {
 	addDirs := []string{share}
+	if req.Locked {
+		return addDirs
+	}
 	if req.PermissionLevel == sdk.PermissionLevelFull {
 		addDirs = append(addDirs, cfg.FullDirs...)
 	}
@@ -452,19 +591,27 @@ func (e *Engine) buildArgv(req *sdk.EngineStartRequest, cfg engineConfig, id, se
 	} else {
 		argv = append(argv, "--session-id", id)
 	}
-	argv = append(argv, "--name", req.Name, "--settings", settings, "--permission-mode", cfg.PermissionMode)
-	_, levelExtra, _ := LevelArgs(req.PermissionLevel) // 等級已在 Start 驗證過
-	argv = append(argv, levelExtra...)
 	addDirs := addDirsFor(req, cfg, share)
-	var allowed []string
-	if req.PermissionLevel == sdk.PermissionLevelFull {
-		allowed = append(allowed, fullAllowed(cfg.FullDirs))
-	}
-	// 主人核准過的規則（權限變更申請，ECL-18）跟 full 那組合併成同一個 --allowedTools。
-	ruleTools, _ := RuleTools(req.Rules)
-	allowed = append(allowed, ruleTools...)
-	if len(allowed) > 0 {
-		argv = append(argv, "--allowedTools", strings.Join(allowed, ","))
+	if req.Locked {
+		// 家長鎖（lockedAllowed 上面那段）：不看等級、不套規則，只有名單上的放行。
+		allowed, denied := lockedTools(req)
+		denied = append(denied, lockedReadDenies(e.d.Home, cfg)...)
+		argv = append(argv, "--name", req.Name, "--settings", settings, "--permission-mode", lockedPermissionMode,
+			"--allowedTools", strings.Join(allowed, ","), "--disallowedTools", strings.Join(denied, ","))
+	} else {
+		argv = append(argv, "--name", req.Name, "--settings", settings, "--permission-mode", cfg.PermissionMode)
+		_, levelExtra, _ := LevelArgs(req.PermissionLevel) // 等級已在 Start 驗證過
+		argv = append(argv, levelExtra...)
+		var allowed []string
+		if req.PermissionLevel == sdk.PermissionLevelFull {
+			allowed = append(allowed, fullAllowed(cfg.FullDirs))
+		}
+		// 主人核准過的規則（權限變更申請，ECL-18）跟 full 那組合併成同一個 --allowedTools。
+		ruleTools, _ := RuleTools(req.Rules)
+		allowed = append(allowed, ruleTools...)
+		if len(allowed) > 0 {
+			argv = append(argv, "--allowedTools", strings.Join(allowed, ","))
+		}
 	}
 	if req.Model != "" {
 		argv = append(argv, "--model", req.Model)
@@ -496,7 +643,23 @@ func (e *Engine) buildArgv(req *sdk.EngineStartRequest, cfg engineConfig, id, se
 // buildEnv 先把繼承來的 CLAUDE*、ANTHROPIC_* 全拿掉（S0：從 session 底下啟動會繼承子 session 旗標而不存 transcript），
 // 再加上這個 session 自己的變數，PATH 前面加 framework/bin。
 // 家的佈局變數（EVERGENIE_STATE、EVERGENIE_MEDIA、EVERGENIE_OFFICIAL_PERSONAS，DEV-145）核心開引擎時給，這裡原樣留給 session，秘書跑的工具才找得到路徑。
-func buildEnv(environ []string, add map[string]string, frameworkBin string) []string {
+// coreBinDir：環境裡 sdk.EnvCoreBin 指的核心執行檔所在的資料夾，那個資料夾裡要有可以執行的 evergenie；不合格回空字串。
+func coreBinDir(environ []string) string {
+	for _, kv := range environ {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || !sdk.IsEnv(k, sdk.EnvCoreBin) || !filepath.IsAbs(v) {
+			continue
+		}
+		dir := filepath.Dir(filepath.Clean(v))
+		if info, err := os.Stat(filepath.Join(dir, sdk.ProductName)); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			return dir
+		}
+	}
+	return ""
+}
+
+func buildEnv(environ []string, add map[string]string, pathDirs ...string) []string {
+	frameworkBin := strings.Join(pathDirs, string(os.PathListSeparator))
 	var out []string
 	path := ""
 	for _, kv := range environ {
@@ -504,7 +667,8 @@ func buildEnv(environ []string, add map[string]string, frameworkBin string) []st
 		if !ok || k == "" {
 			continue
 		}
-		if strings.HasPrefix(k, "CLAUDE") || strings.HasPrefix(k, "ANTHROPIC_") || sdk.IsEnv(k, "EVERGENIE_ENGINE_SOCKET") {
+		// 家長鎖的變數只由這個 session 自己決定（鎖上才加），不從外面繼承。
+		if strings.HasPrefix(k, "CLAUDE") || strings.HasPrefix(k, "ANTHROPIC_") || sdk.IsEnv(k, "EVERGENIE_ENGINE_SOCKET") || sdk.IsEnv(k, sdk.EnvParentalLocked) {
 			continue
 		}
 		if k == "PATH" {
@@ -554,6 +718,9 @@ func (e *Engine) Start(ctx context.Context, req *sdk.EngineStartRequest) (*sdk.E
 	if levelMode != "" && !cfg.ModeExplicit {
 		cfg.PermissionMode = levelMode
 	}
+	if req.Locked {
+		cfg.PermissionMode = lockedPermissionMode // 家長鎖：engine_config 寫了 permission_mode 也一樣（buildArgv 另外帶名單）
+	}
 	if req.ResumeSessionID != "" && !sessionIDPattern.MatchString(req.ResumeSessionID) {
 		return nil, invalid("resume_session_id", "session id 格式不對")
 	}
@@ -577,13 +744,19 @@ func (e *Engine) Start(ctx context.Context, req *sdk.EngineStartRequest) (*sdk.E
 			return nil, err
 		}
 	}
+	if req.Locked {
+		// 鎖上的對話用一份 check hook 逾時拉長的設定（lockedSettings；逾時平台會照常做，等於放行）。
+		if settings, err = writeLockedSettings(e.d.Home, req.Name, settings); err != nil {
+			return nil, &sdk.Error{Code: sdk.ErrorCodeInternal, Message: fmt.Sprintf("寫不了家長鎖的設定：%v", err)}
+		}
+	}
 	share := sdk.SharesDir(e.d.Home) // 附件資料夾（第 2 版在 <家>/media/share）
 	if err := os.MkdirAll(share, 0o755); err != nil {
 		return nil, &sdk.Error{Code: sdk.ErrorCodeInternal, Message: fmt.Sprintf("建不了上傳資料夾：%v", err)}
 	}
 	cwd := req.Cwd
-	if cwd == "" {
-		cwd = e.d.Home
+	if cwd == "" || req.Locked {
+		cwd = e.d.Home // 家長鎖：一律開在家本身（別的資料夾的專案設定會帶進放行規則）
 	}
 	id := req.ResumeSessionID
 	// 對話檔不在、或裡面只有標題沒有對話時，--resume 一開就退出，核心又會再開，變成無限循環（DEV-133）：
@@ -616,8 +789,29 @@ func (e *Engine) Start(ctx context.Context, req *sdk.EngineStartRequest) (*sdk.E
 	if cfg.EnvFile != "" {
 		add[envFileVar] = cfg.EnvFile // 啟動腳本先載入它，再設這個 session 自己的變數（writeLaunchScript）
 	}
-	env := buildEnv(e.environ(), add, filepath.Join(e.d.Home, "framework", "bin"))
+	if req.Locked {
+		add[sdk.EnvParentalLocked] = "1" // 指令列看到它就不准 --home、連別的家、以家長身分下指令；hook 出錯一律擋（ECL-72）
+	}
+	// PATH 最前面放這個核心的執行檔所在的資料夾（coreBinDir），秘書下的 evergenie 一定是這個核心；其次是家的 framework/bin
+	// 小工具（ECL-9）。找不到核心的：沒鎖照舊（PATH 上找到的），鎖上不開（別的版本不認得家長鎖的限制）。
+	pathDirs := []string{filepath.Join(e.d.Home, "framework", "bin")}
+	if dir := coreBinDir(e.environ()); dir != "" {
+		pathDirs = append([]string{dir}, pathDirs...)
+	} else if req.Locked {
+		e.logf("家長鎖：找不到這個核心的 evergenie（%s），不開 %s", sdk.EnvCoreBin, req.Name)
+		return nil, unavailable("家長鎖上的對話找不到這個核心的 evergenie 指令，不開（請主人更新或重開核心）")
+	}
+	env := buildEnv(e.environ(), add, pathDirs...)
 	argv := e.buildArgv(req, cfg, id, settings, share)
+	// 家長鎖的第二道（lock.go）：開之前把名單記下來給 check hook 用；沒鎖就刪掉之前留的。寫不了就不開（不能開一個沒鎖住的）。
+	var lock *lockRecord
+	if req.Locked {
+		allowed, denied := lockedTools(req)
+		lock = &lockRecord{Allowed: allowed, Denied: denied, Roots: lockRoots(e.d.Home, share), Excluded: lockExcluded(e.d.Home, cfg.EnvFile)}
+	}
+	if err := writeLock(e.d.Home, req.Name, lock); err != nil {
+		return nil, &sdk.Error{Code: sdk.ErrorCodeInternal, Message: fmt.Sprintf("寫不了家長鎖的名單：%v", err)}
+	}
 	if err := e.d.Tmux.Start(cfg.TmuxSocket, req.Name, cwd, env, argv); err != nil {
 		return nil, unavailable(fmt.Sprintf("開不了 session：%v", err))
 	}
@@ -918,6 +1112,10 @@ func (e *Engine) Deliver(ctx context.Context, req *sdk.EngineDeliverRequest) (*s
 
 func (e *Engine) deliver(ctx context.Context, req *sdk.EngineDeliverRequest) *sdk.EngineDeliverResponse {
 	name := req.Session
+	// 之後找輸入框、對話記錄都比對真的貼進去的字（清過、鎖上的對話 @ 換過）。
+	sent := *req
+	sent.Text = e.sendText(name, req.Text)
+	req = &sent
 	if !e.d.Tmux.Alive(name) {
 		return &sdk.EngineDeliverResponse{Reason: "gone"}
 	}
@@ -956,7 +1154,7 @@ func (e *Engine) deliver(ctx context.Context, req *sdk.EngineDeliverRequest) *sd
 	var sawInBox, found bool
 	for try := 0; ; try++ {
 		pastedAt = e.now()
-		if err := e.d.Tmux.Paste(name, safeLeading(req.Text)); err != nil {
+		if err := e.d.Tmux.Paste(name, req.Text); err != nil {
 			return &sdk.EngineDeliverResponse{Reason: "paste"}
 		}
 		if req.EnvelopeID != "" {
@@ -1072,11 +1270,26 @@ func probeText(text string, n int) string {
 	return strings.TrimSpace(text)
 }
 
-// safeLeading：Claude 的輸入框把開頭的 `!` 當成「跑終端機指令」（只傳照片時，看板送的是 `![檔名](/share/…)`）、
-// 開頭的 `/` 當成斜線指令（訊息要當純文字送；指令走 Command，ECL-46），開頭補一個空白讓它照一般訊息收（ECL-32）。
+// safeLeading：Claude 的輸入框把開頭的 `/` 當斜線指令（`/model`、`/permissions`、`/export` 都會直接執行，不經工具權限與
+// check hook）、`!` 當跑終端機指令（只傳照片時看板送的是 `![檔名](/share/…)`）、`#` 當寫進記憶檔；送出前還會去掉開頭的空白，
+// 所以補空白擋不住（ECL-32，2.1.355 實測）。改成：拿掉開頭的空白與換行（含全形空白、BOM），第一個字是 `/`、`!`、`#` 就換成
+// 全形 `／`、`！`、`＃`。聊天、回答這類「人或秘書的文字」都過這裡（sendText），核心自己要下的平台指令（Command）不過。
 func safeLeading(text string) string {
-	if strings.HasPrefix(text, "!") || strings.HasPrefix(text, "/") {
-		return " " + text
+	text = strings.TrimLeftFunc(text, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' || r == '\u200B' })
+	for _, p := range [][2]string{{"/", "／"}, {"!", "！"}, {"#", "＃"}} {
+		if rest, ok := strings.CutPrefix(text, p[0]); ok {
+			return p[1] + rest
+		}
+	}
+	return text
+}
+
+// sendText 是要貼進 tmux 的人或秘書的文字（ECL-4）：一律 cleanPaste、safeLeading（開頭的 /、!、# 換全形，ECL-32）；鎖上的對話（有名單檔，或家已經鎖上）再把 `@` 換成全形 `＠`
+// ——輸入框的 `@路徑` 會讓平台直接把檔案內容讀進對話，不經過工具與 check hook（ECL-72）。沒鎖的家不動。
+func (e *Engine) sendText(name, text string) string {
+	text = safeLeading(cleanPaste(text))
+	if hasLock(e.d.Home, name) || homeParentalLocked(e.d.Home) {
+		text = strings.ReplaceAll(text, "@", "＠")
 	}
 	return text
 }
@@ -1372,7 +1585,7 @@ func (e *Engine) answerQuestion(name string, p *sdk.Pending, dec *sdk.Decision) 
 		return &sdk.EngineAnswerApprovalResponse{Reason: "keys"}
 	}
 	e.sleep(answerSettle)
-	if err := e.d.Tmux.Paste(name, strings.ReplaceAll(answer, "\n", " ")); err != nil {
+	if err := e.d.Tmux.Paste(name, strings.ReplaceAll(e.sendText(name, answer), "\n", " ")); err != nil {
 		return &sdk.EngineAnswerApprovalResponse{Reason: "keys"}
 	}
 	e.sleep(answerSettle)

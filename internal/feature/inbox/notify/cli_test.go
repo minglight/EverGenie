@@ -144,8 +144,8 @@ func TestShareCommandPrintsURL(t *testing.T) {
 	}
 	t.Setenv("EVERGENIE_AGENT", "")
 	mustRun(t, c, "share", "/tmp/a.png")
-	if req := f.got("notify.share").(*sdk.ShareRequest); req.Agent != "" {
-		t.Fatalf("owner(cli) is not an agent: %+v", req)
+	if req := f.got("notify.share").(*sdk.ShareRequest); req.Agent != cmdline.DefaultBy {
+		t.Fatalf("主人分享要報 owner(cli)（家長鎖上時沒寫是誰算秘書，NTF-12）：%+v", req)
 	}
 
 	f.sharePublic = "https://hub.example.ts.net"

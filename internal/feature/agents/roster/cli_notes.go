@@ -126,7 +126,7 @@ func memoryWrite(e *cmdline.Env, args []string) error {
 		var data []byte
 		if file == "-" {
 			data, err = io.ReadAll(e.In)
-		} else {
+		} else if err = cmdline.CheckLocalFile(file); err == nil {
 			data, err = os.ReadFile(cmdline.ExpandHome(file))
 		}
 		if err != nil {
@@ -261,7 +261,7 @@ func noteWrite(e *cmdline.Env, args []string) error {
 	var data []byte
 	if file == "-" {
 		data, err = io.ReadAll(e.In)
-	} else {
+	} else if err = cmdline.CheckLocalFile(file); err == nil {
 		data, err = os.ReadFile(cmdline.ExpandHome(file))
 	}
 	if err != nil {

@@ -74,6 +74,9 @@ func configGet(e *cmdline.Env, args []string) error {
 	return err
 }
 
+// parentalRotateNote 是改了 [parental] 之後的提醒（家長鎖的指南「設定」那段）。
+const parentalRotateNote = "家長鎖的設定改了：看板與核心馬上照新的擋；秘書已經開著的對話要重開才換——現在跑 evergenie sessions rotate --all（家鎖上時，鎖上之前開的對話在重開前什麼工具都不能用）。"
+
 func configSet(e *cmdline.Env, args []string) error {
 	if len(args) != 2 || strings.HasPrefix(args[0], "-") {
 		return cmdline.Usagef("用法：evergenie config set <設定名稱> <值>（值寫 TOML：\"文字\"、123、true、[…]；不合法的當成文字）")
@@ -83,6 +86,10 @@ func configSet(e *cmdline.Env, args []string) error {
 		return err
 	}
 	fmt.Fprintf(e.Out, "已設定 %s = %s（舊檔備份在 %s；要生效的部分請 evergenie sessions rotate --all 或重啟 serve）\n", r.Key, r.Value, r.Backup)
+	if r.Key == "parental" || strings.HasPrefix(r.Key, "parental.") {
+		// 家長鎖（DEV-182）：看板與核心馬上照新的；秘書已經開著的對話不會自己換（鎖上的家裡，鎖上之前開的對話一律用不了工具）。
+		fmt.Fprintln(e.Out, parentalRotateNote)
+	}
 	// 改完經 API 跑一次 doctor，馬上看到有沒有弄壞什麼。
 	res, err := system(e).Doctor(e.Ctx, &sdk.SystemDoctorRequest{})
 	if err != nil {

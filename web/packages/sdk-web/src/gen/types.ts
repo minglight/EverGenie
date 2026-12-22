@@ -805,6 +805,9 @@ export interface EngineStartRequest {
   resume_session_id?: string;
   first_message?: string;
   host_endpoint?: string;
+  locked?: boolean;
+  web?: boolean;
+  web_domains?: string[];
 }
 
 export interface EngineStartResponse {
@@ -1136,6 +1139,11 @@ export interface HomeBackupSection {
 export type HomeEnv = "prod" | "dev";
 
 export type HomeMode = "simple" | "full";
+
+export interface HomeParental {
+  locked: boolean;
+  manager?: string;
+}
 
 export interface HomeRestoreResult {
   ok: boolean;
@@ -1811,6 +1819,7 @@ export interface PackagePreviewResponse {
 
 export interface PackageReloadRequest {
   id?: string;
+  by?: Actor;
 }
 
 export interface PackageReloadResponse {
@@ -2191,6 +2200,7 @@ export interface PersonasTestRequest {
   model?: string;
   card?: string;
   style?: string;
+  by?: Actor;
 }
 
 export interface PersonasTestResponse {
@@ -3012,6 +3022,7 @@ export interface SystemGetModeResponse {
   version?: string;
   board_api?: number;
   public_url?: string;
+  parental?: HomeParental;
 }
 
 export interface SystemGetWorkMaxRequest {

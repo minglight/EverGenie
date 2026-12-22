@@ -919,6 +919,7 @@ const dict = {
   "settings.tab.display": "顯示",
   "settings.tab.log": "紀錄",
   // 設定分頁的分類（REQ-237）：常用的在上面，少用的收在「進階」。
+  "parental.notice": "這個家由{manager}管理，秘書的設定要請{manager}改。",
   "settings.cat.basic": "常用",
   "settings.cat.agents": "秘書",
   "settings.cat.advanced": "進階",

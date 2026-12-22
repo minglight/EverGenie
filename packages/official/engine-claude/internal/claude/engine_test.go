@@ -316,8 +316,8 @@ func TestPathHasFrameworkBin(t *testing.T) {
 	c := v.start("code", nil)
 	fw := filepath.Join(v.home, "framework", "bin")
 	path := envMap(c.Env)["PATH"]
-	if !strings.HasPrefix(path, fw+string(os.PathListSeparator)) || !strings.HasSuffix(path, "/usr/local/bin:/usr/bin") {
-		t.Fatalf("PATH 要在原本的前面加 framework/bin：%q", path)
+	if want := filepath.Dir(v.coreBin) + ":" + fw + ":"; !strings.HasPrefix(path, want) || !strings.HasSuffix(path, "/usr/local/bin:/usr/bin") {
+		t.Fatalf("PATH 要在原本的前面加這個核心的資料夾、framework/bin：%q", path)
 	}
 	if countKey(c.Env, "PATH") != 1 {
 		t.Fatalf("PATH 只能一個：%v", c.Env)
@@ -1222,5 +1222,61 @@ func TestDeliverRefusesWhenDialogAlreadyOpen(t *testing.T) {
 	}
 	if got := v.tmux.actions(); len(got) != 0 {
 		t.Fatalf("確認框開著不能貼也不能按：%+v", got)
+	}
+}
+
+// 送進 tmux 的文字一律先拿掉控制字元（所有家，不只鎖上的）：ESC[201~ 會提早結束括號貼上、後面變成真的按鍵（DEV-182 第三輪）。
+func TestCleanPasteStripsControlChars(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"原樣的文字\n第二行\t縮排", "原樣的文字\n第二行\t縮排"},
+		{"x\x1b[201~\r!echo", "x[201~\n!echo"},
+		{"a\r\nb\rc", "a\nb\nc"},
+		{"a\x00b\x07c\x7fd", "abcd"},
+		{"a\u0085b\u009bc", "abc"},
+		{"a\x9bb\xffc", "abc"},
+		{"表情 😀 與全形，", "表情 😀 與全形，"},
+	} {
+		if got := cleanPaste(tc.in); got != tc.want {
+			t.Errorf("cleanPaste(%q) = %q，要 %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// 送訊息、指令、回答權限詢問貼進 tmux 的文字都不帶 ESC。
+func TestDeliverPasteHasNoEscape(t *testing.T) {
+	v := newEngEnv(t)
+	v.tmux.setAlive("code", true)
+	if _, err := v.e.Deliver(context.Background(), &sdk.EngineDeliverRequest{Session: "code", Text: "x\x1b[201~\r!echo hi"}); err != nil {
+		t.Fatal(err)
+	}
+	pastes := v.tmux.callsOf("paste")
+	if len(pastes) != 1 || strings.ContainsAny(pastes[0].Arg, "\x1b\r") || !strings.Contains(pastes[0].Arg, "[201~") {
+		t.Fatalf("貼上的不能有 ESC、\\r：%+v", pastes)
+	}
+}
+
+// 秘書下的 evergenie 一定是這個核心：PATH 最前面是 EVERGENIE_CORE_BIN 所在的資料夾（裡面要有可執行的 evergenie）。
+// 找不到時沒鎖照舊（PATH 上找到的），鎖上不開對話（DEV-182 第五輪）。
+func TestPathPutsCoreBinFirst(t *testing.T) {
+	v := newEngEnv(t)
+	if c := v.start("code", nil); !strings.HasPrefix(envMap(c.Env)["PATH"], filepath.Dir(v.coreBin)+":") {
+		t.Fatalf("PATH 第一個要是核心的資料夾：%q", envMap(c.Env)["PATH"])
+	}
+	for name, env := range map[string][]string{
+		"沒設":     append([]string(nil), hostEnviron...),
+		"不是完整路徑": append(append([]string(nil), hostEnviron...), sdk.EnvCoreBin+"=core/evergenie"),
+		"資料夾裡沒有": append(append([]string(nil), hostEnviron...), sdk.EnvCoreBin+"="+filepath.Join(t.TempDir(), "evergenie")),
+	} {
+		v := newEngEnv(t)
+		v.environ = env
+		c := v.start("code", nil)
+		if p := envMap(c.Env)["PATH"]; !strings.HasPrefix(p, filepath.Join(v.home, "framework", "bin")+":") {
+			t.Errorf("%s：沒鎖照舊：%q", name, p)
+		}
+		r := v.req("kid")
+		r.Locked = true
+		if _, err := v.e.Start(context.Background(), r); err == nil {
+			t.Errorf("%s：鎖上找不到核心的 evergenie 要不開", name)
+		}
 	}
 }

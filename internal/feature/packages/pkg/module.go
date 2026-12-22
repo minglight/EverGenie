@@ -99,6 +99,7 @@ type Module struct {
 
 	mu         sync.Mutex
 	home       string
+	parental   platform.ParentalWatch // 家長鎖（DEV-182）：鎖上時從通知認領職位不動作（handleClaimAnswer）
 	officialAt string
 	external   ExternalSupervisor
 	engines    EngineStatuses // 引擎套件的狀態（packages.engine 健檢；SetEngines）

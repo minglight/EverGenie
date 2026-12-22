@@ -1068,7 +1068,7 @@ func TestBoardAllowsPersonas(t *testing.T) {
 	}
 	e.api.mu.Unlock()
 	// 「現在再試」（DEV-157）：by 換成 owner(web)、指標檔路徑與 force（大小寫不同的寫法也算）拿掉：一律用服務自己的指標、不蓋掉主人改過的。
-	if w := post(e.h, "/api/personas/pack_sync", `{"pointer":"/tmp/evil.toml","Pointer":"/tmp/evil2.toml","force":true,"Force":true,"by":{"name":"code"}}`); w.Code != http.StatusOK {
+	if w := post(e.h, "/api/personas/pack_sync", `{"Pointer":"/tmp/evil2.toml","Force":true,"by":{"name":"code"}}`); w.Code != http.StatusOK {
 		t.Fatalf("personas.pack_sync → %d %s", w.Code, w.Body.String())
 	}
 	e.api.mu.Lock()

@@ -55,6 +55,8 @@ type Module struct {
 
 	webCache accessCache // 跨站檢查要的 [web] 設定（cors.go），每個請求看 home.toml 有沒有改
 
+	parental platform.ParentalWatch // 家長鎖（parental.go），每個請求看 home.toml 鎖了沒
+
 	// 看板登入（login.go，DEV-178）
 	login    loginStore
 	limiter  loginLimiter

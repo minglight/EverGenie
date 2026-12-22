@@ -356,9 +356,10 @@ func TestDeliverDialogWaitsForAnswer(t *testing.T) {
 	f.want(t, e.ID, sdk.LifecycleNotified)
 }
 
-// 暫時的錯誤（paste／capture／enter）：退避重試，不會馬上重貼；試多久都留在排隊、不記失敗、不發提醒；每次的原因寫進歷程。
+// 暫時的錯誤（paste／capture）：退避重試，不會馬上重貼；試多久都留在排隊、不記失敗、不發提醒；每次的原因寫進歷程。
+// enter（按了送出沒看到她收下）有上限，見 TestDeliverEnterGivesUpAfterLimit。
 func TestDeliverTransientErrorsBackOff(t *testing.T) {
-	for _, reason := range []string{"paste", "capture", "enter"} {
+	for _, reason := range []string{"paste", "capture"} {
 		t.Run(reason, func(t *testing.T) {
 			f := dispatchSetup(t)
 			alarms := alarmEvents(t, f)
@@ -486,5 +487,49 @@ func TestPasteRetryLogIsThrottled(t *testing.T) {
 	f.tick()
 	if strings.Count(logs.String(), "貼上恢復了") != 1 {
 		t.Fatalf("貼進去了要補一行收尾：%s", logs.String())
+	}
+}
+
+// 引擎說「按了送出、沒看到她收下」（enter）：字可能已經送出去了（開頭是 / 的被平台當成指令執行），重貼到 PasteEnterLimit 次
+// 就記送不了、不再貼（SES-82）。中間貼進去一次就重新算。
+func TestDeliverEnterGivesUpAfterLimit(t *testing.T) {
+	f := dispatchSetup(t)
+	var logs bytes.Buffer
+	f.m.log = slog.New(slog.NewTextHandler(&logs, nil))
+	f.e.Configure(fake.Behavior{Delivered: false, Reason: "enter"})
+	e := f.send(t, ownerChat("/model sonnet"))
+	for i := 0; i < 40; i++ {
+		f.h.Clock.Advance(PasteRetryMax)
+		f.tick()
+	}
+	if n := len(f.deliveries()); n != PasteEnterLimit {
+		t.Fatalf("enter 最多貼 %d 次，貼了 %d 次", PasteEnterLimit, n)
+	}
+	got := f.get(t, e.ID)
+	if got.Lifecycle != sdk.LifecycleFailed || got.Reason != PasteEnterGiveUpReason {
+		t.Fatalf("到上限要記送不了：%s %q", got.Lifecycle, got.Reason)
+	}
+	// 主人送的看板上直接顯示「送不了」與原因（秘書寄的另有回音，echo.go）。
+	if !strings.Contains(logs.String(), "不再重貼") {
+		t.Fatalf("要記 log：%s", logs.String())
+	}
+
+	// 中間有一次貼進去：下一則重新算。
+	f2 := dispatchSetup(t)
+	f2.e.Configure(fake.Behavior{Delivered: false, Reason: "enter"})
+	e2 := f2.send(t, ownerChat("在嗎"))
+	for len(f2.deliveries()) < PasteEnterLimit-1 {
+		f2.h.Clock.Advance(PasteRetryMax)
+		f2.tick()
+	}
+	f2.e.Configure(fake.Behavior{Delivered: true})
+	f2.h.Clock.Advance(PasteRetryMax)
+	f2.tick()
+	f2.want(t, e2.ID, sdk.LifecycleNotified)
+	f2.m.recvMu.Lock()
+	left := f2.m.enterFails[e2.ID]
+	f2.m.recvMu.Unlock()
+	if left != 0 {
+		t.Fatalf("貼進去了要清掉次數：%d", left)
 	}
 }

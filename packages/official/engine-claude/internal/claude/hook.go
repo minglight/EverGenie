@@ -54,6 +54,13 @@ func (d HookDeps) sleep(t time.Duration) {
 	time.Sleep(t)
 }
 
+func (d HookDeps) getenv() func(string) string {
+	if d.Getenv != nil {
+		return d.Getenv
+	}
+	return sdk.Getenv
+}
+
 func (d HookDeps) now() time.Time {
 	if d.Now != nil {
 		return d.Now()
@@ -88,29 +95,42 @@ type hookPayload struct {
 	AgentID              string          `json:"agent_id"` // 掛勾在 subagent 裡觸發時才有（平台的共通欄位）；主對話沒有（ECL-60）
 }
 
-// RunHook 執行 `hook <事件>`。永遠回 0：任何錯誤都靜默（REQ-77）。
+// RunHook 執行 `hook <事件>`。永遠回 0：任何錯誤都靜默（REQ-77），家長鎖上的 check 例外（見下）。
 // 只有 PermissionRequest、context、check 可能往 stdout 印東西。
+//
+// 家長鎖（ECL-72）：check 在鎖上的對話（環境變數 EVERGENIE_PARENTAL_LOCKED=1、這個對話有鎖的名單、或家的 home.toml 鎖上了）
+// 出任何錯（環境變數缺、內容解不開、panic）都印 deny，不靜默放行；沒鎖的家照舊靜默。
 func RunHook(ctx context.Context, event string, stdin io.Reader, stdout io.Writer, d HookDeps) (code int) {
-	defer func() {
-		if recover() != nil {
-			code = 0
-		}
-	}()
 	getenv := d.Getenv
 	if getenv == nil {
 		getenv = sdk.Getenv
 	}
-	home, socket, session := getenv("EVERGENIE_HOME"), getenv("EVERGENIE_API_SOCKET"), getenv("EVERGENIE_SESSION")
-	if home == "" || socket == "" || session == "" {
+	failClosed := false // 這次 check 出錯要不要擋（鎖上的對話）
+	denyOnError := func() int {
+		if failClosed {
+			_, _ = stdout.Write(checkJSON("deny", lockDenyReason))
+		}
 		return 0
+	}
+	defer func() {
+		if recover() != nil {
+			code = denyOnError()
+		}
+	}()
+	home, socket, session := getenv("EVERGENIE_HOME"), getenv("EVERGENIE_API_SOCKET"), getenv("EVERGENIE_SESSION")
+	if event == "check" {
+		failClosed = getenv(sdk.EnvParentalLocked) == "1" || (home != "" && (homeParentalLocked(home) || (session != "" && hasLock(home, session))))
+	}
+	if home == "" || socket == "" || session == "" {
+		return denyOnError()
 	}
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
-		return 0
+		return denyOnError()
 	}
 	var p hookPayload
 	if err := json.Unmarshal(raw, &p); err != nil {
-		return 0
+		return denyOnError()
 	}
 	switch event {
 	case "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "StopFailure", "SessionEnd", "Notification", "PreCompact":
@@ -597,6 +617,15 @@ func checkJSON(decision, reason string) []byte {
 }
 
 func (h *hookRun) check(ctx context.Context) []byte {
+	// 家長鎖上的對話（lock.go）：名單外的一律擋，不問核心、不留給平台或帳號設定的放行。
+	rec := readLock(h.home, h.session)
+	if rec == nil && (h.d.getenv()(sdk.EnvParentalLocked) == "1" || homeParentalLocked(h.home)) {
+		// 家鎖上了，這個對話卻是鎖上之前開的（沒有名單）：什麼都不放，請主人重開。
+		return checkJSON("deny", lockRestartReason)
+	}
+	if rec != nil && !rec.permits(h.p.ToolName, h.p.ToolInput, h.p.Cwd) {
+		return checkJSON("deny", lockDenyReason)
+	}
 	class := Classify(h.classify, h.p.ToolName, h.p.ToolInput)
 	cctx, cancel := context.WithTimeout(ctx, orDefault(h.d.CheckTimeout, checkTimeout))
 	defer cancel()

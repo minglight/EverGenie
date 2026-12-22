@@ -124,7 +124,7 @@ func (m *Module) Tick(ctx context.Context, now time.Time) {
 	}
 }
 
-// handleAnswer：主人在通知上按了「核准」或「拒絕」；「晚點再看」不動作，留在待審。
+// handleAnswer：主人在通知上按了「核准」或「拒絕」；「晚點再看」不動作，留在待審。家長鎖上時都不動作。
 func (m *Module) handleAnswer(ctx context.Context, ev *sdk.BusSubscribeResponse) error {
 	if ev == nil || ev.Topic != "notice.answered" {
 		return nil
@@ -144,6 +144,12 @@ func (m *Module) handleAnswer(ctx context.Context, ev *sdk.BusSubscribeResponse)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// 家長鎖上（DEV-182，PLT-30）：看板上回答通知的可能是孩子，核准權限申請要家長在自己的家做。不動作、申請留在待審，
+	// 記一行 log（通知沒有「改寫已回答的通知」的機制；看板那層 notify.answer 已先回 403，這裡是第二道）。
+	if p := m.parental.Get(m.home); p.Locked {
+		m.warn("這個家由" + p.ManagerName() + "管理：權限申請的通知被回答「" + strings.TrimSpace(text) + "」，家長鎖上，不動作")
+		return nil
+	}
 	if err := m.ready(ctx); err != nil {
 		return err
 	}

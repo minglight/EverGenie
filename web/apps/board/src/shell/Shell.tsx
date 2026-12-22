@@ -8,6 +8,7 @@ import { AgentFilterBar } from "../components/AgentFilterBar";
 import { BackBar, useBackTrail } from "../components/BackLink";
 import { sectionOf, sectionTitleOf } from "../components/SectionTabs";
 import { useLiveUpdates } from "../data/live";
+import { parentalQuery } from "../data/parental";
 import { menuQuery, modeQuery, pagesQuery } from "../data/queries";
 import { useOkSites, useViewedHome } from "../data/sites";
 import { usePresenceReporter } from "../data/viewing";
@@ -43,6 +44,8 @@ export function Shell() {
   const menu = useQuery({ ...menuQuery(), retry: 2 });
   // 通知的簡單／完整：外殼啟動就讀一次，設定頁的 useMode（pages/settings/mode.ts）共用同一份快取。選單不再依模式變（2026-10-28，Goal 一律顯示）。
   useQuery(modeQuery());
+  // 家長鎖（DEV-182）：外殼啟動就讀，設定頁、角色頁、排程打開時已經知道要不要收起改設定的按鈕。
+  useQuery(parentalQuery());
   useLiveUpdates();
   const waited = useAfter(MENU_GRACE_MS);
   const missing = menu.data === undefined;

@@ -25,6 +25,9 @@ func runCLI(ctx context.Context, args []string, client *sdk.Client, stdio cmdlin
 	code := cmdline.Run(ctx, args, client, stdio, cmds, helpFooter)
 	if home, other := cmdline.OtherHome(); other && len(args) > 0 && args[0] != "help" && args[0] != "--help" && args[0] != "-h" && stdio.Err != nil {
 		fmt.Fprintln(stdio.Err, otherHomeNote(home))
+		if cmdline.ParentDelegate() {
+			fmt.Fprintln(stdio.Err, "（你來自這個家的家長的家，這次以家長身分下指令）")
+		}
 	}
 	return code
 }

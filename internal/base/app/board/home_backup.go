@@ -91,6 +91,11 @@ func (m *Module) serveHomeBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	home := m.homeDir()
+	// 家長鎖（DEV-182，WEB-203）：整個家的備份含家的設定，鎖上時不給下載。
+	if p := m.parental.Get(home); p.Locked {
+		writeStatusError(w, http.StatusForbidden, &sdk.Error{Code: sdk.ErrorCodeForbidden, Message: platform.ParentalMessage(p)})
+		return
+	}
 	kind, name, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, homeBackupPrefix), "/")
 	if !ok || home == "" || !platform.IsHomeBackupKind(kind) || !platform.IsHomeBackupName(name) {
 		http.NotFound(w, r)

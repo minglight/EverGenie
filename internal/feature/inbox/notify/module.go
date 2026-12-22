@@ -75,6 +75,7 @@ type Module struct {
 	mu         sync.Mutex
 	home       string
 	config     *platform.Home
+	parental   platform.ParentalWatch // 家長鎖（DEV-182）：鎖上時秘書只能分享家裡的檔案（ShareAs）
 	prefs      Prefs
 	log        *slog.Logger
 	registered bool

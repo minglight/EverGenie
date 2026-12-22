@@ -220,6 +220,7 @@ type DenialRecorder interface {
 type Module struct {
 	trustLevels    TrustLevels
 	denialRecorder DenialRecorder
+	parental       platform.ParentalWatch // 家長鎖（DEV-182）：開 session 帶 Locked、動作檢查擋改設定；每次看 home.toml
 	inFlight       map[string]bool
 	typedOver      map[string]string    // session → 主人打字蓋過的選擇題編號（SES-70，同一題只收一次）
 	mainReopen     map[string]time.Time // 主要 session 上次因為有話要給她而叫醒的時間（openMain）
@@ -297,10 +298,13 @@ type Module struct {
 	staleAsks  []string
 	// 貼上的重試（REQ-391、S5-2）：tries＝引擎說沒送到幾次（決定退避多久）、retryAt＝下一次可以再試的時間、
 	// dialogAt＝引擎上次說這個 session 的畫面開著確認框的時間。只決定多久再試，不判失敗。
-	recvMu   sync.Mutex
-	tries    map[string]int
-	retryAt  map[string]time.Time
-	dialogAt map[string]time.Time
+	recvMu sync.Mutex
+	tries  map[string]int
+	// enterFails＝引擎說「按了送出、沒看到她收下」（enter）幾次：那幾次字可能已經送出去了（例：被平台當成指令執行、
+	// 不會有開始的事件），重貼有上限（PasteEnterLimit，SES-82）。
+	enterFails map[string]int
+	retryAt    map[string]time.Time
+	dialogAt   map[string]time.Time
 }
 
 func New(d Deps) *Module {

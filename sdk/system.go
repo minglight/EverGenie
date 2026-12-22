@@ -198,6 +198,14 @@ type SystemGetModeResponse struct {
 	Version   string `json:"version,omitempty"`    // 目前執行的版本（跟 system.update_status 的 current 同來源）
 	BoardAPI  int    `json:"board_api,omitempty"`  // 這台提供的看板介面等級（BoardAPILevel）；0＝S3 之前的版本
 	PublicURL string `json:"public_url,omitempty"` // home.toml web.public_url（去掉結尾斜線）；沒寫是空
+	// 家長鎖（home.toml [parental]）：鎖上時看板不給改秘書的設定；沒有這段＝沒鎖。
+	Parental *HomeParental `json:"parental,omitempty"`
+}
+
+// HomeParental 是家長鎖的狀態：locked＝鎖上（只有在那台電腦上直接下指令才改得動秘書的設定）；manager＝看板上寫「這個家由誰管理」（沒填是「家長」）。
+type HomeParental struct {
+	Locked  bool   `json:"locked"`
+	Manager string `json:"manager,omitempty"`
 }
 
 // BoardAPILevel 是看板跨台呼叫的介面等級：看板要的等級比那台的 board_api 高，就只在那台的區塊提示「版本太舊」。

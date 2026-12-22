@@ -1688,3 +1688,99 @@ func TestSetPrefsKeepsImportantStaleDays(t *testing.T) {
 		t.Fatalf("important_stale_days 不見了：\n%s %v", data, err)
 	}
 }
+
+// 家長鎖上時秘書只能分享家裡的檔案（附件資料夾也算），家以外、家的 settings 與暫存回 403＋家長訊息；
+// 主人與 system 照舊，沒鎖時秘書也照舊（DEV-182）。
+func TestShareParentalLockKeepsSecretaryInsideHome(t *testing.T) {
+	m, h, _, _ := fixture(t)
+	t.Setenv("HOME", t.TempDir())
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	write(t, outside, "x")
+	inHome := filepath.Join(h.Dir, "vault", "notes", "science.md")
+	write(t, inHome, "x")
+	inShare := filepath.Join(platform.SharesDir(h.Dir), "photo.png")
+	write(t, inShare, "x")
+	runtimeFile := filepath.Join(platform.RuntimeDir(h.Dir), "logs", "core.log")
+	write(t, runtimeFile, "x")
+	link := filepath.Join(h.Dir, "vault", "notes", "link.txt")
+	homeBak := filepath.Join(h.Dir, "home.toml.bak-20261222-x")
+	write(t, homeBak, "x")
+	settingsBak := filepath.Join(h.Dir, "settings.bak-20261222-x", "trust.toml")
+	write(t, settingsBak, "x")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ShareAs(ctx, outside, "science"); err != nil {
+		t.Fatalf("沒鎖時秘書照舊能分享：%v", err)
+	}
+	path := filepath.Join(h.Dir, "home.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, path, string(data)+"\n[parental]\nlocked = true\nmanager = \"爸爸\"\n")
+	for name, p := range map[string]string{"家以外": outside, "連結到家以外": link, "暫存": runtimeFile, "home.toml": path, "home.toml 的備份": homeBak, "settings 的備份": settingsBak} {
+		_, err := m.ShareAs(ctx, p, "science")
+		if platform.CodeOf(err) != sdk.ErrorCodeForbidden || err.Error() != "這個家由爸爸管理：秘書只能分享這個家裡的檔案。" {
+			t.Errorf("%s：鎖上時秘書要被擋，是 %v", name, err)
+		}
+	}
+	for name, p := range map[string]string{"家裡": inHome, "附件資料夾": inShare} {
+		if _, err := m.ShareAs(ctx, p, "science"); err != nil {
+			t.Errorf("%s：鎖上時秘書照樣能分享：%v", name, err)
+		}
+	}
+	for _, by := range []string{"owner(cli)", "system"} {
+		if _, err := m.ShareAs(ctx, outside, by); err != nil {
+			t.Errorf("%q 不受家長鎖限制：%v", by, err)
+		}
+	}
+	if _, err := m.Share(ctx, outside); err != nil {
+		t.Errorf("核心自己（Share）不受家長鎖限制：%v", err)
+	}
+	// 沒寫是誰：鎖上時算秘書（最嚴，DEV-182 第二輪 L-C）。
+	if _, err := m.ShareAs(ctx, outside, ""); platform.CodeOf(err) != sdk.ErrorCodeForbidden {
+		t.Errorf("沒寫是誰要算秘書、被擋，是 %v", err)
+	}
+	if _, err := m.ShareAs(ctx, inHome, ""); err != nil {
+		t.Errorf("沒寫是誰、分享家裡的檔照常：%v", err)
+	}
+}
+
+// 家長鎖上時秘書下的通知（API 入口）網址與圖片只收站內路徑，外部網址回 403＋家長訊息；主人、system、沒鎖照常
+// （DEV-182 第三輪：外部網址會繞過上網的網站名單）。
+func TestSendParentalLockKeepsLinksOnSite(t *testing.T) {
+	m, h, _, _ := fixture(t)
+	s := &service{m: m}
+	send := func(by, url, image string) error {
+		_, err := s.Send(ctx, &sdk.NotifySendRequest{Category: sdk.CategoryDone, Title: "看看", URL: url, Image: image, Agent: "science", By: &sdk.Actor{Name: by}})
+		return err
+	}
+	if err := send("science", "https://example.com/x", ""); err != nil {
+		t.Fatalf("沒鎖時照常：%v", err)
+	}
+	path := filepath.Join(h.Dir, "home.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, path, string(data)+"\n[parental]\nlocked = true\nmanager = \"爸爸\"\n")
+	for _, c := range []struct{ url, image string }{{"https://example.com/x", ""}, {"", "https://example.com/a.png"}, {"//example.com/x", ""}, {"javascript:alert(1)", ""}} {
+		if err := send("science", c.url, c.image); platform.SDKError(err).Code != sdk.ErrorCodeForbidden || !strings.Contains(err.Error(), "這個家由爸爸管理") {
+			t.Errorf("%+v：鎖上時秘書的外部網址要 403，是 %v", c, err)
+		}
+	}
+	if err := send("", "https://example.com/x", ""); platform.SDKError(err).Code != sdk.ErrorCodeForbidden {
+		t.Errorf("沒寫是誰算秘書：%v", err)
+	}
+	for _, c := range []struct{ url, image string }{{"/tasks/T-1", ""}, {"", "/share/01X-a.png"}, {"", ""}} {
+		if err := send("science", c.url, c.image); err != nil {
+			t.Errorf("%+v：站內路徑照常：%v", c, err)
+		}
+	}
+	for _, by := range []string{"owner(cli)", "system"} {
+		if err := send(by, "https://example.com/x", ""); err != nil {
+			t.Errorf("%s 不受限：%v", by, err)
+		}
+	}
+}

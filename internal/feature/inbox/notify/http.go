@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/minglight/evergenie/internal/base/app"
 	"github.com/minglight/evergenie/internal/base/platform"
@@ -32,6 +33,13 @@ func (s *service) fail(err error) error {
 }
 
 func (s *service) Send(ctx context.Context, req *sdk.NotifySendRequest) (*sdk.NotifySendResponse, error) {
+	who := req.Agent
+	if req.By != nil && strings.TrimSpace(req.By.Name) != "" {
+		who = strings.TrimSpace(req.By.Name)
+	}
+	if err := s.m.parentalLinks(who, req.URL, req.Image); err != nil {
+		return nil, s.fail(err)
+	}
 	n, err := s.m.Send(ctx, &sdk.Notification{Category: req.Category, Title: req.Title, Context: req.Context, Todo: req.Todo, Options: req.Options, URL: req.URL, Image: req.Image, Agent: req.Agent, Room: req.Room, Task: req.Task, Reminder: req.Reminder, Urgent: req.Urgent, Inline: req.Inline, Lane: req.Lane, Link: req.Link})
 	if err != nil {
 		return nil, s.fail(err)
@@ -129,9 +137,9 @@ func (s *service) Watch(ctx context.Context, req *sdk.NotifyWatchRequest, send f
 }
 
 // Share 把本機檔案複製進分享資料夾並回 /share 網址（REQ-34）。
-// 安全限制在 Module.Share；請求的 Agent 只說是誰分享的。
+// 安全限制在 Module.ShareAs；請求的 Agent 是誰分享的（家長鎖上時秘書只能分享家裡的檔案）。
 func (s *service) Share(ctx context.Context, req *sdk.ShareRequest) (*sdk.ShareResponse, error) {
-	out, err := s.m.Share(ctx, req.Path)
+	out, err := s.m.ShareAs(ctx, req.Path, req.Agent)
 	if err != nil {
 		return nil, s.fail(err)
 	}

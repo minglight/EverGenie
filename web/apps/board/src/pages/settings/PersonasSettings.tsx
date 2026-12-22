@@ -6,9 +6,11 @@ import { Check, ChevronRight, Download, Plus, Upload } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ActionButton } from "../../components/ActionButton";
 import { FormDialog } from "../../components/FormDialog";
+import { ParentalNotice } from "../../components/ParentalNotice";
 import { Pill, type PillTone } from "../../components/Pill";
 import { LoadFailed, LoadingBlock } from "../../components/StateViews";
 import { useAgents } from "../../data/agents";
+import { useParental } from "../../data/parental";
 import { packageListQuery } from "../../data/queries";
 import { t } from "../../i18n/zh-TW";
 import { reasonOf } from "../../lib/reason";
@@ -507,7 +509,8 @@ function NewPersonaDialog({
   );
 }
 
-function Library({ openNew }: { openNew: boolean }) {
+// locked：家長鎖上（DEV-182），只列角色小卡，沒有新增、匯入、匯出。
+function Library({ openNew, locked }: { openNew: boolean; locked: boolean }) {
   const query = useQuery(personasQuery);
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -535,35 +538,37 @@ function Library({ openNew }: { openNew: boolean }) {
           {t("settings.personas.list.title")}
         </h2>
         {/* 新增、匯入、匯出收在右上的「⋯」（DEV-156 U-15）：這頁平常是來看角色的，不讓做角色的鈕搶走注意力。 */}
-        <MoreMenu
-          label={t("settings.personas.menu")}
-          title={t("settings.personas.list.title")}
-          testId="persona-list-menu"
-          className="text-muted hover:bg-hover hover:text-fg"
-          items={[
-            {
-              key: "new",
-              label: t("settings.personas.new"),
-              icon: <Plus aria-hidden="true" className="size-4" />,
-              onSelect: () => setCreating(true),
-              testId: "persona-new-open",
-            },
-            {
-              key: "import",
-              label: t("settings.personas.import.button"),
-              icon: <Upload aria-hidden="true" className="size-4" />,
-              onSelect: () => setTransfer("import"),
-              testId: "persona-import-open",
-            },
-            {
-              key: "export",
-              label: t("settings.personas.export.button"),
-              icon: <Download aria-hidden="true" className="size-4" />,
-              onSelect: () => setTransfer("export"),
-              testId: "persona-export-open",
-            },
-          ]}
-        />
+        {locked ? null : (
+          <MoreMenu
+            label={t("settings.personas.menu")}
+            title={t("settings.personas.list.title")}
+            testId="persona-list-menu"
+            className="text-muted hover:bg-hover hover:text-fg"
+            items={[
+              {
+                key: "new",
+                label: t("settings.personas.new"),
+                icon: <Plus aria-hidden="true" className="size-4" />,
+                onSelect: () => setCreating(true),
+                testId: "persona-new-open",
+              },
+              {
+                key: "import",
+                label: t("settings.personas.import.button"),
+                icon: <Upload aria-hidden="true" className="size-4" />,
+                onSelect: () => setTransfer("import"),
+                testId: "persona-import-open",
+              },
+              {
+                key: "export",
+                label: t("settings.personas.export.button"),
+                icon: <Download aria-hidden="true" className="size-4" />,
+                onSelect: () => setTransfer("export"),
+                testId: "persona-export-open",
+              },
+            ]}
+          />
+        )}
       </div>
       <TransferDialogs cards={cards} open={transfer} onClose={() => setTransfer("")} />
       {cards.length === 0 ? (
@@ -592,7 +597,7 @@ function Library({ openNew }: { openNew: boolean }) {
         </section>
       )}
       <NewPersonaDialog
-        open={creating}
+        open={creating && !locked}
         onClose={() => {
           setCreating(false);
           // ?new=1（別的頁面連來「新增角色」）只管一進來打開；關掉就拿掉，重新整理不會再跳出來。
@@ -1013,6 +1018,21 @@ function MineEditor({
   );
 }
 
+/** 家長鎖上時（DEV-182）任何一張卡都只看內文：沒有複製、修改、上線、說話測試。 */
+function ReadOnlyBody({ body }: { body: string }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <h3 className="text-[13px] font-semibold">{t("settings.personas.detail.body")}</h3>
+      <pre
+        data-testid="persona-body-readonly"
+        className="max-h-[60vh] overflow-auto rounded-xl border border-border bg-surface p-3 text-[13px] leading-relaxed break-words whitespace-pre-wrap"
+      >
+        {body}
+      </pre>
+    </div>
+  );
+}
+
 /**
  * 一位角色的「介紹」分頁（DEV-143，原 ?card= 的詳情）：官方卡唯讀＋複製、套件卡、我的卡的編輯與上線、說話測試。
  * 擔任哪個職位、匯出由角色頁（PersonaPage）放在這段後面。
@@ -1046,6 +1066,8 @@ export function PersonaIntro({
   }, [saved]);
 
   const reload = () => void client.invalidateQueries({ queryKey: ["personas"] });
+  const { locked } = useParental();
+  if (locked) return <ReadOnlyBody body={body} />;
   return (
     <>
       {card.shadowed ? (
@@ -1076,12 +1098,15 @@ export function PersonaIntro({
 
 // 「角色」頁的清單（REQ-130；DEV-117 從設定搬到 /personas；DEV-143 一位角色一頁）：角色小卡、新增、匯入匯出、說話層強度；
 // 點小卡進 /personas/<代號>（PersonaPage）。角色清單放上面：說話層四個選項很高，放前面手機要捲一整頁才看得到角色（WEB-108）。
+// 家長鎖上（DEV-182）：頂端一行「這個家由誰管理」，只看角色；說話層強度不出現。
 export function PersonasSettings() {
   const search = useSearch({ strict: false }) as { new?: boolean };
+  const parental = useParental();
   return (
     <div className="flex flex-col gap-6">
-      <Library openNew={search.new === true} />
-      <StyleSection />
+      {parental.locked ? <ParentalNotice manager={parental.manager} /> : null}
+      <Library openNew={search.new === true} locked={parental.locked} />
+      {parental.locked ? null : <StyleSection />}
     </div>
   );
 }

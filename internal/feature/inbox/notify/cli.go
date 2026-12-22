@@ -24,8 +24,8 @@ func sendCmd(e *cmdline.Env, a []string) error {
 	if err != nil {
 		return err
 	}
-	if !p.Set["agent"] && e.By != cmdline.DefaultBy {
-		p.Req.Agent = e.By
+	if (!p.Set["agent"] || cmdline.ParentalLocked()) && e.By != cmdline.DefaultBy {
+		p.Req.Agent = e.By // 家長鎖上的對話不能用 --agent 換成別人（核心照分享的人判斷能分享哪些檔，NTF 說明卡）
 	}
 	return cmdline.Send(e, p, api(e).Send, func(r *sdk.NotifySendResponse) any { return r.Notification })
 }
@@ -45,7 +45,9 @@ func shareCmd(e *cmdline.Env, a []string) error {
 		return cmdline.Usagef("路徑不正確：%s", p.Pos[0])
 	}
 	p.Req.Path = path
-	if !p.Set["agent"] && e.By != cmdline.DefaultBy {
+	if !p.Set["agent"] || cmdline.ParentalLocked() {
+		// 分享的人就是下指令的人（主人是 owner(cli)）；家長鎖上的對話不能用 --agent 換成別人
+		// （核心照分享的人判斷能分享哪些檔，沒寫是誰算秘書，NTF 說明卡）。
 		p.Req.Agent = e.By
 	}
 	resp, err := api(e).Share(e.Ctx, p.Req)
