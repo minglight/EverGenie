@@ -10,6 +10,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { matchAgent } from "../../data/agentFilter";
 import { type AgentView, agentKey, useSiteAgents } from "../../data/agents";
+import { matchGoal } from "../../data/goalAgents";
 import { notificationsQuery, overviewQuery, threadsQuery } from "../../data/queries";
 import { dataOf, type Site, type SiteRef, useSites } from "../../data/sites";
 import {
@@ -129,9 +130,12 @@ export interface SitePeriodGoals {
 
 /**
  * 各台現在這一期的目標（DEV-179，web.get_overview 的 period_goals）：不合併，一台一份、標台名；
- * 順序月、季、年（月是主線）。只列有設的。
+ * 順序月、季、年（月是主線）。只列有設的；秘書篩選時只留標了她的（好幾位負責時任何一位都算，DEV-189）。
  */
-export function periodGoalsBySite(parts: readonly SiteOverview[]): SitePeriodGoals[] {
+export function periodGoalsBySite(
+  parts: readonly SiteOverview[],
+  picked: readonly string[],
+): SitePeriodGoals[] {
   return parts.map((p) => {
     const pg = p.data?.period_goals;
     const goals: { kind: PeriodKind; goal: PeriodGoal }[] = [];
@@ -139,7 +143,8 @@ export function periodGoalsBySite(parts: readonly SiteOverview[]): SitePeriodGoa
       // 同一期可以有好幾個（DEV-183）；還沒更新的別台只給第一個（month／quarter／year）。
       const one = pg?.[kind];
       const all = pg?.[`${kind}s`] ?? (one ? [one] : []);
-      for (const g of all) if (g.goal) goals.push({ kind, goal: g });
+      for (const g of all)
+        if (g.goal && matchGoal(picked, g.goal, p.site.key)) goals.push({ kind, goal: g });
     }
     return { site: p.site, goals, loaded: p.data !== undefined };
   });

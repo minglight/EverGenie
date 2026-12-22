@@ -1,9 +1,9 @@
 import { ApiError, api, type Goal } from "@evergenie/sdk-web";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { goalProposers, matchGoal } from "../../data/goalAgents";
 import { apiFor, type SiteRef } from "../../data/sites";
 import { goalDraftErrors, goalDraftOf, goalPatch } from "./GoalEdit";
 import {
-  goalProposers,
   goalRoomFirstMessage,
   goalRoomName,
   goalRoomQuery,
@@ -11,7 +11,6 @@ import {
   goalViewCounts,
   goalViewOf,
   groupGoals,
-  matchGoal,
   openGoalRoom,
 } from "./goals";
 

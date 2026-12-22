@@ -2,6 +2,7 @@ package goal
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -154,6 +155,44 @@ func TestSecretaryRecordsPeriodGoalOnlyFromOwner(t *testing.T) {
 	}
 	if len(n.sent) != 0 {
 		t.Fatalf("不寄確認通知，寄了 %d 則", len(n.sent))
+	}
+}
+
+// DEV-189：期間目標可以標好幾位負責秘書，同一個月工作、生活、運動各一個；只是標示，開、改、結都不傳話。
+func TestPeriodGoalAgentsAreOnlyALabel(t *testing.T) {
+	m, _, _, _ := fixture(t)
+	mail := &fakeMail{}
+	m.d.Mail = mail
+	for _, c := range []struct {
+		text   string
+		agents []string
+	}{{"工作", []string{"work", "code"}}, {"生活", []string{"life"}}, {"運動", nil}} {
+		g, err := m.Create(ctx, CreateSpec{Text: c.text, Criteria: "做到了", Agents: c.agents, Period: "2026-10", By: "owner(web)"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := c.agents
+		if want == nil {
+			want = []string{"owner(web)"}
+		}
+		if got := agentsOf(g); !slices.Equal(got, want) {
+			t.Fatalf("%s：負責的秘書是 %v，要 %v", c.text, got, want)
+		}
+	}
+	r, err := m.Periods(ctx)
+	if err != nil || len(r.Current.Months) != 3 {
+		t.Fatalf("三個月目標都要列：%+v %v", r, err)
+	}
+	id := r.Current.Months[2].Goal.ID
+	g, err := m.Update(ctx, UpdateSpec{ID: id, Agents: &[]string{"life", "code"}, By: "owner(web)"})
+	if err != nil || !slices.Equal(agentsOf(g), []string{"life", "code"}) || len(g.Edits) != 1 {
+		t.Fatalf("期間目標之後也能補標秘書：%+v %v", g, err)
+	}
+	if _, err := m.Done(ctx, id, "", "owner(web)"); err != nil {
+		t.Fatal(err)
+	}
+	if len(mail.sent) != 0 {
+		t.Fatalf("標示不傳話，傳了 %d 則", len(mail.sent))
 	}
 }
 

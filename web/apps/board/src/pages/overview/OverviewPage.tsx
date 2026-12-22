@@ -55,10 +55,10 @@ export function OverviewPage() {
   const { items, threads, reminders } = work;
   // 今天頁最上面（DEV-179）：現在這一期的目標（各台一份）＋「今天三件」（各台的合起來照 rank 取前 3）。
   const focus = useMemo(() => mergeFocus(parts, picked), [parts, picked]);
-  const periods = useMemo(() => periodGoalsBySite(parts), [parts]);
+  const periods = useMemo(() => periodGoalsBySite(parts, picked), [parts, picked]);
   const top = (
     <>
-      <PeriodGoalsLine sites={periods} />
+      <PeriodGoalsLine sites={periods} filtered={filtered} />
       <FocusSection items={focus} now={now} />
     </>
   );

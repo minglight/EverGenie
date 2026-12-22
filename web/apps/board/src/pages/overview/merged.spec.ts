@@ -262,7 +262,7 @@ describe("今天三件與期間目標", () => {
       },
       { site: B, data: undefined, failed: false },
     ];
-    const got = periodGoalsBySite(parts);
+    const got = periodGoalsBySite(parts, []);
     expect(got[0]?.goals.map((x) => x.kind)).toEqual(["month", "year"]);
     expect(got[0]?.loaded).toBe(true);
     expect(got[1]?.loaded).toBe(false);
@@ -273,15 +273,51 @@ describe("今天三件與期間目標", () => {
       open_tasks: 0,
       open_reminders: 0,
     });
-    const got = periodGoalsBySite([
+    const got = periodGoalsBySite(
+      [
+        {
+          site: A,
+          data: overview({
+            period_goals: { month: g("GOAL-1"), months: [g("GOAL-1"), g("GOAL-2")] },
+          }),
+          failed: false,
+        },
+      ],
+      [],
+    );
+    expect(got[0]?.goals.map((x) => x.goal.goal?.id)).toEqual(["GOAL-1", "GOAL-2"]);
+  });
+  test("TestPeriodGoalsFollowAgentFilter：篩選秘書時只留標了她的，任何一位負責都算；照台分（DEV-189）", () => {
+    const g = (id: string, agent: string, agents?: string[]) => ({
+      goal: { id, period: "2026-12", agent, agents },
+      open_tasks: 0,
+      open_reminders: 0,
+    });
+    const parts: SiteOverview[] = [
       {
         site: A,
         data: overview({
-          period_goals: { month: g("GOAL-1"), months: [g("GOAL-1"), g("GOAL-2")] },
+          period_goals: {
+            months: [
+              g("GOAL-1", "work", ["work", "code"]),
+              g("GOAL-2", "life"),
+              g("GOAL-3", "owner(web)"),
+            ],
+          },
         }),
         failed: false,
       },
-    ]);
-    expect(got[0]?.goals.map((x) => x.goal.goal?.id)).toEqual(["GOAL-1", "GOAL-2"]);
+      {
+        site: B,
+        data: overview({ period_goals: { months: [g("GOAL-9", "code")] } }),
+        failed: false,
+      },
+    ];
+    const ids = (picked: string[]) =>
+      periodGoalsBySite(parts, picked).map((s) => s.goals.map((x) => x.goal.goal?.id));
+    expect(ids([])).toEqual([["GOAL-1", "GOAL-2", "GOAL-3"], ["GOAL-9"]]);
+    expect(ids(["code"])).toEqual([["GOAL-1"], []]);
+    expect(ids(["life"])).toEqual([["GOAL-2"], []]);
+    expect(ids(["amy-office/code"])).toEqual([[], ["GOAL-9"]]);
   });
 });

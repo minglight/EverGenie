@@ -2,8 +2,9 @@ import type { Goal, GoalsUpdateRequest } from "@evergenie/sdk-web";
 import { type AgentOption, AgentPicker, cn, Field } from "@evergenie/ui";
 import { useState } from "react";
 import { EditButton, EditDialog, EditGroup, editInputClass } from "../../components/EditForm";
+import { goalAgents } from "../../data/goalAgents";
 import { type TextKey, t } from "../../i18n/zh-TW";
-import { goalAgents, toggleAgent } from "./goalText";
+import { toggleAgent } from "./goalText";
 
 export interface GoalDraft {
   title: string;
@@ -50,7 +51,7 @@ export function goalDraftErrors(
   return errors;
 }
 
-/** Goal 詳情的「編輯」（DEV-183）：只有主人能改，秘書改不了；期間目標不指定秘書，不顯示那一欄。
+/** Goal 詳情的「編輯」（DEV-183）：只有主人能改，秘書改不了；期間目標的負責秘書只是標示（DEV-189），說明換一句。
  * 按鈕只在進行中出現；打到一半秘書回報完成，表單留著、存的時候說原因，打的字不會不見。 */
 export function GoalEdit({
   goal,
@@ -146,16 +147,17 @@ function GoalEditDialog({
           />
         )}
       </Field>
-      {goal.period ? null : (
-        <EditGroup label={t("goal.new.agent")} hint={t("goal.new.agent.hint")}>
-          <AgentPicker
-            label={t("goal.new.agent")}
-            value={draft.agents}
-            agents={agents}
-            onChange={(v) => set("agents", toggleAgent(draft.agents, v))}
-          />
-        </EditGroup>
-      )}
+      <EditGroup
+        label={t("goal.new.agent")}
+        hint={t(goal.period ? "goal.new.period.agent.hint" : "goal.new.agent.hint")}
+      >
+        <AgentPicker
+          label={t("goal.new.agent")}
+          value={draft.agents}
+          agents={agents}
+          onChange={(v) => set("agents", toggleAgent(draft.agents, v))}
+        />
+      </EditGroup>
       <p className="text-xs text-muted">
         {t(goal.period ? "goal.edit.note.period" : "goal.edit.note")}
       </p>

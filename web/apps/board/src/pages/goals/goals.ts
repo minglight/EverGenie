@@ -9,10 +9,9 @@ import {
 } from "@evergenie/sdk-web";
 import { showToast } from "@evergenie/ui";
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
-import { matchAgent } from "../../data/agentFilter";
+import { matchGoal } from "../../data/goalAgents";
 import { apiFor, PRIMARY, type SiteRef, siteKey } from "../../data/sites";
 import { t } from "../../i18n/zh-TW";
-import { goalAgents } from "./goalText";
 
 // Goal 頁的資料（REQ-203；D-39）。所有 Goal 一次抓（量很小），分段在畫面上切。
 // 每台各一份（S3-7b）：查詢的 key 經 siteKey 帶台名（主伺服器跟 S3 之前一樣），動作送到 Goal 所在的台。
@@ -43,17 +42,6 @@ export function groupGoals(goals: readonly Goal[]): Record<GoalView, Goal[]> {
   out.draft.sort((a, b) => stamp(b, false) - stamp(a, false));
   out.ended.sort((a, b) => stamp(b, true) - stamp(a, true));
   return out;
-}
-
-/** 篩選與徽章看「誰的」：Goal 的每一位負責秘書（DEV-183 起可以好幾位），沒有就是開的人。 */
-export function goalProposers(g: Goal): string[] {
-  const agents = goalAgents(g);
-  return agents.length > 0 ? agents : g.by ? [g.by] : [];
-}
-
-/** 這個 Goal 在不在秘書篩選裡：任何一位負責的對上就算。 */
-export function matchGoal(picked: readonly string[], g: Goal, site: string): boolean {
-  return picked.length === 0 || goalProposers(g).some((a) => matchAgent(picked, a, site));
 }
 
 /**

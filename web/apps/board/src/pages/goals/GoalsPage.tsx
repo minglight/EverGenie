@@ -11,8 +11,9 @@ import { ItemSiteTag } from "../../components/SiteTag";
 import { LoadFailed, LoadingBlock } from "../../components/StateViews";
 import { TasksSection } from "../../components/TasksSection";
 import { failedSites, itemKey, type OnSite, useAcrossSites } from "../../data/acrossSites";
-import { countByAgent, matchAgent, useAgentFilter } from "../../data/agentFilter";
+import { countByAgent, useAgentFilter } from "../../data/agentFilter";
 import { useAgents } from "../../data/agents";
+import { goalAgents, goalProposers, matchGoal } from "../../data/goalAgents";
 import { usePublishPageCounts } from "../../data/pageCounts";
 import { goalsListQuery } from "../../data/queries";
 import { homeSearch, type Site } from "../../data/sites";
@@ -26,11 +27,9 @@ import {
   type GoalCount,
   type GoalView,
   goalCountsQuery,
-  goalProposers,
   goalViewCounts,
   goalViews,
   groupGoals,
-  matchGoal,
 } from "./goals";
 import { openedByOwner, stateKey, stateTone } from "./goalText";
 import { NewGoalDialog } from "./NewGoal";
@@ -76,6 +75,7 @@ function GoalRow({ goal, site, count }: { goal: Goal; site: Site; count: GoalCou
   const by = openedByOwner(goal)
     ? t("goal.by.owner")
     : t("goal.by.agent", { name: view(goal.by).name });
+  const team = goalAgents(goal).map((id) => view(id).name);
   const time = relativeAgo(
     (state === "done" || state === "withdrawn" ? goal.ended_at : "") ||
       goal.updated_at ||
@@ -106,6 +106,11 @@ function GoalRow({ goal, site, count }: { goal: Goal; site: Site; count: GoalCou
         <span className="text-[15px] leading-[1.45] font-semibold break-words">
           <span className="font-mono text-xs font-medium text-muted">{goal.id}</span> · {goal.title}
         </span>
+        {team.length > 0 ? (
+          <span data-testid="goal-agents" className="text-[13px] text-muted">
+            {t("goals.row.agents", { names: team.join("、") })}
+          </span>
+        ) : null}
         <span data-testid="goal-counts" className="text-[13px] text-muted">
           {countText(count)}
         </span>

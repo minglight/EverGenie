@@ -17,7 +17,7 @@ Status: DRAFT — 設計 2026-10-24（P3-S0b），作者 2026-10-24 放行 P3. �
 | `text` | string | 是 | — | 主人確認的原話；`draft` 之後只有主人能改（REQ-152；DEV-183） |
 | `criteria` | string | 新開的必填（service 檢查，期間目標也是；2026-11-01 之前的舊 Goal 沒有） | — | 驗收條件：怎樣算達成。跟 `text` 一樣開了只有主人能改；主人確認過（進行中或已達成）以後，掛在這個 Goal 的任務單算有主人的驗收條件（法律第 4 條、第 1.4 條）；期間目標不算（見下） |
 | `agent` | string | 是 | `by` | 負責的秘書（回報完成、通知主人）；主人自己開的 Goal 可以在表單指定負責秘書（2026-11-01）；沒指定是 `owner(…)`（由接力的秘書自己判斷） |
-| `agents` | list of string | 否 | — | 好幾位一起負責時的全部職位 id（DEV-183），第一位就是 `agent`、由她回報達成；只有一位不存 |
+| `agents` | list of string | 否 | — | 好幾位一起負責時的全部職位 id（DEV-183），第一位就是 `agent`、由她回報達成；只有一位不存。期間目標也能標（DEV-189），只是標示：不傳話、不限制單派給誰 |
 | `state` | enum | 是 | `draft` | `draft`（等主人確認）、`active`、`done`、`withdrawn`；主人在看板開的 Goal 一開始就是 `active`（D-39） |
 | `notice` | link | `draft` 必填 | — | 請主人確認的通知 `M-<n>`；主人自己在看板開的 Goal（D-39）沒有 |
 | `confirmed_at` | datetime | `active` 起必填 | — | 主人按「確認」的時間 |

@@ -5,7 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { ActionButton } from "../../components/ActionButton";
 import { FormDialog } from "../../components/FormDialog";
-import { SiteAgentPicker, useSiteTarget } from "../../components/SitePick";
+import { SiteAgentPicker, type SiteTarget, useSiteTarget } from "../../components/SitePick";
 import { SitePickChip, siteName } from "../../components/SiteTag";
 import { splitAgentKey } from "../../data/agents";
 import { homeSearch } from "../../data/sites";
@@ -22,7 +22,7 @@ const inputClass =
 
 // 「新增 Goal」（D-39、REQ-203）：手機底部抽屜、桌機對話框（FEN-24）。上面先選哪一種（DEV-179）：
 // - 期間目標（預設）：多久（月／季／年，預設月）、哪一期（這一期／下一期）、「這個月的目標」與「怎樣算達成」兩欄都必填（法律第 4 條，
-//   主人 2026-12-17 定）。標題伺服器用原話第一行；不指定秘書（期間目標是主人自己的方向，不傳話給秘書）。
+//   主人 2026-12-17 定）。標題伺服器用原話第一行。負責秘書選填、可以好幾位（DEV-189）：只是標示，篩選她時看得到，不傳話、不限制派工。
 // - 一件大事：原本四欄（2026-11-01）：標題、要做到什麼（完成的樣子）、驗收條件（必填）、負責秘書（選填、可以好幾位，再按一次取消）。
 // 授權範圍的勾選 2026-11-01 拿掉（傳話不掛 Goal 後沒有作用，DEV-95）。
 export function NewGoalDialog({
@@ -43,6 +43,63 @@ export function NewGoalDialog({
 }
 
 type Mode = "period" | "big";
+
+/**
+ * 負責秘書（agentKey，選填、可以好幾位，DEV-183）：第一位是 target.agent（決定建在哪台），其他的接在後面；
+ * Goal 不跨台，選了別台的就從她重新選起。
+ */
+function useGoalAgents(target: SiteTarget) {
+  const [more, setMore] = useState<string[]>([]);
+  const picked = target.agent
+    ? [target.agent, ...more.filter((k) => splitAgentKey(k).site === target.site.key)]
+    : [];
+  const pick = (key: string) => {
+    const sameSite = splitAgentKey(key).site === target.site.key;
+    const next = sameSite || picked.length === 0 ? toggleAgent(picked, key) : [key];
+    target.setAgent(next[0] ?? "");
+    setMore(next.slice(1));
+  };
+  return { picked, pick, ids: picked.map((key) => splitAgentKey(key).id) };
+}
+
+/** 兩種 Goal 共用的「負責秘書」與建在哪台。 */
+function GoalAgentsField({
+  target,
+  picked,
+  onPick,
+  hint,
+  error,
+}: {
+  target: SiteTarget;
+  picked: readonly string[];
+  onPick: (key: string) => void;
+  hint: string;
+  error: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[13px] font-semibold">{t("goal.new.agent")}</span>
+      <p className="text-xs leading-snug text-muted">{hint}</p>
+      <SiteAgentPicker
+        label={t("goal.new.agent")}
+        value={picked}
+        agents={target.agents}
+        onChange={onPick}
+      />
+      <SitePickChip
+        className="self-start"
+        sites={target.sites}
+        value={target.site.key}
+        onChange={target.setSite}
+      />
+      {error ? (
+        <p role="alert" className="text-xs text-danger">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 function NewGoalForm({ onClose, kind }: { onClose: () => void; kind?: PeriodKind }) {
   const [mode, setMode] = useState<Mode>("period");
@@ -78,8 +135,9 @@ function PeriodGoalForm({ onClose, kind: initialKind }: { onClose: () => void; k
   // 草稿（FEN-23）：關掉再開還在，開成功才清掉。
   const [text, setText, clearText] = useDraft("eg.draft.goals.period.text");
   const [criteria, setCriteria, clearCriteria] = useDraft("eg.draft.goals.period.criteria");
-  // 建在哪台（S3-7b）：期間目標不指定秘書，膠囊可以改台。
+  // 負責秘書與建在哪台（S3-7b）：選了秘書就建在她那台；沒選是主伺服器，膠囊可以改。
   const target = useSiteTarget("");
+  const { picked, pick, ids } = useGoalAgents(target);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [server, setServer] = useState<{ field?: string; text: string } | null>(null);
@@ -111,7 +169,7 @@ function PeriodGoalForm({ onClose, kind: initialKind }: { onClose: () => void; k
     try {
       await createGoal(
         client,
-        { title: "", text, criteria, agents: [], period },
+        { title: "", text, criteria, agents: ids, period },
         (id) => void navigate({ to: "/goals/$id", params: { id }, search: homeSearch(site) }),
         site,
       );
@@ -127,7 +185,7 @@ function PeriodGoalForm({ onClose, kind: initialKind }: { onClose: () => void; k
       const field = err instanceof ApiError ? err.field : undefined;
       const reason = err instanceof ApiError ? err.message : t("settings.error.generic");
       setServer(
-        field && ["text", "criteria"].includes(field)
+        field && ["text", "criteria", "agent"].includes(field)
           ? { field, text: reason }
           : { text: t("goal.new.failed", { reason }) },
       );
@@ -192,11 +250,12 @@ function PeriodGoalForm({ onClose, kind: initialKind }: { onClose: () => void; k
             />
           )}
         </Field>
-        <SitePickChip
-          className="self-start"
-          sites={target.sites}
-          value={target.site.key}
-          onChange={target.setSite}
+        <GoalAgentsField
+          target={target}
+          picked={picked}
+          onPick={pick}
+          hint={t("goal.new.period.agent.hint")}
+          error={serverFor("agent")}
         />
         {server && !server.field ? (
           <p role="alert" data-testid="goal-period-error" className="text-[13px] text-danger">
@@ -225,17 +284,7 @@ function BigGoalForm({ onClose }: { onClose: () => void }) {
   const [criteria, setCriteria, clearCriteria] = useDraft("eg.draft.goals.new.criteria");
   // 負責秘書（agentKey）與建在哪台（S3-7b）：選了秘書就建在她那台；沒選是主伺服器，膠囊可以改。
   const target = useSiteTarget("");
-  // 可以好幾位（DEV-183）：第一位是 target.agent（決定建在哪台），其他的接在後面；Goal 不跨台，選了別台的就從她重新選起。
-  const [more, setMore] = useState<string[]>([]);
-  const picked = target.agent
-    ? [target.agent, ...more.filter((k) => splitAgentKey(k).site === target.site.key)]
-    : [];
-  const pick = (key: string) => {
-    const sameSite = splitAgentKey(key).site === target.site.key;
-    const next = sameSite || picked.length === 0 ? toggleAgent(picked, key) : [key];
-    target.setAgent(next[0] ?? "");
-    setMore(next.slice(1));
-  };
+  const { picked, pick, ids } = useGoalAgents(target);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [server, setServer] = useState<{ field?: string; text: string } | null>(null);
@@ -268,7 +317,7 @@ function BigGoalForm({ onClose }: { onClose: () => void }) {
     try {
       await createGoal(
         client,
-        { title, text, criteria, agents: picked.map((key) => splitAgentKey(key).id) },
+        { title, text, criteria, agents: ids },
         (id) => void navigate({ to: "/goals/$id", params: { id }, search: homeSearch(site) }),
         site,
       );
@@ -340,27 +389,13 @@ function BigGoalForm({ onClose }: { onClose: () => void }) {
             />
           )}
         </Field>
-        <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-semibold">{t("goal.new.agent")}</span>
-          <p className="text-xs leading-snug text-muted">{t("goal.new.agent.hint")}</p>
-          <SiteAgentPicker
-            label={t("goal.new.agent")}
-            value={picked}
-            agents={target.agents}
-            onChange={pick}
-          />
-          <SitePickChip
-            className="self-start"
-            sites={target.sites}
-            value={target.site.key}
-            onChange={target.setSite}
-          />
-          {serverFor("agent") ? (
-            <p role="alert" className="text-xs text-danger">
-              {serverFor("agent")}
-            </p>
-          ) : null}
-        </div>
+        <GoalAgentsField
+          target={target}
+          picked={picked}
+          onPick={pick}
+          hint={t("goal.new.agent.hint")}
+          error={serverFor("agent")}
+        />
         {server && !server.field ? (
           <p role="alert" className="text-[13px] text-danger">
             {server.text}

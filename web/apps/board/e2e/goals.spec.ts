@@ -536,6 +536,68 @@ test("TestGoalChatOpensDedicatedRoom", async ({ page, seed }) => {
   await expect(page.getByText(first)).toHaveCount(1, { timeout: 15_000 });
 });
 
+// DEV-189：期間目標也能標好幾位負責秘書；首頁與 Goal 頁篩選任何一位都看得到，沒標她的不出現；只是標示，不傳話。
+test("TestPeriodGoalAgentsAndFilter", async ({ page, seed }) => {
+  const mine = `一起衝的月目標 ${rand()}`;
+  const plain = `沒標人的月目標 ${rand()}`;
+  const create = async (text: string, agents: string[]) => {
+    await page.goto("/goals?new=month");
+    const dialog = newDialog(page);
+    await dialog.getByLabel("這個月的目標", { exact: true }).fill(text);
+    await dialog.getByLabel("怎樣算達成", { exact: true }).fill("做到了");
+    const picker = dialog.getByRole("group", { name: "負責秘書" });
+    for (const name of agents) await picker.getByRole("button", { name }).click();
+    await dialog.getByRole("button", { name: "設定這個目標" }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  await create(mine, ["Builder", "Helper"]);
+  await create(plain, []);
+  const list = await seed.api<{
+    goals?: { id: string; title?: string; agent?: string; agents?: string[] }[];
+  }>("/api/goals/list", {});
+  const made = (list.goals ?? []).find((g) => g.title === mine);
+  expect(made).toMatchObject({ agent: "code", agents: ["code", "life"] });
+  const id = made?.id ?? "";
+
+  const only = async (agent: string) => {
+    await page.goto("/goals");
+    await page.evaluate(
+      (key) => localStorage.setItem("eg.agentFilter.v2", JSON.stringify(key ? [key] : [])),
+      agent,
+    );
+  };
+  for (const agent of ["code", "life"]) {
+    await only(agent);
+    await page.goto("/goals");
+    await expect(row(page, id)).toContainText("負責：Builder、Helper");
+    await expect(page.getByText(plain)).toHaveCount(0);
+    await page.goto("/");
+    await expect(page.getByTestId("today-period-goals")).toContainText(mine);
+    await expect(page.getByTestId("today-period-goals")).not.toContainText(plain);
+  }
+
+  // 編輯拿掉一位：篩選她就看不到了，也不會冒出「還沒設這個月的目標」。
+  await page.goto(`/goals/${id}`);
+  await page.getByRole("button", { name: "編輯" }).click();
+  const edit = page.getByRole("dialog", { name: "編輯 Goal" });
+  await edit
+    .getByRole("group", { name: "負責秘書" })
+    .getByRole("button", { name: "Helper" })
+    .click();
+  await edit.getByRole("button", { name: "儲存" }).click();
+  await expect(edit).toHaveCount(0);
+  await only("life");
+  await page.goto("/");
+  await expect(page.getByTestId("today-focus")).toBeVisible();
+  await expect(page.getByText(mine)).toHaveCount(0);
+  await expect(page.getByTestId("period-none")).toHaveCount(0);
+
+  await only("");
+  await page.goto("/");
+  await expect(page.getByTestId("today-period-goals")).toContainText(mine);
+  await expect(page.getByTestId("today-period-goals")).toContainText(plain);
+});
+
 // DEV-179：期間目標的簡單表單（這個月的目標＋怎樣算達成，兩個都必填）；
 // 今天頁「還沒設這個月的目標」連過來；設好後今天頁與 Goal 頁上面看得到；同一期可以再設別的方向。
 test("TestBoardCreatesPeriodGoal", async ({ page, seed }) => {

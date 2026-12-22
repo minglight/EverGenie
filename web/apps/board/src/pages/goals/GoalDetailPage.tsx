@@ -12,6 +12,7 @@ import { SiteGate } from "../../components/SiteGate";
 import { ItemSiteTag } from "../../components/SiteTag";
 import { LoadFailed, LoadingBlock, NotFoundBlock } from "../../components/StateViews";
 import { useAgents } from "../../data/agents";
+import { goalAgents } from "../../data/goalAgents";
 import { goalQuery } from "../../data/queries";
 import { homeSearch, PRIMARY, type Site, siteUsable, useHomeSite } from "../../data/sites";
 import { t } from "../../i18n/zh-TW";
@@ -33,7 +34,7 @@ import {
   updateGoal,
   withdrawGoal,
 } from "./goals";
-import { editFieldKey, goalAgents, openedByOwner, stateKey, stateTone } from "./goalText";
+import { editFieldKey, openedByOwner, stateKey, stateTone } from "./goalText";
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (

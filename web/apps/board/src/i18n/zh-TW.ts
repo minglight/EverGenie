@@ -2574,6 +2574,7 @@ const dict = {
   "period.open": "還有 {n} 件沒做完",
   "period.none": "還沒設這個月的目標",
   "period.over": "這一期過了",
+  "goals.row.agents": "負責：{names}",
   "period.field": "期間",
   "period.title": "現在的目標",
   "goal.new.mode": "要開哪一種",
@@ -2594,6 +2595,8 @@ const dict = {
   "goal.new.period.criteria.hint":
     "例：收據都掃描好、放進同一個資料夾。期末秘書照這句跟你確認做到了沒。",
   "goal.new.period.criteria.required": "請寫怎樣算達成",
+  "goal.new.period.agent.hint":
+    "選填，可以選好幾位。只是標示：篩選她們時看得到這個目標；不會傳話給她們，任務單照樣可以派給別人。",
   "goal.new.period.conflict": "{period}已經有一模一樣的目標了，不用再設一次。",
   "goal.new.period.create": "設定這個目標",
 } as const;

@@ -48,6 +48,7 @@ func api(e *cmdline.Env) sdk.GoalsAPI { return sdk.NewGoalsClient(e.Client) }
 // periodHelp 是 goal add --help 的說明（DEV-179）。
 const periodHelp = `期間目標：--period 2027（年）、2027-Q1（季）、2027-01（月），--text 寫主人的原話（一句話就好），
 --criteria 寫怎樣算達成（一定要有）；標題沒給用原話第一行。同一期可以有好幾個：不同方向（例如工作、生活）分開記，一個方向一個。
+--agents <職位> 標負責秘書（可重複，選填）：只是標示，主人篩選她時看得到；不傳話、不限制單派給誰。秘書記的沒給就標自己。
 秘書替主人記：原話和「怎樣算達成」都照抄主人在對話裡說的，加 --from_owner，直接生效；主人沒說怎樣算達成就先問他，不要自己定。
 一般的 Goal（不帶 --period）只有主人能直接開，秘書用 goal propose。
 `

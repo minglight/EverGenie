@@ -248,12 +248,20 @@ const kindLabel = {
 /**
  * 現在這一期的目標：月一個一行大字（同一個月可以有好幾個，DEV-183）、季與年一行小字；點了到那個目標。一台都沒設這個月的，
  * 寫一行低調的「還沒設這個月的目標」連到新增（/goals?new=month）。幾台時各台一份、標台名（不合併）。
+ * 秘書篩選時（`filtered`）只有標了她的；一個都沒有就整塊不畫——沒標她不等於還沒設。
  */
-export function PeriodGoalsLine({ sites }: { sites: SitePeriodGoals[] }) {
+export function PeriodGoalsLine({
+  sites,
+  filtered,
+}: {
+  sites: SitePeriodGoals[];
+  filtered: boolean;
+}) {
   const loaded = sites.filter((s) => s.loaded);
   if (loaded.length === 0) return null;
   const anyMonth = loaded.some((s) => s.goals.some((g) => g.kind === "month"));
   const withGoals = loaded.filter((s) => s.goals.length > 0);
+  if (filtered && withGoals.length === 0) return null;
   return (
     <section
       data-testid="today-period-goals"
@@ -294,7 +302,7 @@ export function PeriodGoalsLine({ sites }: { sites: SitePeriodGoals[] }) {
           </div>
         );
       })}
-      {anyMonth ? null : (
+      {anyMonth || filtered ? null : (
         <Link
           to="/goals"
           search={{ new: "month" }}

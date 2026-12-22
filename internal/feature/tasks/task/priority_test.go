@@ -128,3 +128,14 @@ func TestTaskOnPeriodGoalCannotSelfClose(t *testing.T) {
 		}
 	}
 }
+
+// Goal 標的負責秘書只是標示（DEV-189）：掛在底下的單可以派給任何一位，不限標了的那幾位。
+func TestTaskOnGoalCanGoToAnyAgent(t *testing.T) {
+	m, h, _ := fixture(t)
+	h.WithRecords(vault.Record{Kind: "goal", ID: "GOAL-3", Fields: map[string]any{"state": "active", "confirmed_by": "owner(web)", "period": "2026-10", "agent": "work", "agents": []string{"work", "life"}, "title": "這個月", "text": "原話", "criteria": "條件"}})
+	a, err := m.Create(context.Background(), &sdk.TasksCreateRequest{Title: "別人做", Agent: "code", Criteria: "好了", Goal: "GOAL-3", By: &sdk.Actor{Name: "owner(web)"}})
+	must(t, err)
+	if a.Agent != "code" || a.Goal != "GOAL-3" {
+		t.Fatalf("沒標在 Goal 上的秘書也能接單：%+v", a)
+	}
+}
