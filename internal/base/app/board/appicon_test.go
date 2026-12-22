@@ -52,7 +52,7 @@ func iconEnv(t *testing.T, runtime, web string) *env {
 	e := newEnv(t, web+"\n[runtime]\nowner=\"amy\"\nmachine=\"home\"\n"+runtime+"\n")
 	staticIcon := twoTone(t, 64, 64, purple, purple)
 	e.m.static = fstest.MapFS{
-		"index.html":                 {Data: []byte(`<html><head><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" /><meta name="theme-color" content="#f5f3f9" media="(prefers-color-scheme: light)" /><meta name="theme-color" content="#14121c" media="(prefers-color-scheme: dark)" /><title>看板</title></head><body><div id="root"></div></body></html>`)},
+		"index.html":                 {Data: []byte(`<html><head><link rel="icon" type="image/svg+xml" href="/favicon.svg" /><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" /><meta name="theme-color" content="#f5f3f9" media="(prefers-color-scheme: light)" /><meta name="theme-color" content="#14121c" media="(prefers-color-scheme: dark)" /><title>看板</title></head><body><div id="root"></div></body></html>`)},
 		"icons/icon-192.png":         {Data: staticIcon},
 		"icons/icon-512.png":         {Data: staticIcon},
 		"icons/maskable-512.png":     {Data: staticIcon},
@@ -244,5 +244,22 @@ func TestIndexHTMLMarksDevHome(t *testing.T) {
 	body = get(e.h, "/chat").Body.String()
 	if !strings.Contains(body, `href="/icons/apple-touch-icon.png?v=`) || strings.Contains(body, themeDev) || !strings.Contains(body, "<title>看板</title>") {
 		t.Fatalf("正式家的 index.html：%s", body)
+	}
+}
+
+// 分頁小圖示：有頭像時 index.html 的 favicon 換成 /icons/favicon-64.png（帶版本、64×64 的頭像）；沒有頭像留內建的 favicon.svg。
+func TestFaviconUsesAvatarWhenThereIsOne(t *testing.T) {
+	e := iconEnv(t, "", "")
+	if body := get(e.h, "/").Body.String(); !strings.Contains(body, `href="/favicon.svg"`) || strings.Contains(body, "favicon-64") {
+		t.Fatalf("沒有頭像要留 favicon.svg：%s", body)
+	}
+	write(t, filepath.Join(e.home, "personas", "avatars", "helper.png"), string(twoTone(t, 100, 200, red, blue)))
+	body := get(e.h, "/").Body.String()
+	if strings.Contains(body, "favicon.svg") || !strings.Contains(body, `<link rel="icon" type="image/png" sizes="64x64" href="/icons/favicon-64.png?v=`) {
+		t.Fatalf("有頭像要換成頭像的分頁圖示：%s", body)
+	}
+	img := iconOf(t, e, "favicon-64.png")
+	if img.Bounds().Dx() != 64 || !near(img.At(32, 32), red) {
+		t.Fatalf("分頁圖示是 64×64 的頭像上方：%v %v", img.Bounds(), img.At(32, 32))
 	}
 }

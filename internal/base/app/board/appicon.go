@@ -35,6 +35,7 @@ import (
 //   - 圖示：主要角色的頭像（[web] app_icon 的人設；沒設用 life 秘書、沒有 life 用第一位啟用的秘書），
 //     裁成正方形（半身照取上方置中）縮到 192／512（另有 maskable 512、apple-touch 180）；都沒有頭像就用內建的靜態圖示。
 //   - 開發家（env = dev）的圖示下緣疊一條橘色橫條寫 DEV（maskable 放在安全區裡）。
+//   - 分頁小圖示（favicon）：有頭像就用同一張頭像（/icons/favicon-64.png），沒有就是內建的 favicon.svg。
 //   - 圖示網址帶 ?v=<版本>，版本跟著頭像檔（路徑、大小、修改時間）、人設、env、machine 變，換頭像或改設定手機會重抓。
 
 const (
@@ -54,6 +55,7 @@ var appIcons = map[string]struct {
 	"icon-512.png":         {512, false, "icons/icon-512.png"},
 	"maskable-512.png":     {512, true, "icons/maskable-512.png"},
 	"apple-touch-icon.png": {180, false, "icons/apple-touch-icon.png"},
+	"favicon-64.png":       {64, false, "icons/icon-192.png"}, // 分頁小圖示（有頭像才用，WEB-77）
 }
 
 // appInfo 是這個家目前的主畫面設定：身分、用誰的頭像、版本。
@@ -316,14 +318,18 @@ func hexColor(s string) color.RGBA {
 
 var (
 	appleIconLink = regexp.MustCompile(`href="/icons/apple-touch-icon\.png[^"]*"`)
+	faviconLink   = regexp.MustCompile(`<link rel="icon"[^>]*href="/favicon\.svg"[^>]*>`)
 	themeColorTag = regexp.MustCompile(`(<meta name="theme-color" content=")[^"]*(")`)
 	titleTag      = regexp.MustCompile(`<title>([^<]*)</title>`)
 )
 
-// indexHTML 依家改 index.html：apple-touch-icon 加版本；開發家的 theme-color 換橘色、標題前加「開發｜」（畫面載好之前就看得出來）。
+// indexHTML 依家改 index.html：apple-touch-icon 加版本；有頭像時分頁小圖示也換成頭像（沒有就留內建的 favicon.svg）；開發家的 theme-color 換橘色、標題前加「開發｜」（畫面載好之前就看得出來）。
 func (m *Module) indexHTML(ctx context.Context, raw []byte) []byte {
 	info := m.appInfo(ctx)
 	out := appleIconLink.ReplaceAll(raw, []byte(`href="/icons/apple-touch-icon.png?v=`+info.version+`"`))
+	if info.avatar != "" {
+		out = faviconLink.ReplaceAll(out, []byte(`<link rel="icon" type="image/png" sizes="64x64" href="/icons/favicon-64.png?v=`+info.version+`" />`))
+	}
 	if info.dev {
 		out = themeColorTag.ReplaceAll(out, []byte(`${1}`+themeDev+`${2}`))
 		out = titleTag.ReplaceAll(out, []byte(`<title>開發｜${1}</title>`))
