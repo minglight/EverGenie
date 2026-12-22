@@ -228,7 +228,7 @@ const (
 
 type authResult struct {
 	via     authVia
-	session string // viaSession 時的 hash
+	session string // 帶著有效的密碼登入時的 hash（viaSession；/auth/* 的 viaDevice 也可能有，見 authenticateSettings）
 }
 
 func (a authResult) ok() bool { return a.via != "" }
@@ -265,10 +265,26 @@ func (m *Module) authenticate(r *http.Request, withTab bool) authResult {
 			return authResult{via: viaSession, session: h}
 		}
 	}
-	if node := m.requestNode(r, a); node != nil && m.deviceTrusted(node.ID) {
+	if m.trustedRequest(r) {
 		return authResult{via: viaDevice}
 	}
 	return authResult{}
+}
+
+// authenticateSettings 給 /auth/* 用：信任的裝置身上還留著密碼登入的 cookie 時算「信任的裝置」（DEV-184：設定頁說它「用密碼登入」，
+// 主人以為名單沒用），那筆登入的 hash 照樣帶著，登出、換密碼才認得是哪一筆。/api 不這樣做：先看 cookie 不用問 Tailscale。
+func (m *Module) authenticateSettings(r *http.Request) authResult {
+	auth := m.authenticate(r, true)
+	if auth.via == viaSession && m.trustedRequest(r) {
+		auth.via = viaDevice
+	}
+	return auth
+}
+
+// trustedRequest：這個請求是名單上的裝置經 Tailscale serve 送來的（不看 cookie）。
+func (m *Module) trustedRequest(r *http.Request) bool {
+	node := m.requestNode(r, m.access())
+	return node != nil && m.deviceTrusted(node.ID)
 }
 
 func (m *Module) checkSession(token string, withTab bool, tab string) (string, bool) {
@@ -298,14 +314,16 @@ func (m *Module) checkSession(token string, withTab bool, tab string) (string, b
 
 func (m *Module) deviceTrusted(id string) bool {
 	ok := false
-	_ = m.withLogin(func(d *loginData, _ time.Time) (bool, error) {
+	if err := m.withLogin(func(d *loginData, _ time.Time) (bool, error) {
 		for _, dev := range d.Devices {
 			if dev.ID == id {
 				ok = true
 			}
 		}
 		return false, nil
-	})
+	}); err != nil && m.loginLog.allow("devices", m.now()) {
+		m.logger().Warn("讀不到看板的信任名單，這台先當成不信任", "device", id, "error", err)
+	}
 	return ok
 }
 
@@ -412,7 +430,8 @@ func safeNext(next string) string {
 	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") || strings.ContainsAny(next, "\r\n") {
 		return "/"
 	}
-	if u, err := url.Parse(next); err != nil || u.Host != "" || u.Scheme != "" || u.Path == loginPath {
+	if u, err := url.Parse(next); err != nil || u.Host != "" || u.Scheme != "" || u.Path == loginPath || strings.Contains(u.Path, "\\") {
+		// 路徑裡有 \（含 %5C）一律不收：http.Redirect 會整理路徑，/x/../\evil 變成 /\evil，瀏覽器當成別的網站。
 		return "/"
 	}
 	return next
@@ -431,7 +450,14 @@ func (m *Module) serveLogin(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusFound)
 			return
 		}
-		m.writeLoginPage(w, http.StatusOK, safeNext(r.URL.Query().Get("next")), "")
+		device := "" // 空的＝認不出是哪台
+		if n := m.requestNode(r, m.access()); n != nil {
+			device = n.Name
+		}
+		if from := clientKey(r); r.Method == http.MethodGet && m.loginLog.allow("page "+from+" "+device, m.now()) {
+			m.logger().Info("看板要這個瀏覽器登入", "from", from, "device", device)
+		}
+		m.writeLoginPage(w, r, http.StatusOK, safeNext(r.URL.Query().Get("next")), "")
 	case http.MethodPost:
 		m.postLogin(w, r)
 	default:
@@ -442,43 +468,48 @@ func (m *Module) serveLogin(w http.ResponseWriter, r *http.Request) {
 
 func (m *Module) postLogin(w http.ResponseWriter, r *http.Request) {
 	if !m.sameSiteRequest(r) {
-		m.writeLoginPage(w, http.StatusForbidden, "/", "這個登入不是從看板自己的頁面送來的，請直接打開看板的網址再登入。")
+		m.writeLoginPage(w, r, http.StatusForbidden, "/", "這個登入不是從看板自己的頁面送來的，請直接打開看板的網址再登入。")
 		return
 	}
 	if err := r.ParseForm(); err != nil || len(r.PostForm.Get("password")) > 1024 {
-		m.writeLoginPage(w, http.StatusBadRequest, "/", "看不懂這個登入，請重新整理再試一次。")
+		m.writeLoginPage(w, r, http.StatusBadRequest, "/", "看不懂這個登入，請重新整理再試一次。")
 		return
 	}
 	next := safeNext(r.PostForm.Get("next"))
+	// 信任的裝置不用密碼：停在舊的登入頁（當時還不在名單上、或剛好認不出來）按登入，直接回原頁，不對密碼、不另開一筆登入（DEV-184）。
+	if m.trustedRequest(r) {
+		http.Redirect(w, r, next, http.StatusSeeOther)
+		return
+	}
 	key := clientKey(r)
 	// 先在限速器裡記一次「試」（拿著鎖），對了才退回：同時送一大堆請求也只有前幾個會真的比對密碼。
 	at, wait := m.limiter.attempt(key, m.now())
 	if wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		m.writeLoginPage(w, http.StatusTooManyRequests, next, "打錯太多次了，請 "+waitText(wait)+"後再試。")
+		m.writeLoginPage(w, r, http.StatusTooManyRequests, next, "打錯太多次了，請 "+waitText(wait)+"後再試。")
 		return
 	}
 	pw := r.PostForm.Get("password")
 	var hash string
 	if err := m.withLogin(func(d *loginData, _ time.Time) (bool, error) { hash = d.PasswordHash; return false, nil }); err != nil {
 		m.logger().Warn("讀不到看板登入的設定", "error", err)
-		m.writeLoginPage(w, http.StatusServiceUnavailable, next, "讀不到登入的設定，請跟秘書說「看板登入的設定檔壞了」。")
+		m.writeLoginPage(w, r, http.StatusServiceUnavailable, next, "讀不到登入的設定，請跟秘書說「看板登入的設定檔壞了」。")
 		return
 	}
 	if hash == "" {
-		m.writeLoginPage(w, http.StatusForbidden, next, "這個看板還沒設密碼。請從信任的裝置打開看板，到「設定 → 這台電腦 → 登入」設一個。")
+		m.writeLoginPage(w, r, http.StatusForbidden, next, "這個看板還沒設密碼。請從信任的裝置打開看板，到「設定 → 這台電腦 → 登入」設一個。")
 		return
 	}
 	if pw == "" || bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)) != nil {
 		m.logger().Warn("看板登入密碼錯誤", "from", key)
-		m.writeLoginPage(w, http.StatusUnauthorized, next, "密碼不對，再試一次。")
+		m.writeLoginPage(w, r, http.StatusUnauthorized, next, "密碼不對，再試一次。")
 		return
 	}
 	m.limiter.success(key, at)
 	token, tab, err := m.newTab(r)
 	if err != nil {
 		m.logger().Error("看板登入存不進去", "error", err)
-		m.writeLoginPage(w, http.StatusInternalServerError, next, "登入存不進去，請再試一次；一直這樣就跟秘書說。")
+		m.writeLoginPage(w, r, http.StatusInternalServerError, next, "登入存不進去，請再試一次；一直這樣就跟秘書說。")
 		return
 	}
 	if token == "" {
@@ -491,7 +522,7 @@ func (m *Module) postLogin(w http.ResponseWriter, r *http.Request) {
 	code, err := m.claims.put(tab, m.now())
 	if err != nil {
 		m.logger().Error("看板登入發不出兌換碼", "error", err)
-		m.writeLoginPage(w, http.StatusInternalServerError, next, "登入存不進去，請再試一次；一直這樣就跟秘書說。")
+		m.writeLoginPage(w, r, http.StatusInternalServerError, next, "登入存不進去，請再試一次；一直這樣就跟秘書說。")
 		return
 	}
 	m.logger().Info("看板登入成功", "from", key)
@@ -709,7 +740,7 @@ func (m *Module) serveAuth(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, &sdk.Error{Code: sdk.ErrorCodeInvalid, Message: "請傳入 JSON 物件"})
 		return
 	}
-	auth := m.authenticate(r, true)
+	auth := m.authenticateSettings(r)
 	name := strings.TrimPrefix(r.URL.Path, authPrefix)
 	if name == "logout" {
 		m.logout(w, r, auth)
@@ -764,7 +795,7 @@ func (m *Module) serveAuth(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, platform.SDKError(serr))
 		return
 	}
-	m.writeAuthStatus(w, r, m.authenticate(r, true))
+	m.writeAuthStatus(w, r, m.authenticateSettings(r))
 }
 
 func publicSessionID(hash string) string {
@@ -775,7 +806,7 @@ func publicSessionID(hash string) string {
 }
 
 func (m *Module) logout(w http.ResponseWriter, r *http.Request, auth authResult) {
-	if auth.via == viaSession {
+	if auth.session != "" {
 		_ = m.withLogin(func(d *loginData, _ time.Time) (bool, error) {
 			for i, s := range d.Sessions {
 				if s.Hash == auth.session {
@@ -810,7 +841,7 @@ func (m *Module) setPassword(r *http.Request, auth authResult, current, next str
 		// 換密碼＝其他登入全部登出（只留正在用的這一個）。
 		keep := d.Sessions[:0]
 		for _, s := range d.Sessions {
-			if auth.via == viaSession && s.Hash == auth.session {
+			if auth.session != "" && s.Hash == auth.session {
 				keep = append(keep, s)
 			}
 		}
@@ -914,7 +945,7 @@ func (m *Module) writeAuthStatus(w http.ResponseWriter, r *http.Request, auth au
 				if !s.valid(now) {
 					continue
 				}
-				st.Sessions = append(st.Sessions, authStatusSession{ID: publicSessionID(s.Hash), Label: s.Label, Device: s.Device, CreatedAt: s.CreatedAt, LastSeen: s.LastSeen, Current: auth.via == viaSession && s.Hash == auth.session})
+				st.Sessions = append(st.Sessions, authStatusSession{ID: publicSessionID(s.Hash), Label: s.Label, Device: s.Device, CreatedAt: s.CreatedAt, LastSeen: s.LastSeen, Current: auth.session != "" && s.Hash == auth.session})
 			}
 			return false, nil
 		})
@@ -925,6 +956,34 @@ func (m *Module) writeAuthStatus(w http.ResponseWriter, r *http.Request, auth au
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(st)
+}
+
+// ---- 紀錄 ----
+
+const loginLogEvery = 10 * time.Minute
+
+// logThrottle：同一件事 loginLogEvery 內只記一筆（還沒登入的人一直重新整理，不能把有用的紀錄擠掉）。
+type logThrottle struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+func (l *logThrottle) allow(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if at, ok := l.last[key]; ok && now.Sub(at) < loginLogEvery {
+		return false
+	}
+	if l.last == nil {
+		l.last = map[string]time.Time{}
+	}
+	for k, at := range l.last {
+		if now.Sub(at) >= loginLogEvery {
+			delete(l.last, k)
+		}
+	}
+	l.last[key] = now
+	return true
 }
 
 // ---- 限速 ----

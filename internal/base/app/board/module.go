@@ -56,10 +56,11 @@ type Module struct {
 	webCache accessCache // 跨站檢查要的 [web] 設定（cors.go），每個請求看 home.toml 有沒有改
 
 	// 看板登入（login.go，DEV-178）
-	login   loginStore
-	limiter loginLimiter
-	claims  tabClaims
-	whois   whoisCache
+	login    loginStore
+	limiter  loginLimiter
+	loginLog logThrottle
+	claims   tabClaims
+	whois    whoisCache
 }
 
 func New(d Deps) *Module {

@@ -112,6 +112,66 @@ test("TestLoginGateAndPerTab", async ({ page, browser, hgServer, baseURL }) => {
   await fresh.close();
 });
 
+// DEV-184：停在登入頁的分頁，等到不用登入了要自己回原頁（信任的裝置走同一段，e2e 沒有 Tailscale，用關掉登入代替）。
+test("TestLoginPageLeavesByItself", async ({ browser, hgServer, baseURL }) => {
+  setLogin(hgServer.home, true);
+  const fresh = await browser.newContext({ baseURL });
+  const p = await fresh.newPage();
+  await expect
+    .poll(async () => (await p.request.post("/api/tasks/list", { data: {} })).status())
+    .toBe(401);
+  await p.goto("/tasks");
+  await expect(p.getByTestId("login-page")).toBeVisible();
+  setLogin(hgServer.home, false);
+  await expect
+    .poll(async () => (await p.request.post("/api/tasks/list", { data: {} })).status())
+    .toBe(200);
+  await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(p).toHaveURL(/\/tasks$/);
+  await fresh.close();
+});
+
+// 原本要開的是下載檔案時，畫面會留在登入頁：只下載一次，不會每次回到分頁又下載。
+test("TestLoginPageDownloadsOnce", async ({ page, browser, hgServer, baseURL }) => {
+  setLogin(hgServer.home, false);
+  const up = await page.request.post("/api/web/upload", {
+    headers: {
+      "X-Requested-With": "evergenie",
+      "X-Filename": "report.zip",
+      "Content-Type": "application/octet-stream",
+    },
+    data: Buffer.from("not really a zip"),
+  });
+  expect(up.status()).toBe(200);
+  const { url } = (await up.json()) as { url: string };
+  setLogin(hgServer.home, true);
+  const fresh = await browser.newContext({ baseURL });
+  const p = await fresh.newPage();
+  await expect
+    .poll(async () => (await p.request.post("/api/tasks/list", { data: {} })).status())
+    .toBe(401);
+  await p.goto(url);
+  await expect(p.getByTestId("login-page")).toBeVisible();
+  let downloads = 0;
+  let asks = 0;
+  p.on("download", () => downloads++);
+  p.on("request", (r) => {
+    if (r.url().endsWith("/auth/status")) asks++;
+  });
+  setLogin(hgServer.home, false);
+  await expect
+    .poll(async () => (await p.request.post("/api/tasks/list", { data: {} })).status())
+    .toBe(200);
+  await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(() => downloads).toBe(1);
+  const asked = asks;
+  for (let i = 0; i < 3; i++) await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await p.waitForTimeout(1000);
+  expect(asks).toBe(asked);
+  expect(downloads).toBe(1);
+  await fresh.close();
+});
+
 test("TestLoginRateLimited", async ({ browser, hgServer, baseURL }) => {
   setLogin(hgServer.home, true);
   const ctx = await browser.newContext({ baseURL });
