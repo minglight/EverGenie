@@ -11,22 +11,27 @@ import (
 
 // loginScript：停在登入頁的分頁自己再問一次要不要登入（DEV-184：分頁留在登入頁好幾天，那台早就在名單上了，主人還是看到要密碼）。
 // 回到這個分頁時馬上問，看得到的時候每 15 秒問一次；已經是信任的裝置、或看板關掉登入了，就回原本那頁。
+// 只跳一次就不再問：原本那頁是下載檔案時畫面會留在這裡，一直跳就一直下載；開得慢的頁也會被重新發。
+// （決定要跳之後 busy 就留著 true。腳本裡不要寫註解：html/template 會把它拿掉，CSP 的 sha256 就對不上、整段不跑。）
 const loginScript = `
 (function () {
-  var next = document.querySelector("input[name=next]").value, busy = false;
+  var next = document.querySelector("input[name=next]").value, busy = false, timer = 0;
   function check() {
     if (busy || document.visibilityState !== "visible") return;
     busy = true;
     fetch("/auth/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
       .then(function (res) { return res.ok ? res.json() : {}; })
-      .then(function (st) { if (st.via === "device" || st.via === "off") window.location.replace(next); })
-      .catch(function () {})
-      .then(function () { busy = false; });
+      .then(function (st) {
+        if (st.via !== "device" && st.via !== "off") { busy = false; return; }
+        clearInterval(timer);
+        window.location.replace(next);
+      })
+      .catch(function () { busy = false; });
   }
   document.addEventListener("visibilitychange", check);
   window.addEventListener("pageshow", check);
   window.addEventListener("focus", check);
-  setInterval(check, 15000);
+  timer = setInterval(check, 15000);
 })();
 `
 
@@ -70,7 +75,7 @@ button { min-height: 44px; padding: 0 20px; border-radius: 999px; border: 0;
 <body>
 <main data-testid="login-page">
 <h1>登入看板</h1>
-<p>這台裝置不在信任名單上，要先登入。</p>
+<p data-testid="login-why">{{if .Known}}這台裝置不在信任名單上，要先登入。{{else}}現在認不出這是哪台裝置，要先登入。如果它在信任名單上，等一下會自己進去；也可以看看這台的 Tailscale 有沒有開。{{end}}</p>
 {{if .Error}}<p class="err" role="alert" data-testid="login-error">{{.Error}}</p>{{end}}
 <form method="post" action="/login">
 <input type="hidden" name="next" value="{{.Next}}">
@@ -85,12 +90,17 @@ button { min-height: 44px; padding: 0 20px; border-radius: 999px; border: 0;
 </html>
 `))
 
-func (m *Module) writeLoginPage(w http.ResponseWriter, status int, next, msg string) {
+// known：認得出是哪台裝置（只是不在名單上）；認不出時換一句說法，不然主人會以為名單沒用。
+func (m *Module) writeLoginPage(w http.ResponseWriter, r *http.Request, status int, next, msg string) {
+	known := m.requestNode(r, m.access()) != nil
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Content-Security-Policy", loginCSP)
 	w.WriteHeader(status)
-	_ = loginPage.Execute(w, struct{ Next, Error string }{next, msg})
+	_ = loginPage.Execute(w, struct {
+		Next, Error string
+		Known       bool
+	}{next, msg, known})
 }

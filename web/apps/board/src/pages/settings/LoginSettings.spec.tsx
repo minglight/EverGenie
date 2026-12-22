@@ -136,3 +136,16 @@ test("伺服器拒絕寫出白話原因", async () => {
   fireEvent.click(await screen.findByTestId("login-trust-this"));
   expect(await screen.findByText("認不出這是哪台裝置")).toBeTruthy();
 });
+
+test("信任的裝置身上還留著密碼登入：說它是信任的裝置，換密碼不問舊密碼，那筆登入照樣標「就是這個」", async () => {
+  const me = { ...base.devices[0], id: "nLAPTOP", name: "work-laptop", trusted: true };
+  reply = () =>
+    new Response(JSON.stringify({ ...base, via: "device", this_device: me, devices: [me] }), {
+      status: 200,
+    });
+  renderIt();
+  expect((await screen.findByTestId("login-state")).textContent).not.toContain("密碼");
+  expect(screen.getByTestId("login-sessions").textContent).toContain("就是這個");
+  fireEvent.click(screen.getByTestId("login-set-password"));
+  expect(screen.queryByLabelText("目前的密碼")).toBeNull();
+});

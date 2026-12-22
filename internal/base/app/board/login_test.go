@@ -1,11 +1,13 @@
 package board
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -553,6 +555,8 @@ func TestLoginSafeNext(t *testing.T) {
 		"https://evil.example": "/",
 		"tasks":                "/",
 		"/login":               "/",
+		"/x/../\\evil.example": "/",
+		"/./%5Cevil.example":   "/",
 		"/a\r\nSet-Cookie:":    "/",
 	} {
 		if got := safeNext(in); got != want {
@@ -773,5 +777,43 @@ func TestLoginPageScriptMatchesCSP(t *testing.T) {
 	want := "script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, want) || !strings.Contains(csp, "connect-src 'self'") {
 		t.Fatalf("CSP 對不上：%s（要有 %s）", csp, want)
+	}
+}
+
+// DEV-184：登入頁分得出「不在名單上」和「認不出是哪台」；紀錄同一個來源 10 分鐘一筆、HEAD 不記；名單讀不到也一樣。
+func TestLoginPageWhyAndLogThrottle(t *testing.T) {
+	e := newEnv(t, "")
+	fakeWhois(e)
+	setPassword(t, e, goodPW)
+	rewriteWeb(t, e, loginOnWeb)
+	var buf bytes.Buffer
+	e.m.mu.Lock()
+	e.m.log = slog.New(slog.NewTextHandler(&buf, nil))
+	e.m.mu.Unlock()
+	serve(e, req(http.MethodHead, loginPath, "", laptopIP))
+	if strings.Contains(buf.String(), "看板要這個瀏覽器登入") {
+		t.Fatalf("HEAD 不該記：%s", buf.String())
+	}
+	for range 5 {
+		if w := serve(e, req(http.MethodGet, loginPath, "", laptopIP)); !strings.Contains(w.Body.String(), "這台裝置不在信任名單上") {
+			t.Fatalf("認得但不在名單：%s", w.Body.String())
+		}
+		if w := serve(e, req(http.MethodGet, loginPath, "", "100.64.9.9")); !strings.Contains(w.Body.String(), "現在認不出這是哪台裝置") {
+			t.Fatalf("認不出：%s", w.Body.String())
+		}
+	}
+	if n := strings.Count(buf.String(), "看板要這個瀏覽器登入"); n != 2 {
+		t.Fatalf("兩個來源各記一筆，記了 %d：%s", n, buf.String())
+	}
+	if err := os.WriteFile(e.m.loginFile(), []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		if w := serve(e, req(http.MethodPost, "/api/tasks/accept", "{}", laptopIP)); w.Code != http.StatusUnauthorized {
+			t.Fatalf("名單讀不到不能放行：%d", w.Code)
+		}
+	}
+	if n := strings.Count(buf.String(), "讀不到看板的信任名單"); n != 1 {
+		t.Fatalf("名單讀不到記一筆，記了 %d", n)
 	}
 }
