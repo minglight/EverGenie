@@ -588,7 +588,8 @@ test("TestPeriodGoalAgentsAndFilter", async ({ page, seed }) => {
   await expect(edit).toHaveCount(0);
   await only("life");
   await page.goto("/");
-  await expect(page.getByTestId("today-focus")).toBeVisible();
+  // 她的首頁要等總覽讀到才畫：看到它，下面的「沒有」才算數（她沒有重要的事時今天三件不畫）。
+  await expect(page.getByTestId("agent-hero")).toBeVisible();
   await expect(page.getByText(mine)).toHaveCount(0);
   await expect(page.getByTestId("period-none")).toHaveCount(0);
 
