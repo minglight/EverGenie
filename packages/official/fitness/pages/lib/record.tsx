@@ -249,7 +249,7 @@ export function Strength({
       const rec: SetRec = { equipment: sel, weight: w, reps: r, feel };
       const plan = planSet(workouts, now);
       if (plan.stale) {
-        // 忘了收操：舊的那筆標完成（備註加一句、檢討用規則算），這一組開新的一筆。
+        // 讀資料時通常已經自動收操（FIT-22）；頁面開著過了 8 小時才記下一組時還沒收：舊的那筆先標完成（備註「自動收操」、檢討用規則算），這一組開新的一筆。
         await patchWorkout(plan.stale.id, staleCloseFields(plan.stale, workouts, eqm, today));
       }
       let id: string;

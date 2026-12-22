@@ -11,7 +11,11 @@ import {
   toTalk,
 } from "./talk";
 import {
+  activeWorkout,
+  autoCloseStale,
   type Equip,
+  eqMapOf,
+  isStale,
   type Note,
   type RecordLike,
   toEquip,
@@ -24,9 +28,34 @@ export const WORKOUT = "fitness.workout";
 export const EQUIPMENT = "fitness.equipment";
 export const NOTE = "fitness.note";
 
+/**
+ * 讀全部訓練；讀的時候順便自動收操（FIT-22）：進行中的重訓超過 8 小時沒動＝這次已經結束，
+ * 標完成寫回去（note「自動收操」），回傳的清單裡那一筆換成收好的樣子。
+ * 寫回時帶讀到的版本（expected_revision）：讀完到寫回之間別人剛改過（他按了收操、秘書補了檢討）就不蓋，
+ * vault 回 conflict，照樣回傳原本的清單，即時更新會再讀一次重新判斷。
+ * 寫不回去（離線、權限）不讓整個讀取失敗：回傳原本的清單（畫面照舊提示上次還沒收操，下次讀再試）。
+ * 寫回去會觸發即時更新再讀一次，那時已經是完成，不會一直重讀。
+ */
 export async function loadWorkouts(): Promise<Workout[]> {
   const r = await api.vault.list({ kind: WORKOUT, include_archived: false });
-  return (r.records ?? []).map((x: RecordLike) => toWorkout(x));
+  const ws = (r.records ?? []).map((x: RecordLike) => toWorkout(x));
+  const now = new Date();
+  const active = activeWorkout(ws);
+  if (!active || !isStale(active, now)) return ws;
+  try {
+    const got = autoCloseStale(ws, eqMapOf(await loadEquipment()), now);
+    if (!got.patch) return ws;
+    await api.vault.patch({
+      kind: WORKOUT,
+      id: got.patch.id,
+      set: got.patch.set,
+      ...(got.patch.revision ? { expected_revision: got.patch.revision } : {}),
+    });
+    return got.workouts;
+  } catch (e) {
+    console.warn("自動收操沒寫成功，下次讀再試", e);
+    return ws;
+  }
 }
 
 export async function loadEquipment(): Promise<Equip[]> {

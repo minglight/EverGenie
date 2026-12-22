@@ -3,6 +3,7 @@ import { emptyMetrics } from "./cardio";
 import { MUSCLES } from "./coach";
 import {
   activeWorkout,
+  autoCloseStale,
   checkSet,
   type Equip,
   frequentEquipment,
@@ -111,14 +112,65 @@ describe("進行中的訓練", () => {
     // 跑步不算「進行中的重訓」
     expect(activeWorkout([w({ type: "跑步" })])).toBeNull();
 
-    // 舊的那筆被標完成：備註加「忘了收操」、檢討用規則算
+    // 舊的那筆被標完成：備註加「自動收操」、檢討用規則算
     const eqm = new Map([["啞鈴彎舉", eqp("啞鈴彎舉", ["二頭肌"])]]);
     const fields = staleCloseFields(stale, [stale], eqm, "2026-10-25");
-    expect(fields).toMatchObject({ status: "完成", note: "忘了收操", review_by: "規則" });
+    expect(fields).toMatchObject({ status: "完成", note: "自動收操", review_by: "規則" });
     expect(String(fields.review)).toContain("練了：二頭肌 1 組。");
     expect(staleCloseFields({ ...stale, note: "腿痠" }, [stale], eqm, "2026-10-25").note).toBe(
-      "腿痠 忘了收操",
+      "腿痠 自動收操",
     );
+  });
+
+  // 讀資料時自動收操（FIT-22）：超過 8 小時沒動的進行中重訓換成已收操的樣子、給出要寫回的欄位；其他不動。
+  test("TestAutoCloseStaleWorkout", () => {
+    const now = new Date(2026, 9, 25, 20, 0);
+    const eqm = new Map([["啞鈴彎舉", eqp("啞鈴彎舉", ["二頭肌"])]]);
+    const done = w({ id: "W-1", status: "完成", date: "2026-10-20", started: "2026-10-20 09:00" });
+    const stale = w({
+      id: "W-2",
+      note: "腿痠",
+      sets: [set("啞鈴彎舉")],
+      updatedAt: new Date(2026, 9, 24, 19, 30).toISOString(),
+    });
+    const got = autoCloseStale([done, stale], eqm, now);
+    expect(got.patch?.id).toBe("W-2");
+    expect(got.patch?.set).toMatchObject({
+      status: "完成",
+      finished: "2026-10-24 19:30",
+      note: "腿痠 自動收操",
+      review_by: "規則",
+    });
+    const closed = got.workouts.find((x) => x.id === "W-2");
+    expect(closed).toMatchObject({
+      status: "完成",
+      finished: "2026-10-24 19:30",
+      note: "腿痠 自動收操",
+      review: String(got.patch?.set.review),
+      review_by: "規則",
+    });
+    expect(got.workouts.find((x) => x.id === "W-1")).toBe(done);
+    expect(activeWorkout(got.workouts)).toBeNull();
+    // 收過一次就不再收（寫回去後重讀不會一直收下去）
+    expect(autoCloseStale(got.workouts, eqm, now).patch).toBeNull();
+    // 還沒過 8 小時、沒有進行中：不收
+    const fresh = w({
+      sets: [set("啞鈴彎舉")],
+      updatedAt: new Date(2026, 9, 25, 13, 0).toISOString(),
+    });
+    expect(autoCloseStale([fresh], eqm, now)).toEqual({ patch: null, workouts: [fresh] });
+    expect(autoCloseStale([done], eqm, now).patch).toBeNull();
+    // 帶著讀到的版本（寫回時對不上就不蓋）
+    expect(autoCloseStale([{ ...stale, revision: "7" }], eqm, now).patch?.revision).toBe("7");
+    // 秘書已經寫過檢討：留著她的，不換成規則算的
+    const mine = autoCloseStale([{ ...stale, review: "今天很穩", review_by: "health" }], eqm, now);
+    expect(mine.patch?.set).not.toHaveProperty("review");
+    expect(mine.patch?.set).not.toHaveProperty("review_by");
+    expect(mine.workouts[0]).toMatchObject({
+      status: "完成",
+      review: "今天很穩",
+      review_by: "health",
+    });
   });
 
   // Guards: REQ-127
@@ -358,7 +410,7 @@ describe("TestEquipmentRemembered", () => {
     expect(initialPick({ name: "腿伸", at: hoursAgo(9) }, [], list, now)).toBe("");
     expect(initialPick({ name: "已刪的", at: hoursAgo(1) }, [], list, now)).toBe("");
   });
-  test("沒記住：進行中的訓練就用最後一組的器材；忘了收操的不算", () => {
+  test("沒記住：進行中的訓練就用最後一組的器材；超過 8 小時沒動的不算", () => {
     const active = w({
       started: "2026-11-09 09:30",
       updatedAt: "2026-11-09T09:50:00",

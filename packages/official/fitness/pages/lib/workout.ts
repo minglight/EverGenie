@@ -1,4 +1,4 @@
-// 運動套件的資料型別與純函式（REQ-127）：vault 記錄換成型別、排序、進行中／忘了收操的判斷、常用器材、搜尋。
+// 運動套件的資料型別與純函式（REQ-127）：vault 記錄換成型別、排序、進行中／自動收操的判斷、常用器材、搜尋。
 // 沒有任何 I/O，方便單元測試。
 import { type CardioMetrics, cardioSummary, isCardio, type Point, toMetrics } from "./cardio";
 import {
@@ -9,9 +9,9 @@ import {
   type SetRec,
   type WorkoutLike,
 } from "./coach";
-import { addDays, atStr, mondayOf, parseAt } from "./dates";
+import { addDays, atStr, dateStr, mondayOf, parseAt } from "./dates";
 
-/** 進行中的訓練超過這麼久沒動，下一組開新的一次（舊的當作忘了收操）。 */
+/** 進行中的重訓超過這麼久沒動＝這次已經結束：讀資料時自動收操，下一組開新的一次（FIT-6、FIT-22）。 */
 export const STALE_HOURS = 8;
 /** 「常用」顯示幾個器材。 */
 export const FREQ_N = 6;
@@ -22,6 +22,7 @@ export interface RecordLike {
   fields?: Record<string, unknown>;
   body?: string;
   updated_at?: string;
+  revision?: string;
 }
 
 export interface Workout extends WorkoutLike {
@@ -33,6 +34,8 @@ export interface Workout extends WorkoutLike {
   source: string;
   /** vault 記錄最後修改的時間（ISO）；進行中的重訓拿它當「最後一組的時間」。 */
   updatedAt: string;
+  /** vault 記錄的版本；自動收操寫回時帶上，別人剛改過就不蓋（FIT-22）。沒讀到是 undefined。 */
+  revision?: string;
   cardio: CardioMetrics;
 }
 
@@ -102,6 +105,7 @@ export function toWorkout(r: RecordLike): Workout {
     review: str(f.review),
     review_by: str(f.review_by),
     updatedAt: str(r.updated_at),
+    ...(r.revision ? { revision: r.revision } : {}),
     cardio: toMetrics(f),
   };
 }
@@ -179,7 +183,7 @@ export function lastActivity(w: Workout): Date | null {
 }
 
 export interface SetPlan {
-  /** 要先標成完成的舊訓練（忘了收操）；沒有就是 null。 */
+  /** 要先標成完成的舊訓練（超過 8 小時沒動、還沒自動收操）；沒有就是 null。 */
   stale: Workout | null;
   /** 這一組要接在哪一筆後面；null＝開新的一筆。 */
   active: Workout | null;
@@ -193,13 +197,16 @@ export function planSet(ws: readonly Workout[], now: Date): SetPlan {
   return { stale: null, active };
 }
 
-/** 進行中那筆是不是忘了收操：最後一次動（見 lastActivity）超過 STALE_HOURS 小時（FIT-6、FIT-15）。 */
+/** 進行中那筆是不是已經結束（該自動收操）：最後一次動（見 lastActivity）超過 STALE_HOURS 小時（FIT-6、FIT-15、FIT-22）。 */
 export function isStale(w: Workout, now: Date): boolean {
   const last = lastActivity(w);
   return !!last && now.getTime() - last.getTime() > STALE_HOURS * 3600 * 1000;
 }
 
-/** 忘了收操的那一筆要寫回去的欄位：標完成、備註加一句、檢討用規則算。 */
+/**
+ * 自動收操的那一筆要寫回去的欄位：標完成、備註加「自動收操」、檢討用規則算、結束時間＝最後一次動。
+ * 秘書已經寫過檢討（`review` 有字、`review_by` 不是「規則」）就留著她的，不寫 `review`、`review_by`。
+ */
 export function staleCloseFields(
   w: Workout,
   ws: readonly Workout[],
@@ -207,15 +214,52 @@ export function staleCloseFields(
   today: string,
 ): Record<string, unknown> {
   const last = lastActivity(w);
-  const note = w.note ? `${w.note} 忘了收操` : "忘了收操";
-  const closed: Workout = { ...w, status: "完成", note };
-  const all = ws.map((x) => (x.id === w.id ? closed : x));
-  return {
+  const note = w.note ? `${w.note} 自動收操` : "自動收操";
+  const out: Record<string, unknown> = {
     status: "完成",
     finished: last ? atStr(last) : w.started,
     note,
-    review: coachReview(closed, sortWorkouts(all), eq, today),
-    review_by: "規則",
+  };
+  if (w.review && w.review_by && w.review_by !== "規則") return out;
+  const closed: Workout = { ...w, status: "完成", note };
+  const all = ws.map((x) => (x.id === w.id ? closed : x));
+  out.review = coachReview(closed, sortWorkouts(all), eq, today);
+  out.review_by = "規則";
+  return out;
+}
+
+export interface AutoClose {
+  /** 要寫回 vault 的那一筆（revision＝讀到的版本，寫回時對不上就不蓋）；null＝不用收操。 */
+  patch: { id: string; set: Record<string, unknown>; revision?: string } | null;
+  /** 收操後的清單（那一筆換成已收操的樣子）；不用收操就是原本的清單。 */
+  workouts: Workout[];
+}
+
+/**
+ * 讀訓練資料時的自動收操（FIT-22）：進行中的重訓超過 STALE_HOURS 沒動＝這次已經結束，
+ * 算出要寫回去的欄位（staleCloseFields）和收操後的清單；沒有進行中、或還沒過 8 小時就什麼都不做。
+ */
+export function autoCloseStale(
+  ws: readonly Workout[],
+  eq: ReadonlyMap<string, Equip>,
+  now: Date,
+): AutoClose {
+  const active = activeWorkout(ws);
+  if (!active || !isStale(active, now)) return { patch: null, workouts: [...ws] };
+  // 檢討的「幾天沒練到」從那次訓練最後一次動的那天往回算，不是今天（補收好幾天前的那筆時才準）。
+  const last = lastActivity(active);
+  const set = staleCloseFields(active, ws, eq, dateStr(last ?? now));
+  const closed: Workout = {
+    ...active,
+    status: str(set.status),
+    finished: str(set.finished),
+    note: str(set.note),
+    review: "review" in set ? str(set.review) : active.review,
+    review_by: "review_by" in set ? str(set.review_by) : active.review_by,
+  };
+  return {
+    patch: { id: active.id, set, ...(active.revision ? { revision: active.revision } : {}) },
+    workouts: ws.map((x) => (x.id === active.id ? closed : x)),
   };
 }
 
@@ -550,7 +594,7 @@ export interface Remembered {
 
 /**
  * 回到頁面時要預選哪台器材（FIT-18）：記住的那台還在清單裡、而且沒超過 STALE_HOURS 就用它；
- * 不然有進行中（沒忘了收操）的訓練就用最後一組的器材；都沒有就不選。
+ * 不然有進行中（還沒過 8 小時）的訓練就用最後一組的器材；都沒有就不選。
  */
 export function initialPick(
   saved: Remembered | null,

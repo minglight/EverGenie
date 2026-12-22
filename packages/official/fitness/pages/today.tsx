@@ -4,7 +4,7 @@ import { useLoad } from "./lib/parts";
 import { loadWorkouts } from "./lib/store";
 import { activeWorkout, isStale, weekCardioCount, weekStrengthCount } from "./lib/workout";
 
-// 今天頁的卡片（slot core.overview.cards）：本週完成的重訓與有氧次數、進行中的訓練（忘了收操的寫明白）；點了去「運動」（REQ-114、127）。體重在身體套件自己的卡片。
+// 今天頁的卡片（slot core.overview.cards）：本週完成的重訓與有氧次數、進行中的訓練；點了去「運動」（REQ-114、127）。超過 8 小時沒動的讀進來時已經自動收操（FIT-22），照「本週完成…」顯示。體重在身體套件自己的卡片。
 // 這週還沒練、也沒有進行中的訓練：宣告「現在是空的」（EmptyLine），今天頁的手機版縮成一行，其他地方照舊整張卡。
 export default function Today() {
   const workouts = useLoad(loadWorkouts);
@@ -41,7 +41,7 @@ export default function Today() {
       {!ready ? (
         <Spinner label="載入中" />
       ) : active && isStale(active, new Date()) ? (
-        // 忘了收操：不再一直寫「進行中」，說清楚是上次那筆、點進去就能收操（FIT-15）。
+        // 退路：自動收操沒寫成功（離線、權限）才會看到。不再一直寫「進行中」，說清楚是上次那筆、點進去就能收操（FIT-15、FIT-22）。
         <p data-testid="today-stale" className="text-sm font-medium">
           {active.sets.length > 0
             ? `上次的訓練（${active.sets.length} 組）還沒收操，點這裡收操`

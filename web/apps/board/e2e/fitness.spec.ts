@@ -86,7 +86,7 @@ test("TestWorkoutLogAndPlan @smoke", async ({ page, request, baseURL }) => {
     type: "徒手",
     unit: "秒",
   });
-  // 前一天忘了收操的重訓（沒有任何組、10 小時前開始）：記新的一組時要被標成完成。
+  // 上次沒按收操的重訓（沒有任何組、10 小時前開始）：打開運動頁讀資料時就自動收操（FIT-22）。
   const ten = new Date(Date.now() - 10 * 3600 * 1000);
   const forgotten = await api.add("fitness.workout", {
     type: "重訓",
@@ -98,7 +98,15 @@ test("TestWorkoutLogAndPlan @smoke", async ({ page, request, baseURL }) => {
 
   await page.goto("/p/fitness/log");
   await expect(page.getByTestId("fitness-log")).toBeVisible();
-  await expect(page.getByTestId("active-workout")).toContainText("進行中：0 組");
+  // 舊的那筆已經標完成、備註「自動收操」、檢討用規則算；畫面上沒有它的進行中卡片和收操按鈕。
+  await expect
+    .poll(async () => (await api.get("fitness.workout", forgotten)).fields.status)
+    .toBe("完成");
+  const old = await api.get("fitness.workout", forgotten);
+  expect(old.fields.note).toBe("自動收操");
+  expect(old.fields.review_by).toBe("規則");
+  await expect(page.getByTestId("active-workout")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "收操", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "啞鈴彎舉", exact: true }).click();
   // 選到器材就先看到座位調整與注意事項（還沒記第一組）。
   await expect(page.getByTestId("coach-seat")).toContainText("座位 4");
@@ -111,14 +119,9 @@ test("TestWorkoutLogAndPlan @smoke", async ({ page, request, baseURL }) => {
   const fb = page.getByTestId("coach-feedback");
   await expect(fb).toContainText("這台第一次記錄，之後拿這組當比較基準。");
   await expect(fb).toContainText("本週二頭肌第 1 次（共 1 組）。");
+  // 這一組開新的一筆，不接在收好的那筆後面。
   await expect(page.getByTestId("active-workout")).toContainText("進行中：1 組");
-  // 舊的那筆被標完成、備註加一句；新的一筆開始。
-  await expect
-    .poll(async () => (await api.get("fitness.workout", forgotten)).fields.status)
-    .toBe("完成");
-  const old = await api.get("fitness.workout", forgotten);
-  expect(old.fields.note).toBe("忘了收操");
-  expect(old.fields.review_by).toBe("規則");
+  expect((await api.get("fitness.workout", forgotten)).fields.sets).toEqual([]);
 
   // 第二組：次數多 2 下，建議句出現。
   await form.getByLabel("次數").fill("12");
@@ -652,22 +655,62 @@ test("TestFitnessTodayCard", async ({ page, request, baseURL }) => {
   await api.archive("body.entry", d);
 });
 
-// 忘了收操的訓練：今天頁不再一直寫「進行中」，改說上次的還沒收操（FIT-15）。
-test("TestForgottenWorkoutTodayCardSaysNotFinished", async ({ page, request, baseURL }) => {
+// 上次沒按收操的訓練：打開今天頁讀資料時就自動收操（FIT-22），卡片不寫「進行中」也不寫「還沒收操」。
+// 「還沒收操，點這裡收操」（FIT-15）只是自動收操沒寫成功時的退路。
+test("TestStaleWorkoutAutoClosedFromTodayCard", async ({ page, request, baseURL }) => {
   const api = client(request, baseURL ?? "");
   await api.reset();
-  const then = daysAgo(1);
-  await api.add("fitness.workout", {
+  const then = new Date(Date.now() - 10 * 3600 * 1000);
+  const id = await api.add("fitness.workout", {
     type: "重訓",
     date: dayOf(then),
     started: atOf(then),
     status: "進行中",
     sets: [],
   });
+  // 今天另有一筆完成的：卡片一定是整張（本週有練，不會縮成「這週還沒練」那一行），等得到「本週完成…」。
+  await api.add("fitness.workout", {
+    type: "重訓",
+    date: dayOf(new Date()),
+    started: atOf(new Date()),
+    status: "完成",
+    sets: [],
+  });
+  await page.goto("/");
+  await expect.poll(async () => (await api.get("fitness.workout", id)).fields.status).toBe("完成");
+  expect((await api.get("fitness.workout", id)).fields.note).toBe("自動收操");
+  await expect(page.getByTestId("today-week")).toContainText(/本週完成重訓 \d 次/);
+  await expect(page.getByTestId("today-stale")).toHaveCount(0);
+  await expect(page.getByTestId("today-active")).toHaveCount(0);
+  await expect(page.getByText(/還沒收操/)).toHaveCount(0);
+  await api.reset();
+});
+
+// 自動收操寫不回去（離線、權限）：讀取照樣成功，今天卡退回寫「上次開了訓練還沒收操」（FIT-15 的退路），那筆還是進行中。
+test("TestStaleWorkoutTodayCardFallsBackWhenAutoCloseFails", async ({ page, request, baseURL }) => {
+  const api = client(request, baseURL ?? "");
+  await api.reset();
+  const then = new Date(Date.now() - 10 * 3600 * 1000);
+  const id = await api.add("fitness.workout", {
+    type: "重訓",
+    date: dayOf(then),
+    started: atOf(then),
+    status: "進行中",
+    sets: [],
+  });
+  await page.route("**/api/vault/patch", (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ code: "unavailable", message: "暫時連不上" }),
+    }),
+  );
   await page.goto("/");
   const card = page.getByTestId("fitness-today");
   await expect(card.getByTestId("today-stale")).toContainText("上次開了訓練還沒收操");
   await expect(card.getByTestId("today-active")).toHaveCount(0);
+  expect((await api.get("fitness.workout", id)).fields.status).toBe("進行中");
+  await page.unroute("**/api/vault/patch");
   await api.reset();
 });
 
