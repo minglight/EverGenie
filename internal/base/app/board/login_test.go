@@ -2,6 +2,8 @@ package board
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -698,5 +700,78 @@ func TestLoginFailedSaveIsNotKeptInMemory(t *testing.T) {
 	rewriteWeb(t, e, loginOnWeb)
 	if w := loginForm(e, goodPW, laptopIP); w.Code != http.StatusSeeOther {
 		t.Fatalf("沒存成的新密碼不該生效，舊密碼要還能用：%d", w.Code)
+	}
+}
+
+// DEV-184：信任的裝置停在舊的登入頁（之前認不出時留下的分頁），按登入時不用對密碼，直接回原頁、也不多開一筆登入。
+func TestLoginStalePageOnTrustedDeviceNeedsNoPassword(t *testing.T) {
+	e := newEnv(t, "")
+	fakeWhois(e)
+	setPassword(t, e, goodPW)
+	if w := serve(e, req(http.MethodPost, authPrefix+"trust_device", "{}", phoneIP)); w.Code != http.StatusOK {
+		t.Fatalf("加進名單：%d %s", w.Code, w.Body.String())
+	}
+	rewriteWeb(t, e, loginOnWeb)
+	w := loginForm(e, "wrong-password", phoneIP)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/tasks" {
+		t.Fatalf("信任的裝置送出登入頁：%d %q", w.Code, w.Header().Get("Location"))
+	}
+	if st := status(t, e, phoneIP, nil); len(st.Sessions) != 0 {
+		t.Fatalf("不該多一筆密碼登入：%+v", st.Sessions)
+	}
+	// 名單外的照舊要對密碼；跨站送來的，信任的裝置也不收。
+	if w := loginForm(e, "wrong-password", laptopIP); w.Code != http.StatusUnauthorized {
+		t.Fatalf("名單外打錯：%d", w.Code)
+	}
+	if w := loginForm(e, goodPW, phoneIP, "Origin", "https://evil.example.com"); w.Code != http.StatusForbidden {
+		t.Fatalf("跨站：%d", w.Code)
+	}
+}
+
+// DEV-184：信任的裝置身上還留著密碼登入的 cookie，設定頁要說它是信任的裝置，不是「用密碼登入」；登出、換密碼照樣認得那筆登入。
+func TestLoginStatusPrefersTrustedDeviceOverSession(t *testing.T) {
+	e := newEnv(t, "")
+	fakeWhois(e)
+	setPassword(t, e, goodPW)
+	rewriteWeb(t, e, loginOnWeb)
+	tk := ticketOf(t, e, loginForm(e, goodPW, laptopIP))
+	if st := status(t, e, laptopIP, &tk); st.Via != string(viaSession) {
+		t.Fatalf("還沒信任：%q", st.Via)
+	}
+	if w := serve(e, tk.on(req(http.MethodPost, authPrefix+"trust_device", `{"current":"`+goodPW+`"}`, laptopIP))); w.Code != http.StatusOK {
+		t.Fatalf("加進名單：%d %s", w.Code, w.Body.String())
+	}
+	st := status(t, e, laptopIP, &tk)
+	if st.Via != string(viaDevice) || len(st.Sessions) != 1 || !st.Sessions[0].Current {
+		t.Fatalf("信任之後：%+v", st)
+	}
+	if w := serve(e, tk.on(req(http.MethodPost, authPrefix+"set_password", `{"password":"another-pass-1"}`, laptopIP))); w.Code != http.StatusOK {
+		t.Fatalf("信任的裝置換密碼不用舊密碼：%d %s", w.Code, w.Body.String())
+	}
+	if st := status(t, e, laptopIP, &tk); len(st.Sessions) != 1 {
+		t.Fatalf("換密碼要留正在用的這筆：%+v", st.Sessions)
+	}
+	serve(e, tk.on(req(http.MethodPost, authPrefix+"logout", "{}", laptopIP)))
+	if st := status(t, e, laptopIP, nil); len(st.Sessions) != 0 {
+		t.Fatalf("登出要刪掉那筆：%+v", st.Sessions)
+	}
+}
+
+// DEV-184：登入頁那段自動檢查要真的跑得動——CSP 的 sha256 要對得上送出去的內容（template 沒有改動它）。
+func TestLoginPageScriptMatchesCSP(t *testing.T) {
+	e := newEnv(t, "")
+	fakeWhois(e)
+	setPassword(t, e, goodPW)
+	rewriteWeb(t, e, loginOnWeb)
+	w := serve(e, req(http.MethodGet, loginPath+"?next=/tasks", "", laptopIP))
+	_, rest, ok := strings.Cut(w.Body.String(), "<script>")
+	script, _, ok2 := strings.Cut(rest, "</script>")
+	if !ok || !ok2 {
+		t.Fatalf("登入頁沒有自動檢查：%d", w.Code)
+	}
+	sum := sha256.Sum256([]byte(script))
+	want := "script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, want) || !strings.Contains(csp, "connect-src 'self'") {
+		t.Fatalf("CSP 對不上：%s（要有 %s）", csp, want)
 	}
 }

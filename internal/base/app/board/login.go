@@ -228,7 +228,7 @@ const (
 
 type authResult struct {
 	via     authVia
-	session string // viaSession 時的 hash
+	session string // 帶著有效的密碼登入時的 hash（viaSession；/auth/* 的 viaDevice 也可能有，見 authenticateSettings）
 }
 
 func (a authResult) ok() bool { return a.via != "" }
@@ -265,10 +265,26 @@ func (m *Module) authenticate(r *http.Request, withTab bool) authResult {
 			return authResult{via: viaSession, session: h}
 		}
 	}
-	if node := m.requestNode(r, a); node != nil && m.deviceTrusted(node.ID) {
+	if m.trustedRequest(r) {
 		return authResult{via: viaDevice}
 	}
 	return authResult{}
+}
+
+// authenticateSettings 給 /auth/* 用：信任的裝置身上還留著密碼登入的 cookie 時算「信任的裝置」（DEV-184：設定頁說它「用密碼登入」，
+// 主人以為名單沒用），那筆登入的 hash 照樣帶著，登出、換密碼才認得是哪一筆。/api 不這樣做：先看 cookie 不用問 Tailscale。
+func (m *Module) authenticateSettings(r *http.Request) authResult {
+	auth := m.authenticate(r, true)
+	if auth.via == viaSession && m.trustedRequest(r) {
+		auth.via = viaDevice
+	}
+	return auth
+}
+
+// trustedRequest：這個請求是名單上的裝置經 Tailscale serve 送來的（不看 cookie）。
+func (m *Module) trustedRequest(r *http.Request) bool {
+	node := m.requestNode(r, m.access())
+	return node != nil && m.deviceTrusted(node.ID)
 }
 
 func (m *Module) checkSession(token string, withTab bool, tab string) (string, bool) {
@@ -298,14 +314,16 @@ func (m *Module) checkSession(token string, withTab bool, tab string) (string, b
 
 func (m *Module) deviceTrusted(id string) bool {
 	ok := false
-	_ = m.withLogin(func(d *loginData, _ time.Time) (bool, error) {
+	if err := m.withLogin(func(d *loginData, _ time.Time) (bool, error) {
 		for _, dev := range d.Devices {
 			if dev.ID == id {
 				ok = true
 			}
 		}
 		return false, nil
-	})
+	}); err != nil {
+		m.logger().Warn("讀不到看板的信任名單，這台先當成不信任", "device", id, "error", err)
+	}
 	return ok
 }
 
@@ -431,6 +449,11 @@ func (m *Module) serveLogin(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusFound)
 			return
 		}
+		device := "" // 空的＝認不出是哪台
+		if n := m.requestNode(r, m.access()); n != nil {
+			device = n.Name
+		}
+		m.logger().Info("看板要這個瀏覽器登入", "from", clientKey(r), "device", device)
 		m.writeLoginPage(w, http.StatusOK, safeNext(r.URL.Query().Get("next")), "")
 	case http.MethodPost:
 		m.postLogin(w, r)
@@ -450,6 +473,11 @@ func (m *Module) postLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := safeNext(r.PostForm.Get("next"))
+	// 信任的裝置不用密碼：停在舊的登入頁（當時還不在名單上、或剛好認不出來）按登入，直接回原頁，不對密碼、不另開一筆登入（DEV-184）。
+	if m.trustedRequest(r) {
+		http.Redirect(w, r, next, http.StatusSeeOther)
+		return
+	}
 	key := clientKey(r)
 	// 先在限速器裡記一次「試」（拿著鎖），對了才退回：同時送一大堆請求也只有前幾個會真的比對密碼。
 	at, wait := m.limiter.attempt(key, m.now())
@@ -709,7 +737,7 @@ func (m *Module) serveAuth(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, &sdk.Error{Code: sdk.ErrorCodeInvalid, Message: "請傳入 JSON 物件"})
 		return
 	}
-	auth := m.authenticate(r, true)
+	auth := m.authenticateSettings(r)
 	name := strings.TrimPrefix(r.URL.Path, authPrefix)
 	if name == "logout" {
 		m.logout(w, r, auth)
@@ -764,7 +792,7 @@ func (m *Module) serveAuth(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, platform.SDKError(serr))
 		return
 	}
-	m.writeAuthStatus(w, r, m.authenticate(r, true))
+	m.writeAuthStatus(w, r, m.authenticateSettings(r))
 }
 
 func publicSessionID(hash string) string {
@@ -775,7 +803,7 @@ func publicSessionID(hash string) string {
 }
 
 func (m *Module) logout(w http.ResponseWriter, r *http.Request, auth authResult) {
-	if auth.via == viaSession {
+	if auth.session != "" {
 		_ = m.withLogin(func(d *loginData, _ time.Time) (bool, error) {
 			for i, s := range d.Sessions {
 				if s.Hash == auth.session {
@@ -810,7 +838,7 @@ func (m *Module) setPassword(r *http.Request, auth authResult, current, next str
 		// 換密碼＝其他登入全部登出（只留正在用的這一個）。
 		keep := d.Sessions[:0]
 		for _, s := range d.Sessions {
-			if auth.via == viaSession && s.Hash == auth.session {
+			if auth.session != "" && s.Hash == auth.session {
 				keep = append(keep, s)
 			}
 		}
@@ -914,7 +942,7 @@ func (m *Module) writeAuthStatus(w http.ResponseWriter, r *http.Request, auth au
 				if !s.valid(now) {
 					continue
 				}
-				st.Sessions = append(st.Sessions, authStatusSession{ID: publicSessionID(s.Hash), Label: s.Label, Device: s.Device, CreatedAt: s.CreatedAt, LastSeen: s.LastSeen, Current: auth.via == viaSession && s.Hash == auth.session})
+				st.Sessions = append(st.Sessions, authStatusSession{ID: publicSessionID(s.Hash), Label: s.Label, Device: s.Device, CreatedAt: s.CreatedAt, LastSeen: s.LastSeen, Current: auth.session != "" && s.Hash == auth.session})
 			}
 			return false, nil
 		})

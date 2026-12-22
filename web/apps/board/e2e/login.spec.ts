@@ -112,6 +112,25 @@ test("TestLoginGateAndPerTab", async ({ page, browser, hgServer, baseURL }) => {
   await fresh.close();
 });
 
+// DEV-184：停在登入頁的分頁，等到不用登入了要自己回原頁（信任的裝置走同一段，e2e 沒有 Tailscale，用關掉登入代替）。
+test("TestLoginPageLeavesByItself", async ({ browser, hgServer, baseURL }) => {
+  setLogin(hgServer.home, true);
+  const fresh = await browser.newContext({ baseURL });
+  const p = await fresh.newPage();
+  await expect
+    .poll(async () => (await p.request.post("/api/tasks/list", { data: {} })).status())
+    .toBe(401);
+  await p.goto("/tasks");
+  await expect(p.getByTestId("login-page")).toBeVisible();
+  setLogin(hgServer.home, false);
+  await expect
+    .poll(async () => (await p.request.post("/api/tasks/list", { data: {} })).status())
+    .toBe(200);
+  await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(p).toHaveURL(/\/tasks$/);
+  await fresh.close();
+});
+
 test("TestLoginRateLimited", async ({ browser, hgServer, baseURL }) => {
   setLogin(hgServer.home, true);
   const ctx = await browser.newContext({ baseURL });
