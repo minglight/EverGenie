@@ -175,6 +175,7 @@ func (m *Module) command(ctx context.Context, name string, cmd sdk.SessionComman
 		if res.EngineSessionID != "" {
 			e.session.EngineSessionID = res.EngineSessionID
 		}
+		e.clearedAt = m.d.Clock.Now()
 		e.seen = ""
 		e.messages = nil
 		e.lastAssistant = nil

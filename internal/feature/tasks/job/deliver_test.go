@@ -90,7 +90,7 @@ func TestSystemJobSendsNoEnvelope(t *testing.T) {
 }
 
 // Guards: REQ-16, REQ-20
-// 排程的封包回覆了：發 schedule.done；夜間整理（action: rotate）請 session 重開收件的那個對話（SES-9）。
+// 排程的封包回覆了：發 schedule.done；夜間整理（action: rotate）請 session 重開收件的那個對話、每晚都清掉（SES-9、DEV-186）。
 func TestRepliedJobPublishesDoneAndRotates(t *testing.T) {
 	for _, action := range []string{"rotate", "none"} {
 		t.Run(action, func(t *testing.T) {
@@ -114,30 +114,14 @@ func TestRepliedJobPublishesDoneAndRotates(t *testing.T) {
 			if action == "rotate" {
 				want = 1
 			}
-			got := append(rot.names(), rot.compacted()...)
+			got := rot.names()
+			if len(rot.compacted()) != 0 {
+				t.Fatalf("每晚都要清掉，不是整理成摘要：%v", rot.compacted())
+			}
 			if len(got) != want || want == 1 && got[0] != "code" {
 				t.Fatalf("重開對話：%v", got)
 			}
 		})
-	}
-}
-
-// 夜間整理後重開：週日那晚清掉，其他晚上整理成摘要（凌晨跑的算前一晚）。
-func TestRotateClearsOnSundayNight(t *testing.T) {
-	tz := time.FixedZone("CST", 8*3600)
-	for _, c := range []struct {
-		at    time.Time
-		clear bool
-	}{
-		{time.Date(2026, 12, 21, 3, 40, 0, 0, tz), true},  // 週一凌晨＝週日那晚
-		{time.Date(2026, 12, 20, 23, 0, 0, 0, tz), true},  // 週日深夜
-		{time.Date(2026, 12, 20, 3, 40, 0, 0, tz), false}, // 週日凌晨＝週六那晚
-		{time.Date(2026, 12, 16, 3, 40, 0, 0, tz), false}, // 週三凌晨
-		{time.Date(2026, 12, 21, 13, 0, 0, 0, tz), false}, // 週一下午
-	} {
-		if got := rotateClears(c.at); got != c.clear {
-			t.Fatalf("%s：要清掉 %v，結果 %v", c.at, c.clear, got)
-		}
 	}
 }
 

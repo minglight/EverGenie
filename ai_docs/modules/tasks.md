@@ -102,7 +102,7 @@ Status: DRAFT — 2026-11-02 S8-3 合併 tasks.md、reminders.md、goals.md、jo
 - **SCH-5** — 錯過的時間點：`catchup: once` 在 6 小時內補跑最近一次，其餘略過。
 - **SCH-6** — 使用者可以開關工作、改 cron；寫回 `job` 資料，不重啟生效。
 - **SCH-7** — 各職位現有的工作（早安、晚安、夜間整理、night-shift…）遷移後都照常觸發。
-- **SCH-8** — 夜間整理：每位秘書每晚一次；封包回覆後讀 `job` 的 `action`，是 `rotate` 就請 session 重開收件的那個對話（SES-9）：經 `Deps.Sessions.RotateNightly` 帶要下的指令：週日那晚（家的時區週日中午到週一中午）清掉 context，其他晚上整理成摘要（2026-12-16 主人定；記憶每晚都整理）。測試 `TestRotateClearsOnSundayNight`。
+- **SCH-8** — 夜間整理：每位秘書每晚一次；封包回覆後讀 `job` 的 `action`，是 `rotate` 就請 session 重開收件的那個對話（SES-9）：經 `Deps.Sessions.RotateNightly` 一律清掉（`clear`），每天早上從頭開始；要記得的在這次整理寫進記憶（2026-12-22 主人改，DEV-186；12-16 定的「平日只整理成摘要、週日才清」作廢：同一份對話記錄寫一整週，開起來很慢）。整理沒清到的由 session 凌晨補清（SES-79）。測試 `TestRepliedJobPublishesDoneAndRotates`。
 - **SCH-9** — 時段型排程：`windows`／`weekend_windows`（`HH:MM-HH:MM`）、`per_day`、`idle_min`；每天從時段挑 `per_day` 段、每段挑一分鐘，同一天結果固定；錯過不補。舊 `sites` 忽略。
 - **SCH-10** — 能力模組（`extras`：主動聊天、反思、AI 議題）用同一套機制排。
 - **SCH-11** — 只讀本家 vault；`ScheduledOn` 判斷當天有沒有排程（隨選秘書當天視為常駐）。清道夫不快照、不同步。

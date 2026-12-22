@@ -41,6 +41,7 @@ Status: DRAFT — 設計 2026-10-23（P0-S5），pending author review. 共通�
 | `turn` | object | 否 | — | 這一輪是誰觸發的：`{origin: owner\|agent, from, envelope, goals[], started_at, adopted}`（REQ-153）；下一輪開始才換。`adopted`＝這一輪是替「已經在她的對話裡」的那句開的、還沒看到開始事件（SES-76），沒有就不寫 |
 | `last_owner_at` | datetime | 否 | — | 主人最近一次直接在這個 session 說話（派送器的「主人正在聊就先等」，REQ-154） |
 | `owner_talk_at` | datetime | 否 | — | 主人最近一次在這個 session 說話（直接打字、從看板傳、在看板回答選擇題；核心送的第一句、排程、秘書傳話、平台自己接著做不算）；單離開進行中後，這之後閒 `idle_close_after` 才收（SES-28，DEV-147） |
+| `cleared_at` | datetime | 否 | — | 這個對話最近一次從頭開始（開全新的、清掉）的時間；凌晨補清看它跟 `last_turn_end_at` 決定要不要清（SES-79） |
 | `task` | string | 否 | — | 工作 session 對應的任務單號（`SEC-<n>`）；有值的工作 session 不看閒置，生命週期跟著那張單（REQ-217、REQ-218） |
 | `queued_at` | datetime | 否 | — | 有值＝這個工作 session 在排隊等名額（每台 `doing` 的工作 session 超過 `settings/sessions.toml` 的 `work_max`，REQ-220、REQ-221）；開起來或單離開 `doing` 就清掉。`state` 是 `stopped` |
 | `limited_until` | datetime | 否 | — | `state` 是 `limited` 時，引擎說的額度恢復時間（零值＝不知道）；離開 `limited` 就清掉（REQ-378） |

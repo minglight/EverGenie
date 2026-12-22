@@ -178,6 +178,10 @@ type entry struct {
 	rotateSending         bool
 	rotateTries           int
 	rotateNext            time.Time // 上次沒下成：這個時間之後才再試（rotate.go）
+	// 每晚補清（SES-79，night.go）：clearedAt＝這個對話最近一次從頭開始（開全新的、清掉）的時間，記在狀態檔；
+	// nightTried＝哪一晚試過了（只放記憶體）。
+	clearedAt  time.Time
+	nightTried string
 }
 type approval struct {
 	id        string

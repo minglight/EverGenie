@@ -17,7 +17,7 @@ Status: DRAFT — 設計 2026-10-23（P0-S5），pending author review. 共通�
 | `cron` | list of string | 是 | — | 一個或多個五欄位 cron（REQ-15）；時區用 `home.toml` 的 `user.timezone` |
 | `enabled` | bool | 是 | `true` | 使用者可以開關、改時間（REQ-18） |
 | `catchup` | enum | 否 | `skip` | `once`（錯過後醒來補最近一次，6 小時內）、`skip`（REQ-17） |
-| `action` | enum | 否 | `none` | 做完之後的動作：`rotate`（重開 session，REQ-80：常駐對話接回原對話，週日那晚清掉 context、其他晚上整理成摘要，SCH-8、SES-9）、`none`；系統級（沒有 `agent`）的工作可以是 `usage_warmup`（額度暖機）、`limit_watch`（額度開通通知），由 `engine` 模組處理（REQ-86）；`backup_sweep`（每週的備份掃描，由 system 塊的 backupsweep 處理，BSW-1；家的遷移會放一份 `backup-sweep`） |
+| `action` | enum | 否 | `none` | 做完之後的動作：`rotate`（重開 session，REQ-80：常駐對話接回原對話、清掉 context，SCH-8、SES-9）、`none`；系統級（沒有 `agent`）的工作可以是 `usage_warmup`（額度暖機）、`limit_watch`（額度開通通知），由 `engine` 模組處理（REQ-86）；`backup_sweep`（每週的備份掃描，由 system 塊的 backupsweep 處理，BSW-1；家的遷移會放一份 `backup-sweep`） |
 | `sites` | 舊欄位 | 否 | — | 已廢：2026-10-31 起家與家不連線。舊值讀取時忽略，排程在本家執行 |
 | `windows` | list of string | 否 | — | 時段型排程（Q1，舊 `windows`）：`HH:MM-HH:MM`，跟 `cron` 擇一；每天從時段裡挑 `per_day` 段、每段挑一分鐘觸發 |
 | `weekend_windows` | list of string | 否 | — | 週末用的時段，沒寫就週末也用 `windows` |

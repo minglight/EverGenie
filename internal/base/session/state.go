@@ -91,6 +91,7 @@ func (m *Module) restore() error {
 		}
 		e.lastOwner = instant(r.Fields["last_owner_at"])
 		e.ownerTalk = instant(r.Fields["owner_talk_at"])
+		e.clearedAt = instant(r.Fields["cleared_at"])
 		e.workAsk, e.nudgedFor, e.taskStatus = text(r.Fields, "work_ask"), text(r.Fields, "nudged_for"), text(r.Fields, "task_status")
 		e.suspended, _ = r.Fields["suspended"].(bool)
 		if e.workAsk != "" {
@@ -154,6 +155,9 @@ func (m *Module) encodeState(e *entry) ([]byte, error) {
 	}
 	if !e.ownerTalk.IsZero() {
 		f["owner_talk_at"] = e.ownerTalk
+	}
+	if !e.clearedAt.IsZero() {
+		f["cleared_at"] = e.clearedAt
 	}
 	for key, v := range map[string]string{"work_ask": e.workAsk, "nudged_for": e.nudgedFor, "task_status": e.taskStatus} {
 		if v != "" {
@@ -412,6 +416,7 @@ func (m *Module) workdir() string {
 
 // newConversation：這個 session 換了一段新的對話（呼叫時持有 m.mu）：之後接回用新的編號，已讀位置與未讀從頭算。
 func (m *Module) newConversation(e *entry, id string) {
+	e.clearedAt = m.d.Clock.Now()
 	e.session.EngineSessionID = id
 	e.seen = ""
 	e.messages = nil
@@ -638,6 +643,9 @@ func (m *Module) startEngine(ctx context.Context, p *launch) (Session, error) {
 			m.newConversation(e, response.EngineSessionID) // 沒接（例如換了帳號）：就是全新的對話，已讀位置從頭算、不用再下
 		}
 	}
+	if start.ResumeSessionID == "" {
+		e.clearedAt = m.d.Clock.Now() // 全新的對話（SES-79）
+	}
 	e.session.EngineSessionID = response.EngineSessionID
 	e.session.Attach = response.Attach
 	applyModel(&e.session, response.Model, response.ModelLabel, response.Effort)
@@ -858,10 +866,14 @@ func (m *Module) Tick(ctx context.Context, now time.Time) {
 	}
 	closeNames := []string{}
 	rotateNames := []string{}
+	nightNames := []string{}
 	wakeLimited := false
 	for name, e := range m.entries {
 		if m.rotateDue(e) {
 			rotateNames = append(rotateNames, name) // 夜間重開後上次沒下成的，再試（rotate.go）
+		}
+		if m.nightSweepDue(e, now) {
+			nightNames = append(nightNames, name) // 夜間整理沒清到的，凌晨補清（night.go）
 		}
 		if a := m.approvals[name]; a != nil && !a.native && !now.Before(a.deadline) {
 			m.handOff(ctx, e, a) // 逾時：引擎退回自己的確認畫面，Pending 留著（SES-48）
@@ -896,6 +908,9 @@ func (m *Module) Tick(ctx context.Context, now time.Time) {
 	m.mu.Unlock()
 	for _, name := range rotateNames {
 		m.rotateSpawn(ctx, name)
+	}
+	for _, name := range nightNames {
+		m.nightSweep(ctx, name)
 	}
 	if wakeLimited {
 		m.wakeDelivery()
