@@ -230,6 +230,7 @@ type Module struct {
 	// stuckEpisodes：話送不進去的每個對話「這一次」的記錄（watchStuck；dispatchMu 底下）。stuck：現在卡住的對話（stuckMu）。
 	stuckEpisodes  map[string]*stuckEpisode
 	forcePaste     map[string]bool       // 下一次交給引擎要「一定重貼」的封包（SES-76；dispatchMu 底下，只在記憶體）
+	repaste        map[string]bool       // 下一次交給引擎要重貼、但「已經在對話裡」照查的封包（SES-77／SES-82；dispatchMu 底下，只在記憶體）
 	givingUp       map[string]bool       // 正在背景查對話記錄、等著收尾的封包（giveUp；dispatchMu 底下）
 	voided         map[string]voidedTurn // 每個對話最近一次作廢的「已經在她的對話裡」那一輪（SES-76；dispatchMu 底下）
 	bootAt         time.Time             // 對話服務這次啟動的時間（m.mu 底下）：計時從這之後才算

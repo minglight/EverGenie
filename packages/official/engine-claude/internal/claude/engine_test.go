@@ -1075,8 +1075,8 @@ func TestDeliverConfirmsSubmitBeforeDelivered(t *testing.T) {
 	if waited := v.clock.Now().Sub(start); waited < pasteEnterDelay+submitConfirmWithin {
 		t.Fatalf("要等滿確認時間才放棄：只等了 %v", waited)
 	}
-	if count(v, "paste") != 1 || count(v, "key") != 1 {
-		t.Fatalf("引擎自己不重試：paste=%d key=%d", count(v, "paste"), count(v, "key"))
+	if len(v.tmux.callsOf("paste")) != 1 || count(v, "key") != 1 {
+		t.Fatalf("引擎自己不重試：paste=%d key=%d", len(v.tmux.callsOf("paste")), count(v, "key"))
 	}
 
 	// Enter 被吃掉（字還在輸入框）→ enter。
@@ -1113,12 +1113,12 @@ func TestDeliverConfirmsSubmitBeforeDelivered(t *testing.T) {
 	if r, _ := v.e.Deliver(ctx, &sdk.EngineDeliverRequest{Session: "code", Text: "插話：先停一下", EnvelopeID: "E-9"}); !r.Delivered {
 		t.Fatalf("插話時輸入框清空要算送到：%+v", r)
 	}
-	pastes, keys := count(v, "paste"), count(v, "key")
+	pastes, keys := len(v.tmux.callsOf("paste")), count(v, "key")
 	if r, _ := v.e.Deliver(ctx, &sdk.EngineDeliverRequest{Session: "code", Text: "插話：先停一下", EnvelopeID: "E-9"}); r.Delivered || r.Reason != reasonNotSubmitted {
 		t.Fatalf("對話區看得到、回報還沒到：要回 enter、不重貼：%+v", r)
 	}
-	if count(v, "paste") != pastes || count(v, "key") != keys {
-		t.Fatalf("對話區看得到這句時重查不能重貼也不能按：paste %d→%d key %d→%d", pastes, count(v, "paste"), keys, count(v, "key"))
+	if len(v.tmux.callsOf("paste")) != pastes || count(v, "key") != keys {
+		t.Fatalf("對話區看得到這句時重查不能重貼也不能按：paste %d→%d key %d→%d", pastes, len(v.tmux.callsOf("paste")), keys, count(v, "key"))
 	}
 
 	// 引擎要關（ctx 取消）：不空等滿確認時間。
@@ -1285,11 +1285,23 @@ func TestPathPutsCoreBinFirst(t *testing.T) {
 // 貼上時看不到輸入框（畫面還在重畫）、按了送出之後框是空的、這句排在輸入框外面（她忙或在整理對話，平台的開始事件還沒來）：
 // 回送到了＋queued，核心等開始的事件，不當成按了沒反應（DEV-182）。框外面也看不到這句才回 enter。
 func TestEnterQueuedOutsideBoxCountsAsDelivered(t *testing.T) {
-	for _, echo := range []bool{true, false} {
+	// before：貼之前的畫面；貼上後畫面在重畫（看不到輸入框），按了送出後輸入框回來、框是空的。
+	cases := []struct {
+		name, before string
+		echo, queued bool
+	}{
+		{"排在框外面", withBox("她在忙", ""), true, true},
+		{"框外面看不到", withBox("她在忙", ""), false, false},
+		{"貼之前看不到輸入框：基準不可靠", "重畫中…", true, false},
+		{"貼之前框上方一個字都沒有：重畫到一半", withBox("", ""), true, false},
+	}
+	for _, tc := range cases {
 		v := newEngEnv(t)
 		v.tmux.setAlive("code", true)
-		v.tmux.setScreen("code", "重畫中…")
-		v.tmux.typing = false // 貼上的字不畫進輸入框（看不到框）
+		v.tmux.setScreen("code", tc.before)
+		v.tmux.typing = false
+		v.tmux.onPaste = func(name, text string) string { return "重畫中…" }
+		echo := tc.echo
 		v.tmux.onKey = func(name, key string) (string, bool) {
 			if !echo {
 				return withBox("她在整理對話", ""), true
@@ -1297,11 +1309,11 @@ func TestEnterQueuedOutsideBoxCountsAsDelivered(t *testing.T) {
 			return withBox("她在整理對話\n> 先等我一下", ""), true
 		}
 		r := deliverTo(t, v, "先等我一下")
-		if echo && (!r.Delivered || r.Reason != sdk.DeliverQueued) {
-			t.Fatalf("排在框外面等：要回送到了＋queued：%+v", r)
+		if tc.queued && (!r.Delivered || r.Reason != sdk.DeliverQueued) {
+			t.Fatalf("%s：要回送到了＋queued：%+v", tc.name, r)
 		}
-		if !echo && (r.Delivered || r.Reason != reasonNotSubmitted) {
-			t.Fatalf("框外面看不到：照舊回 enter：%+v", r)
+		if !tc.queued && (r.Delivered || r.Reason != reasonNotSubmitted) {
+			t.Fatalf("%s：照舊回 enter：%+v", tc.name, r)
 		}
 	}
 }
@@ -1312,32 +1324,74 @@ func TestEnterQueuedOutsideBoxCountsAsDelivered(t *testing.T) {
 func TestQueuedOnlyWhenNewOutsideBox(t *testing.T) {
 	const text = "［雅典娜（code）］先等我一下"
 	old := "> ［雅典娜（code）］要不要喝水\n> ［雅典娜（code）］先等我一下\n[Pasted text #2 +12 lines]"
-	for _, landed := range []bool{false, true} {
+	cases := []struct {
+		name, before, after string
+		queued              bool
+	}{
+		{"沒送進去、框外只有舊的", old, old, false},
+		{"新的排在舊的下面", old, old + "\n> " + text, true},
+		{"舊的捲出畫面、新的出現（次數沒變多）", old, "> 別的話\n> " + text, true},
+		{"舊的捲出畫面、沒有新的", old, "> 別的話", false},
+		{"舊的緊貼輸入框、新的排在它下面", "> " + text, "> " + text + "\n> " + text, true},
+		{"畫面被縮窄、新的折成兩行", "> 別的話", "> 別的話\n> ［雅典娜（code）］先等\n  我一下", true},
+	}
+	for _, tc := range cases {
 		v := newEngEnv(t)
 		v.tmux.setAlive("code", true)
-		v.tmux.setScreen("code", old+"\n重畫中…")
+		v.tmux.setScreen("code", withBox(tc.before, ""))
 		v.tmux.typing = false
-		v.tmux.onKey = func(name, key string) (string, bool) {
-			if landed {
-				return withBox(old+"\n> "+text, ""), true
-			}
-			return withBox(old, ""), true
-		}
+		v.tmux.onPaste = func(name, text string) string { return "重畫中…" }
+		after := tc.after
+		v.tmux.onKey = func(name, key string) (string, bool) { return withBox(after, ""), true }
 		r := deliverTo(t, v, text)
-		if landed && (!r.Delivered || r.Reason != sdk.DeliverQueued) {
-			t.Fatalf("新出現在框外：要回 queued：%+v", r)
+		if tc.queued && (!r.Delivered || r.Reason != sdk.DeliverQueued) {
+			t.Fatalf("%s：要回 queued：%+v", tc.name, r)
 		}
-		if !landed && (r.Delivered || r.Reason != reasonNotSubmitted) {
-			t.Fatalf("框外只有舊的：不能回 queued：%+v", r)
+		if !tc.queued && (r.Delivered || r.Reason != reasonNotSubmitted) {
+			t.Fatalf("%s：不能回 queued：%+v", tc.name, r)
 		}
 	}
 	if got := queuedProbe("［派送通知］\n  第二行的內文很長很長很長很長很長很長"); got != "第二行的內文很長很長很長很長很長" {
 		t.Fatalf("標籤後面沒字看下一行、取 16 字：%q", got)
 	}
-	if outsideCount(withBox("[Pasted text #1 +3 lines]", ""), "很長的一段") != 0 {
-		t.Fatal("舊的「[Pasted text」不算")
+	if m := markQueued(withBox("[Pasted text #1 +3 lines]", ""), "很長的一段"); !m.ok || m.dist != 0 {
+		t.Fatalf("舊的「[Pasted text」不算：%+v", m)
 	}
-	if queuedProbe("［只有標籤］") != "" || outsideCount("［只有標籤］", "［只有標籤］") != -1 {
-		t.Fatal("只有標籤沒有內文：找不到")
+	if m := markQueued(withBox("x", ""), "［只有標籤］"); m.ok {
+		t.Fatalf("只有標籤沒有內文：不能判斷：%+v", m)
+	}
+}
+
+// 重送帶 Repaste（SES-77 放回排隊、上次說排在框外等的，DEV-182）：對話區看得到這句也照常重貼（那可能是舊的）；
+// 但對話記錄已經有這句（她工作到一半讀進去，只寫一筆 queued_command，ECL-45）就回 already、不重貼成兩則。
+func TestRepasteStillChecksTranscript(t *testing.T) {
+	ctx := context.Background()
+	for _, inTranscript := range []bool{false, true} {
+		v := newEngEnv(t)
+		v.start("code", nil)
+		path := v.transcriptFile(t)
+		v.tmux.setScreen("code", readScreen(t, "remote-control-active.txt"))
+		v.tmux.echo = true
+		req := &sdk.EngineDeliverRequest{Session: "code", Text: "插話：先停一下", EnvelopeID: "E-9"}
+		if r, _ := v.e.Deliver(ctx, req); !r.Delivered {
+			t.Fatalf("第一次：%+v", r)
+		}
+		if inTranscript {
+			ts := v.clock.Now().UTC().Format(time.RFC3339Nano)
+			line := `{"type":"attachment","uuid":"a1","timestamp":"` + ts + `","attachment":{"type":"queued_command","prompt":"插話：先停一下","commandMode":"prompt","origin":{"kind":"human"}}}`
+			if err := os.WriteFile(path, []byte(line+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pastes := len(v.tmux.callsOf("paste"))
+		again := *req
+		again.Repaste = true
+		r, _ := v.e.Deliver(ctx, &again)
+		if inTranscript && (!r.Delivered || r.Reason != sdk.DeliverAlready || len(v.tmux.callsOf("paste")) != pastes) {
+			t.Fatalf("對話記錄已經有：回 already、不重貼：%+v paste %d→%d", r, pastes, len(v.tmux.callsOf("paste")))
+		}
+		if !inTranscript && len(v.tmux.callsOf("paste")) != pastes+1 {
+			t.Fatalf("對話記錄沒有、畫面看得到：Repaste 要照常重貼：%+v paste %d→%d", r, pastes, len(v.tmux.callsOf("paste")))
+		}
 	}
 }

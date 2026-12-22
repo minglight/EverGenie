@@ -94,8 +94,8 @@ func (m *Module) settled(name string) (since time.Time, agent string, ok bool) {
 // 第一次：清掉掛著的那一輪、那句退回排隊，照平常的規則重送（引擎再判斷一次要不要貼）；
 // 重送後又到期：記中斷（寄件的秘書照 SES-20 收到回音），不無限循環。之後排著的話照常送。
 func (m *Module) expireAdopted(ctx context.Context, rows []*sdk.Envelope, now time.Time) (moved bool) {
-	if len(m.forcePaste) > 0 {
-		// 「一定重貼」的記號只留給還在等著貼的：那一則已經不在排隊（送不了、主人取消…）就丟掉。
+	if len(m.forcePaste)+len(m.repaste) > 0 {
+		// 「一定重貼」「要重貼」的記號只留給還在等著貼的：那一則已經不在排隊（送不了、主人取消…）就丟掉。
 		waiting := map[string]bool{}
 		for _, e := range rows {
 			if e.Lifecycle == sdk.LifecycleQueued || e.Lifecycle == sdk.LifecycleNotified {
@@ -105,6 +105,11 @@ func (m *Module) expireAdopted(ctx context.Context, rows []*sdk.Envelope, now ti
 		for id := range m.forcePaste {
 			if !waiting[id] {
 				delete(m.forcePaste, id)
+			}
+		}
+		for id := range m.repaste {
+			if !waiting[id] {
+				delete(m.repaste, id)
 			}
 		}
 	}

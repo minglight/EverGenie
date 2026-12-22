@@ -686,6 +686,7 @@ export interface EngineDeliverRequest {
   envelope_id?: string;
   force?: boolean;
   resend?: boolean;
+  repaste?: boolean;
 }
 
 export interface EngineDeliverResponse {

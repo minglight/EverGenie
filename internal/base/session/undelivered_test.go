@@ -379,20 +379,57 @@ func TestStartingStuckCountsQueuedMessagesAndNormalBootIsQuiet(t *testing.T) {
 	}
 }
 
-// 引擎說排在輸入框外等她（sdk.DeliverQueued）、她待命了 10 分鐘還沒開始：SES-77 放回排隊，這次重送一定要真的貼（帶 Force），
-// 不再問一次「到了沒」——那句可能根本沒送出去（畫面上的舊字被誤認），再問多半又是同樣的答案（SES-82）。
-func TestQueuedButNeverStartedIsRepastedWithForce(t *testing.T) {
+// 引擎說排在輸入框外等她（sdk.DeliverQueued）、她待命了 10 分鐘還沒開始：SES-77 放回排隊，這次重送帶 Repaste（不是 Force）——
+// 畫面上那句可能是舊的，要真的重貼；但「已經在對話裡」照查：她工作到一半讀進去了、開始事件沒到核心（ECL-45），
+// 引擎回 already 就記收到、不重貼成兩則（SES-82）。
+func TestQueuedButNeverStartedIsRepastedUnlessAlreadyInChat(t *testing.T) {
+	for _, already := range []bool{false, true} {
+		f := dispatchSetup(t)
+		f.e.Configure(fake.Behavior{Delivered: true, Reason: sdk.DeliverQueued})
+		e := f.send(t, ownerChat("在嗎"))
+		f.tick()
+		f.want(t, e.ID, sdk.LifecycleNotified)
+		f.e.Configure(fake.Behavior{Delivered: true, Recheck: already}) // Recheck：沒帶 Force 就回 already
+		f.h.Clock.Advance(StuckAfter)
+		f.tick()
+		want := sdk.LifecycleNotified
+		if already {
+			want = sdk.LifecycleReceived
+		}
+		f.untilState(t, e.ID, want)
+		ds := f.deliveries()
+		if len(ds) != 2 || !ds[1].Repaste || ds[1].Force {
+			t.Fatalf("SES-77 的重送要帶 Repaste、不帶 Force：%+v", ds)
+		}
+		f.m.recvMu.Lock()
+		left := len(f.m.queuedPaste)
+		f.m.recvMu.Unlock()
+		if left != 0 {
+			t.Fatalf("重送之後不再是「排在框外等」：%d", left)
+		}
+	}
+}
+
+// 「排在框外等」的記號不會一直留著：她開始了（記收到）之後，下一輪派送就清掉（forgetTries 也掃 queuedPaste）。
+func TestQueuedPasteMarkClearedAfterStart(t *testing.T) {
 	f := dispatchSetup(t)
 	f.e.Configure(fake.Behavior{Delivered: true, Reason: sdk.DeliverQueued})
 	e := f.send(t, ownerChat("在嗎"))
 	f.tick()
 	f.want(t, e.ID, sdk.LifecycleNotified)
-	f.e.Configure(fake.Behavior{Delivered: true})
-	f.h.Clock.Advance(StuckAfter)
+	f.m.recvMu.Lock()
+	marked := f.m.queuedPaste[e.ID]
+	f.m.recvMu.Unlock()
+	if !marked {
+		t.Fatal("引擎說排在框外等：要記下來")
+	}
+	f.begin(t, e)
+	f.want(t, e.ID, sdk.LifecycleReceived)
 	f.tick()
-	f.untilState(t, e.ID, sdk.LifecycleNotified)
-	ds := f.deliveries()
-	if len(ds) != 2 || !ds[1].Force {
-		t.Fatalf("SES-77 的重送要帶 Force、真的重貼：%+v", ds)
+	f.m.recvMu.Lock()
+	left := len(f.m.queuedPaste)
+	f.m.recvMu.Unlock()
+	if left != 0 {
+		t.Fatalf("開始了之後要清掉：%d", left)
 	}
 }

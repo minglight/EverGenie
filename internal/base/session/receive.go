@@ -269,16 +269,18 @@ func percentile(sorted []time.Duration, p int) time.Duration {
 	return sorted[i-1]
 }
 
-// forgetTries 清掉已經不在排隊的封包的重試記錄（tries／retryAt 是所有封包都有，不只主人的話）。
+// forgetTries 清掉已經不在排隊的封包的重試記錄（tries／retryAt／enterWait／queuedPaste；所有封包都有，不只主人的話）。
 func (m *Module) forgetTries(ctx context.Context) {
 	m.recvMu.Lock()
-	ids := make([]string, 0, len(m.retryAt))
-	for id := range m.retryAt {
-		ids = append(ids, id)
-	}
-	for id := range m.tries {
-		if _, ok := m.retryAt[id]; !ok {
-			ids = append(ids, id)
+	var ids []string
+	seen := map[string]bool{}
+	// 四份記錄都掃：只記在其中一份的（例：引擎說排在框外等、之後她開始了）也不會一直留著。
+	for _, set := range []map[string]bool{keys(m.retryAt), keys(m.tries), keys(m.enterWait), m.queuedPaste} {
+		for id := range set {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
 		}
 	}
 	m.recvMu.Unlock()
@@ -293,4 +295,13 @@ func (m *Module) forgetTries(ctx context.Context) {
 		delete(m.queuedPaste, id)
 		m.recvMu.Unlock()
 	}
+}
+
+// keys 是一個 map 的鍵（forgetTries 掃記錄用）。
+func keys[V any](m map[string]V) map[string]bool {
+	out := make(map[string]bool, len(m))
+	for k := range m {
+		out[k] = true
+	}
+	return out
 }

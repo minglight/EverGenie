@@ -110,10 +110,10 @@ func (a *adapter) Deliver(ctx context.Context, session, id, text string) (bool, 
 	return a.deliver(ctx, &sdk.EngineDeliverRequest{Session: session, EnvelopeID: id, Text: text})
 }
 
-// DeliverWith：同 Deliver，另外告訴引擎這則以前貼過（resend）、或這次一定要重新貼不接受「已經在對話裡」（force）
-// （sdk.EngineDeliverRequest.Resend／Force）。
-func (a *adapter) DeliverWith(ctx context.Context, session, id, text string, force, resend bool) (bool, string, error) {
-	return a.deliver(ctx, &sdk.EngineDeliverRequest{Session: session, EnvelopeID: id, Text: text, Force: force, Resend: resend})
+// DeliverWith：同 Deliver，另外告訴引擎這則以前貼過（resend）、這次一定要重新貼不接受「已經在對話裡」（force）、
+// 或要重貼但「已經在對話裡」照查（repaste）（sdk.EngineDeliverRequest.Resend／Force／Repaste）。
+func (a *adapter) DeliverWith(ctx context.Context, session, id, text string, force, resend, repaste bool) (bool, string, error) {
+	return a.deliver(ctx, &sdk.EngineDeliverRequest{Session: session, EnvelopeID: id, Text: text, Force: force, Resend: resend, Repaste: repaste})
 }
 
 func (a *adapter) deliver(ctx context.Context, req *sdk.EngineDeliverRequest) (bool, string, error) {

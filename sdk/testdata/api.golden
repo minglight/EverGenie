@@ -476,6 +476,7 @@ EngineCommandResponse.Reason string reason,omitempty
 EngineDeliverRequest struct
 EngineDeliverRequest.EnvelopeID string envelope_id,omitempty
 EngineDeliverRequest.Force bool force,omitempty
+EngineDeliverRequest.Repaste bool repaste,omitempty
 EngineDeliverRequest.Resend bool resend,omitempty
 EngineDeliverRequest.Session string session,omitempty
 EngineDeliverRequest.Text string text,omitempty

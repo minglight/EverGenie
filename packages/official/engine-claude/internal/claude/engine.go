@@ -1118,9 +1118,9 @@ func (e *Engine) deliver(ctx context.Context, req *sdk.EngineDeliverRequest) *sd
 	if !e.d.Tmux.Alive(name) {
 		return &sdk.EngineDeliverResponse{Reason: "gone"}
 	}
-	baseline := -1 // 貼之前輸入框外面看得到這句幾次（outsideCount）；抓不到畫面就不知道，按了之後不能說「排在框外等」
+	var baseline queuedMark // 貼之前輸入框上方這句在哪、幾次；抓不到畫面就不知道（ok=false），按了之後不能說「排在框外等」
 	if screen, err := e.d.Tmux.Capture(name); err == nil {
-		baseline = outsideCount(screen, req.Text)
+		baseline = markQueued(screen, req.Text)
 		// 確認框已經開著就不貼（貼進去的字可能被當成對確認框的回答）：回 dialog，核心放回排隊、等確認框收掉（ECL-40）。
 		if isConfirmDialog(screen) {
 			return &sdk.EngineDeliverResponse{Reason: "dialog"}
@@ -1137,7 +1137,7 @@ func (e *Engine) deliver(ctx context.Context, req *sdk.EngineDeliverRequest) *sd
 	e.mu.Unlock()
 	switch {
 	case again && req.EnvelopeID != "" && last.id == req.EnvelopeID:
-		if r, done := e.recheck(ctx, name, req.Text, last.at, req.Force); done {
+		if r, done := e.recheck(ctx, name, req.Text, last.at, req.Force, req.Repaste); done {
 			return r
 		}
 	case !again && req.EnvelopeID != "" && req.Resend && !req.Force:
@@ -1146,7 +1146,7 @@ func (e *Engine) deliver(ctx context.Context, req *sdk.EngineDeliverRequest) *sd
 		// 沒帶 Resend 的是第一次送：就算對話裡有一樣開頭的舊話也照常貼。
 		since := e.now().Add(-forgottenWindow)
 		if e.promptSeen(name, req.Text, since, 0) {
-			if r, done := e.recheck(ctx, name, req.Text, since, false); done {
+			if r, done := e.recheck(ctx, name, req.Text, since, false, req.Repaste); done {
 				return r
 			}
 		}
@@ -1204,9 +1204,9 @@ func (e *Engine) deliver(ctx context.Context, req *sdk.EngineDeliverRequest) *sd
 	return e.enterAndConfirm(ctx, name, req.Text, pastedAt, sawInBox, baseline)
 }
 
-// enterAndConfirm 送 Enter，再等平台收下這句（ECL-42）：看到了才回 delivered；輸入框外面這句比 baseline（送之前框外的次數，
-// 不知道給 -1）多出來，回 delivered＋queued（排在框外等她）；都沒有回 reasonNotSubmitted。
-func (e *Engine) enterAndConfirm(ctx context.Context, name, text string, since time.Time, sawInBox bool, baseline int) *sdk.EngineDeliverResponse {
+// enterAndConfirm 送 Enter，再等平台收下這句（ECL-42）：看到了才回 delivered；輸入框上方這句比 baseline（送之前，queuedMark）
+// 新出現了，回 delivered＋queued（排在框外等她）；都沒有回 reasonNotSubmitted。
+func (e *Engine) enterAndConfirm(ctx context.Context, name, text string, since time.Time, sawInBox bool, baseline queuedMark) *sdk.EngineDeliverResponse {
 	if err := e.d.Tmux.SendKey(name, "Enter"); err != nil {
 		return &sdk.EngineDeliverResponse{Reason: "enter"}
 	}
@@ -1223,15 +1223,16 @@ func (e *Engine) enterAndConfirm(ctx context.Context, name, text string, since t
 //   - 上一次貼上之後平台已經收下這句（UserPromptSubmit 或對話記錄）：回 delivered＋already，不再貼；
 //     例外：那一輪撞到額度、平台沒說會自己接著做（limitStranded，DEV-102）——恢復後她不會動，照常重貼；
 //   - 還沒收下，但還留在輸入框（找不到輸入框時看整個畫面；長文字被收成「[Pasted text …]」也算）：只補按 Enter，再確認一次；
-//   - 輸入框是空的，但輸入框外面（對話區）看得到這句（outsideCount，不算「[Pasted text」）：多半已經送出、回報還沒到——
+//   - 輸入框是空的，但輸入框上方（對話區）看得到這句（markQueued，不算「[Pasted text」）：多半已經送出、回報還沒到——
 //     不貼不按，回 reasonNotSubmitted 讓核心晚點再查（重貼會變成兩則）。不回 queued：重查沒有「貼之前」的基準，
-//     畫面上同開頭的舊話會被誤認成這句（DEV-182 第七輪）；
+//     畫面上同開頭的舊話會被誤認成這句（DEV-182 第七輪）。請求帶 Repaste（SES-77 放回排隊的、上次說排在框外等的）不走這條，照常重貼；
 //   - 看不到輸入框、清單裡的平台選單開著（ECL-66）：回 done=false，不補 Enter，由貼上那條路先取消選單；
 //   - 都沒有：回 done=false，照常重貼。
 //
+// repaste（請求帶 Repaste，DEV-182）：上面「已經收下」照查（回 already），只跳過「對話區看得到就晚點再查」。
 // force（請求帶 Force，DEV-162）：核心等過那句、她一直沒有接著做，這次一定要重貼——不回 already，對話區看得到這句也照貼；
 // 確認框、還留在輸入框只補 Enter 照舊。
-func (e *Engine) recheck(ctx context.Context, name, text string, since time.Time, force bool) (*sdk.EngineDeliverResponse, bool) {
+func (e *Engine) recheck(ctx context.Context, name, text string, since time.Time, force, repaste bool) (*sdk.EngineDeliverResponse, bool) {
 	if e.promptSeen(name, text, since, transcriptSlack) {
 		if force || e.limitStranded(name, text) {
 			return nil, false // 不能走下面「對話區看得到這句就晚點再查」：那句一直會在對話區
@@ -1254,23 +1255,20 @@ func (e *Engine) recheck(ctx context.Context, name, text string, since time.Time
 		holds = holdsText(screen, text)
 	}
 	if !holds {
-		if !force && found && outsideCount(screen, text) > 0 {
+		if m := markQueued(screen, text); !force && !repaste && m.ok && m.dist > 0 {
 			return &sdk.EngineDeliverResponse{Reason: reasonNotSubmitted}, true
 		}
 		return nil, false
 	}
-	baseline := -1
-	if found {
-		baseline = outsideCount(screen, text) // 這句還在輸入框裡：框外現在的次數就是按之前的基準
-	}
-	return e.enterAndConfirm(ctx, name, text, since, found, baseline), true
+	// 這句還在輸入框裡：框上方現在的樣子就是按之前的基準（看不到框時 markQueued 給 ok=false，不判斷）
+	return e.enterAndConfirm(ctx, name, text, since, found, markQueued(screen, text)), true
 }
 
-// queuedOutsideBox：按了送出之後，看得到輸入框、框是空的、輸入框外面（對話區）這句比送之前（baseline）多了——送出去了，
-// 排著等她（DEV-182）。只看「新出現的」：畫面上留著同一個人之前的傳話（開頭的［…］一樣）或舊的「[Pasted text #n]」不算。
-// 不知道送之前的次數（baseline < 0）就不判斷。
-func (e *Engine) queuedOutsideBox(name, text string, baseline int) bool {
-	if baseline < 0 {
+// queuedOutsideBox：按了送出之後，看得到輸入框、框是空的、輸入框上方（對話區）這句是送之前（baseline）沒有的——送出去了，
+// 排著等她（DEV-182）。只看「新出現的」（queuedMark.newer）：畫面上留著同一個人之前的傳話（開頭的［…］一樣）或舊的
+// 「[Pasted text #n]」不算。送之前的基準不可靠（baseline.ok=false）就不判斷。
+func (e *Engine) queuedOutsideBox(name, text string, baseline queuedMark) bool {
+	if !baseline.ok {
 		return false
 	}
 	screen, err := e.d.Tmux.Capture(name)
@@ -1278,7 +1276,7 @@ func (e *Engine) queuedOutsideBox(name, text string, baseline int) bool {
 		return false
 	}
 	holds, found := boxHolds(screen, text)
-	return found && !holds && outsideCount(screen, text) > baseline
+	return found && !holds && markQueued(screen, text).newer(baseline)
 }
 
 // queuedProbe 是在對話區找這句用的一段：第一個非空白行，跳過開頭的［…］標籤（核心貼的話有固定的開頭，例「［派送通知］」，
@@ -1305,13 +1303,74 @@ func queuedProbe(text string) string {
 	return ""
 }
 
-// outsideCount：輸入框外面（找不到輸入框就是整個畫面）看得到這句（queuedProbe）幾次；不算「[Pasted text」。找不到內文回 -1。
-func outsideCount(screen, text string) int {
-	probe := queuedProbe(text)
-	if probe == "" {
-		return -1
+// queuedMark 是輸入框上方這句的樣子（markQueued）：最靠近輸入框的那一處離輸入框上緣幾行（dist，1＝緊貼；0＝沒有這句）、
+// 出現幾次（count）。ok=false：看不到輸入框、框上方一個字都沒有（畫面重畫到一半）、這句只有標籤——不能當基準，也不能判斷。
+type queuedMark struct {
+	dist, count int
+	ok          bool
+}
+
+// newer：跟送之前（base）比，這句是新出現的——最靠近輸入框的那一處比之前更靠近（舊的只會被往上推、捲出畫面），
+// 或次數變多（之前那處就緊貼輸入框、新的排在它下面）。兩邊有一邊不可靠就不算。
+func (m queuedMark) newer(base queuedMark) bool {
+	if !m.ok || !base.ok || m.dist == 0 {
+		return false
 	}
-	return strings.Count(outsideBox(screen), probe)
+	return base.dist == 0 || m.dist < base.dist || m.count > base.count
+}
+
+// markQueued 在輸入框上方找這句（queuedProbe）。畫面被縮窄時一句會折成好幾行：連續的非空白行去掉前後空白接起來再找
+// （空白行隔開的不接），找到的位置算在那一處最後一個字所在的行。不算「[Pasted text」（queuedProbe 只取內文）。
+func markQueued(screen, text string) queuedMark {
+	probe := queuedProbe(text)
+	lines := strings.Split(screen, "\n")
+	top, bottom := -1, -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !isRule(lines[i]) {
+			continue
+		}
+		if bottom < 0 {
+			bottom = i
+			continue
+		}
+		top = i
+		break
+	}
+	if probe == "" || top < 0 {
+		return queuedMark{}
+	}
+	var joined strings.Builder
+	ends := make([]int, top) // ends[i]：第 i 行接進來之後 joined 的長度
+	blank := true
+	for i, line := range lines[:top] {
+		t := strings.TrimSpace(line)
+		if t == "" {
+			joined.WriteString("\n")
+		} else {
+			blank = false
+			joined.WriteString(t)
+		}
+		ends[i] = joined.Len()
+	}
+	if blank {
+		return queuedMark{}
+	}
+	all := joined.String()
+	m := queuedMark{ok: true}
+	for from := 0; ; {
+		at := strings.Index(all[from:], probe)
+		if at < 0 {
+			break
+		}
+		last := from + at + len(probe) - 1
+		row := sort.Search(len(ends), func(i int) bool { return ends[i] > last })
+		if d := top - row; m.dist == 0 || d < m.dist {
+			m.dist = d
+		}
+		m.count++
+		from += at + len(probe)
+	}
+	return m
 }
 
 // probeText 是拿來比對的一小段：第一個非空白行的前 n 個字（長的會在畫面上折行，不比整段）。

@@ -136,6 +136,9 @@ type EngineDeliverRequest struct {
 	// Resend：核心以前把這一則貼出去過（現在是重送）。引擎不記得自己貼過什麼（行程重開過）時，只有帶這個才去對話記錄找
 	// 「是不是已經貼進去了」；沒帶的是第一次送，一律照常貼。
 	Resend bool `json:"resend,omitempty"`
+	// Repaste：核心等過這一則、她一直沒有開始，而上一次引擎說它排在輸入框外等（DeliverQueued）——這次要真的重貼。
+	// 跟 Force 不同：「已經在對話裡」照查（到了就回 DeliverAlready，不重貼），只是畫面上看得到這句不算數（那可能是舊的）。
+	Repaste bool `json:"repaste,omitempty"`
 }
 
 type EngineDeliverResponse struct {

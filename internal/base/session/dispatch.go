@@ -340,7 +340,7 @@ func (m *Module) dispatch(ctx context.Context, now time.Time) {
 		}
 		active[e.To] = true
 		m.inFlight[e.To] = true
-		deliveries = append(deliveries, delivery{e, engine, rendered, interject, m.forcePaste[e.ID], pastedBefore(e)})
+		deliveries = append(deliveries, delivery{e, engine, rendered, interject, m.forcePaste[e.ID], pastedBefore(e), m.repaste[e.ID]})
 	}
 	m.dispatchMu.Unlock()
 	// 下面每一件都要等引擎：各自在背景做，一位秘書的引擎不回、或每次拖很久才失敗，別位的話照樣馬上送（DEV-159）。
@@ -365,11 +365,12 @@ type delivery struct {
 	interject bool
 	force     bool // 一定要重新貼（SES-76：等過那句、她沒有接著做）
 	resend    bool // 這則以前貼出去過（引擎不記得時才會去對話記錄找它）
+	repaste   bool // 要重貼，但「已經在對話裡」照查（SES-77 放回排隊、上次引擎說排在框外等的，SES-82）
 }
 
 // optionDeliverer 是引擎交付時多帶兩件事的能力（engine 的轉接層有）；沒有就照平常交。
 type optionDeliverer interface {
-	DeliverWith(ctx context.Context, session, envelopeID, text string, force, resend bool) (delivered bool, reason string, err error)
+	DeliverWith(ctx context.Context, session, envelopeID, text string, force, resend, repaste bool) (delivered bool, reason string, err error)
 }
 
 // undeliver：決定要貼、還沒交給引擎就不貼了（狀態變了、服務要停）：放掉位置，還停在已貼上就放回排隊。
@@ -406,8 +407,8 @@ func (m *Module) deliver(ctx context.Context, d delivery) {
 	var ok bool
 	var reason string
 	var deliverErr error
-	if with, can := d.engine.(optionDeliverer); can && (d.force || d.resend) {
-		ok, reason, deliverErr = with.DeliverWith(call, d.e.To, d.e.ID, d.text, d.force, d.resend)
+	if with, can := d.engine.(optionDeliverer); can && (d.force || d.resend || d.repaste) {
+		ok, reason, deliverErr = with.DeliverWith(call, d.e.To, d.e.ID, d.text, d.force, d.resend, d.repaste)
 	} else {
 		ok, reason, deliverErr = d.engine.Deliver(call, d.e.To, d.e.ID, d.text)
 	}
@@ -422,11 +423,13 @@ func (m *Module) deliver(ctx context.Context, d delivery) {
 	delete(m.inFlight, d.e.To)
 	if ok && deliverErr == nil {
 		delete(m.forcePaste, d.e.ID) // 貼進去了才算用掉；沒貼進去（確認框、暫時錯誤）下一次照樣要重貼
+		delete(m.repaste, d.e.ID)
 	}
 	m.dispatchMu.Unlock()
 	if ok && deliverErr == nil && reason == sdk.DeliverAlready {
 		m.recvMu.Lock()
-		delete(m.enterWait, d.e.ID) // 其實到了：enter 的累計歸零（SES-82）
+		delete(m.enterWait, d.e.ID) // 其實到了：enter 的累計歸零、不再是「排在框外等」的（SES-82）
+		delete(m.queuedPaste, d.e.ID)
 		m.recvMu.Unlock()
 		m.adoptDelivered(ctx, d.e) // 重試：上一次其實到了，只是開始處理的事件沒到（引擎查過，SES-51）
 		return
