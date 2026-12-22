@@ -1118,7 +1118,9 @@ func (e *Engine) deliver(ctx context.Context, req *sdk.EngineDeliverRequest) *sd
 	if !e.d.Tmux.Alive(name) {
 		return &sdk.EngineDeliverResponse{Reason: "gone"}
 	}
+	baseline := -1 // 貼之前輸入框外面看得到這句幾次（outsideCount）；抓不到畫面就不知道，按了之後不能說「排在框外等」
 	if screen, err := e.d.Tmux.Capture(name); err == nil {
+		baseline = outsideCount(screen, req.Text)
 		// 確認框已經開著就不貼（貼進去的字可能被當成對確認框的回答）：回 dialog，核心放回排隊、等確認框收掉（ECL-40）。
 		if isConfirmDialog(screen) {
 			return &sdk.EngineDeliverResponse{Reason: "dialog"}
@@ -1199,16 +1201,17 @@ func (e *Engine) deliver(ctx context.Context, req *sdk.EngineDeliverRequest) *sd
 		// 回 paste，核心退避後再交來，重查時還在框裡就補 Enter、不在才重貼（ECL-42）。
 		return &sdk.EngineDeliverResponse{Reason: "paste"}
 	}
-	return e.enterAndConfirm(ctx, name, req.Text, pastedAt, sawInBox)
+	return e.enterAndConfirm(ctx, name, req.Text, pastedAt, sawInBox, baseline)
 }
 
-// enterAndConfirm 送 Enter，再等平台收下這句（ECL-42）：看到了才回 delivered，沒看到回 reasonNotSubmitted。
-func (e *Engine) enterAndConfirm(ctx context.Context, name, text string, since time.Time, sawInBox bool) *sdk.EngineDeliverResponse {
+// enterAndConfirm 送 Enter，再等平台收下這句（ECL-42）：看到了才回 delivered；輸入框外面這句比 baseline（送之前框外的次數，
+// 不知道給 -1）多出來，回 delivered＋queued（排在框外等她）；都沒有回 reasonNotSubmitted。
+func (e *Engine) enterAndConfirm(ctx context.Context, name, text string, since time.Time, sawInBox bool, baseline int) *sdk.EngineDeliverResponse {
 	if err := e.d.Tmux.SendKey(name, "Enter"); err != nil {
 		return &sdk.EngineDeliverResponse{Reason: "enter"}
 	}
 	if !e.confirmSubmit(ctx, name, text, since, sawInBox) {
-		if e.queuedOutsideBox(name, text) {
+		if e.queuedOutsideBox(name, text, baseline) {
 			return &sdk.EngineDeliverResponse{Delivered: true, Reason: sdk.DeliverQueued}
 		}
 		return &sdk.EngineDeliverResponse{Reason: reasonNotSubmitted}
@@ -1220,9 +1223,9 @@ func (e *Engine) enterAndConfirm(ctx context.Context, name, text string, since t
 //   - 上一次貼上之後平台已經收下這句（UserPromptSubmit 或對話記錄）：回 delivered＋already，不再貼；
 //     例外：那一輪撞到額度、平台沒說會自己接著做（limitStranded，DEV-102）——恢復後她不會動，照常重貼；
 //   - 還沒收下，但還留在輸入框（找不到輸入框時看整個畫面；長文字被收成「[Pasted text …]」也算）：只補按 Enter，再確認一次；
-//   - 輸入框是空的，但輸入框外面（對話區）看得到這句：已經送出（她忙或在整理對話時排在輸入框外面等，或平台的回報還沒到）
-//     ——不貼不按，回 delivered＋sdk.DeliverQueued，核心當成送到了、等開始的事件（DEV-182；以前回 enter 讓核心再查，
-//     她忙得久，核心會一直重查、當成按了沒反應）；
+//   - 輸入框是空的，但輸入框外面（對話區）看得到這句（outsideCount，不算「[Pasted text」）：多半已經送出、回報還沒到——
+//     不貼不按，回 reasonNotSubmitted 讓核心晚點再查（重貼會變成兩則）。不回 queued：重查沒有「貼之前」的基準，
+//     畫面上同開頭的舊話會被誤認成這句（DEV-182 第七輪）；
 //   - 看不到輸入框、清單裡的平台選單開著（ECL-66）：回 done=false，不補 Enter，由貼上那條路先取消選單；
 //   - 都沒有：回 done=false，照常重貼。
 //
@@ -1251,22 +1254,64 @@ func (e *Engine) recheck(ctx context.Context, name, text string, since time.Time
 		holds = holdsText(screen, text)
 	}
 	if !holds {
-		if !force && found && holdsText(outsideBox(screen), text) {
-			return &sdk.EngineDeliverResponse{Delivered: true, Reason: sdk.DeliverQueued}, true
+		if !force && found && outsideCount(screen, text) > 0 {
+			return &sdk.EngineDeliverResponse{Reason: reasonNotSubmitted}, true
 		}
 		return nil, false
 	}
-	return e.enterAndConfirm(ctx, name, text, since, found), true
+	baseline := -1
+	if found {
+		baseline = outsideCount(screen, text) // 這句還在輸入框裡：框外現在的次數就是按之前的基準
+	}
+	return e.enterAndConfirm(ctx, name, text, since, found, baseline), true
 }
 
-// queuedOutsideBox：按了送出之後，看得到輸入框、框是空的、這句在輸入框外面（對話區）——送出去了，排著等她（DEV-182）。
-func (e *Engine) queuedOutsideBox(name, text string) bool {
+// queuedOutsideBox：按了送出之後，看得到輸入框、框是空的、輸入框外面（對話區）這句比送之前（baseline）多了——送出去了，
+// 排著等她（DEV-182）。只看「新出現的」：畫面上留著同一個人之前的傳話（開頭的［…］一樣）或舊的「[Pasted text #n]」不算。
+// 不知道送之前的次數（baseline < 0）就不判斷。
+func (e *Engine) queuedOutsideBox(name, text string, baseline int) bool {
+	if baseline < 0 {
+		return false
+	}
 	screen, err := e.d.Tmux.Capture(name)
 	if err != nil {
 		return false
 	}
 	holds, found := boxHolds(screen, text)
-	return found && !holds && holdsText(outsideBox(screen), text)
+	return found && !holds && outsideCount(screen, text) > baseline
+}
+
+// queuedProbe 是在對話區找這句用的一段：第一個非空白行，跳過開頭的［…］標籤（核心貼的話有固定的開頭，例「［派送通知］」，
+// 同一個人的舊傳話也是這個開頭），取內文的前 16 字；標籤後面沒有字就看下一行。找不到內文回空字串。
+func queuedProbe(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		for strings.HasPrefix(line, "［") {
+			end := strings.Index(line, "］")
+			if end < 0 {
+				break
+			}
+			line = strings.TrimSpace(line[end+len("］"):])
+		}
+		if line == "" {
+			continue
+		}
+		r := []rune(line)
+		if len(r) > 16 {
+			r = r[:16]
+		}
+		return string(r)
+	}
+	return ""
+}
+
+// outsideCount：輸入框外面（找不到輸入框就是整個畫面）看得到這句（queuedProbe）幾次；不算「[Pasted text」。找不到內文回 -1。
+func outsideCount(screen, text string) int {
+	probe := queuedProbe(text)
+	if probe == "" {
+		return -1
+	}
+	return strings.Count(outsideBox(screen), probe)
 }
 
 // probeText 是拿來比對的一小段：第一個非空白行的前 n 個字（長的會在畫面上折行，不比整段）。

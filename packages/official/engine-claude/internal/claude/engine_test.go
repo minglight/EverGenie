@@ -1103,7 +1103,8 @@ func TestDeliverConfirmsSubmitBeforeDelivered(t *testing.T) {
 	}
 
 	// 她忙著（插話）：Enter 後那句排到輸入框外面、平台的回報還沒到 → 輸入框清空就算送到；
-	// 核心再交來同一個封包（重查）時，輸入框空、對話區看得到這句 → 不重貼不按，回送到了＋queued（排著等她，DEV-182）。
+	// 核心再交來同一個封包（重查）時，輸入框空、對話區看得到這句 → 不重貼不按，回 enter 讓核心晚點再查（重查沒有貼之前的基準，
+	// 不回 queued：畫面上同開頭的舊話會被誤認，DEV-182 第七輪）。
 	v = newEngEnv(t)
 	v.start("code", nil)
 	v.transcriptFile(t)
@@ -1113,8 +1114,8 @@ func TestDeliverConfirmsSubmitBeforeDelivered(t *testing.T) {
 		t.Fatalf("插話時輸入框清空要算送到：%+v", r)
 	}
 	pastes, keys := count(v, "paste"), count(v, "key")
-	if r, _ := v.e.Deliver(ctx, &sdk.EngineDeliverRequest{Session: "code", Text: "插話：先停一下", EnvelopeID: "E-9"}); !r.Delivered || r.Reason != sdk.DeliverQueued {
-		t.Fatalf("對話區看得到、回報還沒到：要回送到了＋queued、不重貼：%+v", r)
+	if r, _ := v.e.Deliver(ctx, &sdk.EngineDeliverRequest{Session: "code", Text: "插話：先停一下", EnvelopeID: "E-9"}); r.Delivered || r.Reason != reasonNotSubmitted {
+		t.Fatalf("對話區看得到、回報還沒到：要回 enter、不重貼：%+v", r)
 	}
 	if count(v, "paste") != pastes || count(v, "key") != keys {
 		t.Fatalf("對話區看得到這句時重查不能重貼也不能按：paste %d→%d key %d→%d", pastes, count(v, "paste"), keys, count(v, "key"))
@@ -1302,5 +1303,41 @@ func TestEnterQueuedOutsideBoxCountsAsDelivered(t *testing.T) {
 		if !echo && (r.Delivered || r.Reason != reasonNotSubmitted) {
 			t.Fatalf("框外面看不到：照舊回 enter：%+v", r)
 		}
+	}
+}
+
+// 只有「新出現在框外」的才算排著等（DEV-182 第七輪）：畫面上留著同一個人之前的傳話（開頭的［…］一樣）、同樣內文的舊話、
+// 舊的「[Pasted text #n]」，這次按了沒進去 → 照舊回 enter，不能回 queued（不然那則永遠「已貼上」、後面的話塞住）；
+// 真的排在框外的新句子 → queued。重查時框外看得到也不回 queued。
+func TestQueuedOnlyWhenNewOutsideBox(t *testing.T) {
+	const text = "［雅典娜（code）］先等我一下"
+	old := "> ［雅典娜（code）］要不要喝水\n> ［雅典娜（code）］先等我一下\n[Pasted text #2 +12 lines]"
+	for _, landed := range []bool{false, true} {
+		v := newEngEnv(t)
+		v.tmux.setAlive("code", true)
+		v.tmux.setScreen("code", old+"\n重畫中…")
+		v.tmux.typing = false
+		v.tmux.onKey = func(name, key string) (string, bool) {
+			if landed {
+				return withBox(old+"\n> "+text, ""), true
+			}
+			return withBox(old, ""), true
+		}
+		r := deliverTo(t, v, text)
+		if landed && (!r.Delivered || r.Reason != sdk.DeliverQueued) {
+			t.Fatalf("新出現在框外：要回 queued：%+v", r)
+		}
+		if !landed && (r.Delivered || r.Reason != reasonNotSubmitted) {
+			t.Fatalf("框外只有舊的：不能回 queued：%+v", r)
+		}
+	}
+	if got := queuedProbe("［派送通知］\n  第二行的內文很長很長很長很長很長很長"); got != "第二行的內文很長很長很長很長很長" {
+		t.Fatalf("標籤後面沒字看下一行、取 16 字：%q", got)
+	}
+	if outsideCount(withBox("[Pasted text #1 +3 lines]", ""), "很長的一段") != 0 {
+		t.Fatal("舊的「[Pasted text」不算")
+	}
+	if queuedProbe("［只有標籤］") != "" || outsideCount("［只有標籤］", "［只有標籤］") != -1 {
+		t.Fatal("只有標籤沒有內文：找不到")
 	}
 }

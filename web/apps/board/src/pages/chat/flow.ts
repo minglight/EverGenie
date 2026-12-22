@@ -189,12 +189,14 @@ const CORE_FRAME_RE =
 const ASIDE_FITS = 14;
 
 /** 圖片在一小排只寫「（圖片）」，點開才看圖。 */
-const MD_IMAGE_RE = /[!！]\[[^\]]*\]\([^)]*\)/g; // 全形「！」：送給秘書時開頭換的（ECL-32）
+const MD_IMAGE_RE = /!\[[^\]]*\]\([^)]*\)/g;
+/** 開頭的全形「！[…](…)」：送給秘書時開頭的 ! 換成全形（ECL-32），只認開頭；句中的「好！[連結](…)」是文字。 */
+const LEADING_WIDE_IMAGE_RE = /^！(?=\[[^\]]*\]\([^)]*\))/;
 
 function asideText(who: string | null, body: string): { label: string; detail?: string } {
   const trimmed = body.trim();
   const first = trimmed.split("\n", 1)[0] ?? "";
-  const shown = first.replace(MD_IMAGE_RE, "（圖片）");
+  const shown = first.replace(LEADING_WIDE_IMAGE_RE, "!").replace(MD_IMAGE_RE, "（圖片）");
   const label = who ? (shown ? `${who}：${shown}` : who) : shown;
   return first.length < trimmed.length || first.length > ASIDE_FITS
     ? { label, detail: trimmed }

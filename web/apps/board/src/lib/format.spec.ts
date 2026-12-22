@@ -91,6 +91,8 @@ describe("format", () => {
     expect(preview("看 ![圖](https://x/a.png) 這張")).toBe("看 [圖片] 這張");
     // 送給秘書時開頭的 ! 換成全形（ECL-32），對話紀錄裡只傳照片的那則是「！[…](…)」
     expect(preview("！[a.png](/share/a.png)")).toBe("[圖片]");
+    // 只認開頭：句中的「好！[連結](…)」是驚嘆號加連結
+    expect(preview("好！[連結](https://x/doc)")).toBe("好！連結");
     expect(preview("見 [設計文件](https://x/doc) 了嗎")).toBe("見 設計文件 了嗎");
     expect(preview("跑 `make ci` 看看")).toBe("跑 make ci 看看");
     expect(preview("```ts\nconst a = 1\n```")).toBe("const a = 1");

@@ -144,7 +144,7 @@ func TestDeliverDoesNotCancelQuotedMenuEvenWhenPasteMisses(t *testing.T) {
 	}
 }
 
-// 重查（同一則再交來）：輸入框是空的、對話區看得到這句、畫面上還有引用的選單字——回送到了＋queued（排著等她），不能重貼成兩則。
+// 重查（同一則再交來）：輸入框是空的、對話區看得到這句、畫面上還有引用的選單字——回「晚點再查」，不能重貼成兩則。
 func TestRecheckKeepsNoRepasteRuleWithQuotedMenuOnScreen(t *testing.T) {
 	v := newEngEnv(t)
 	v.tmux.setAlive("code", true)
@@ -154,8 +154,8 @@ func TestRecheckKeepsNoRepasteRuleWithQuotedMenuOnScreen(t *testing.T) {
 		t.Fatalf("第一次要回沒確認送出：%+v", r)
 	}
 	v.tmux.setScreen("code", "> 在嗎\n"+readScreen(t, "auto-mode-setup-quoted.txt")) // 其實送出了：框空了、對話區看得到
-	if r := deliverTo(t, v, "在嗎"); !r.Delivered || r.Reason != sdk.DeliverQueued {
-		t.Fatalf("重查要回送到了＋queued：%+v", r)
+	if r := deliverTo(t, v, "在嗎"); r.Delivered || r.Reason != reasonNotSubmitted {
+		t.Fatalf("重查要回晚點再查：%+v", r)
 	}
 	if got := did(v.tmux); !reflect.DeepEqual(got, []string{"paste", "key:Enter"}) {
 		t.Fatalf("不能重貼、不能再按：%v", got)

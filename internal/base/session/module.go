@@ -302,8 +302,10 @@ type Module struct {
 	tries  map[string]int
 	// enterWait＝引擎說「按了送出、沒看到她收下」（enter）的那則重試了多久（SES-82，enterGaveUp）。
 	enterWait map[string]enterClock
-	retryAt   map[string]time.Time
-	dialogAt  map[string]time.Time
+	// queuedPaste＝上一次交給引擎時，引擎說「排在輸入框外等她」（sdk.DeliverQueued）的封包；SES-77 放回排隊時要一定重貼（recvMu）。
+	queuedPaste map[string]bool
+	retryAt     map[string]time.Time
+	dialogAt    map[string]time.Time
 }
 
 func New(d Deps) *Module {

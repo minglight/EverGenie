@@ -425,6 +425,9 @@ func (m *Module) deliver(ctx context.Context, d delivery) {
 	}
 	m.dispatchMu.Unlock()
 	if ok && deliverErr == nil && reason == sdk.DeliverAlready {
+		m.recvMu.Lock()
+		delete(m.enterWait, d.e.ID) // 其實到了：enter 的累計歸零（SES-82）
+		m.recvMu.Unlock()
 		m.adoptDelivered(ctx, d.e) // 重試：上一次其實到了，只是開始處理的事件沒到（引擎查過，SES-51）
 		return
 	}
@@ -435,6 +438,15 @@ func (m *Module) deliver(ctx context.Context, d delivery) {
 		delete(m.tries, d.e.ID) // 貼進去了：之後再回到排隊（對話結束、額度）不是「正在重試」
 		delete(m.enterWait, d.e.ID)
 		delete(m.retryAt, d.e.ID)
+		if reason == sdk.DeliverQueued {
+			// 引擎說排在輸入框外等她：一直沒開始的話，SES-77 的重送一定要真的貼（不是再問一次「到了沒」，SES-82）。
+			if m.queuedPaste == nil {
+				m.queuedPaste = map[string]bool{}
+			}
+			m.queuedPaste[d.e.ID] = true
+		} else {
+			delete(m.queuedPaste, d.e.ID)
+		}
 		m.recvMu.Unlock()
 		if tried > PasteLogFirst && m.log != nil {
 			m.log.Info("貼上恢復了", "session", d.e.To, "id", d.e.ID, "tries", tried) // 中間的重試沒有每次記，補一行收尾（SES-71）

@@ -175,6 +175,10 @@ func TestPastedButNeverStartedIsRetriedOnceThenFailed(t *testing.T) {
 	if got := f.get(t, e.ID); rescues(got) != 1 || len(f.deliveries()) != n+1 {
 		t.Fatalf("要放回排隊重送一次：%d → %d %+v", n, len(f.deliveries()), got.History)
 	}
+	// 引擎上次只說送到了（不是排在框外等）：重送讓引擎先查上一次到了沒，不帶 Force（SES-76 的 already 靠這個）。
+	if ds := f.deliveries(); ds[len(ds)-1].Force {
+		t.Fatalf("一般的重送不帶 Force：%+v", ds[len(ds)-1])
+	}
 	f.h.Clock.Advance(StuckAfter)
 	f.tick()
 	if got := f.get(t, e.ID); got.Lifecycle != sdk.LifecycleFailed || got.Reason != notStartedReason {
@@ -372,5 +376,23 @@ func TestStartingStuckCountsQueuedMessagesAndNormalBootIsQuiet(t *testing.T) {
 	p := nextStuckEvent(t, events, platform.TopicSessionStuck)
 	if p["starting"] != true || p["count"] != 1 {
 		t.Fatalf("要帶排著的話：%+v", p)
+	}
+}
+
+// 引擎說排在輸入框外等她（sdk.DeliverQueued）、她待命了 10 分鐘還沒開始：SES-77 放回排隊，這次重送一定要真的貼（帶 Force），
+// 不再問一次「到了沒」——那句可能根本沒送出去（畫面上的舊字被誤認），再問多半又是同樣的答案（SES-82）。
+func TestQueuedButNeverStartedIsRepastedWithForce(t *testing.T) {
+	f := dispatchSetup(t)
+	f.e.Configure(fake.Behavior{Delivered: true, Reason: sdk.DeliverQueued})
+	e := f.send(t, ownerChat("在嗎"))
+	f.tick()
+	f.want(t, e.ID, sdk.LifecycleNotified)
+	f.e.Configure(fake.Behavior{Delivered: true})
+	f.h.Clock.Advance(StuckAfter)
+	f.tick()
+	f.untilState(t, e.ID, sdk.LifecycleNotified)
+	ds := f.deliveries()
+	if len(ds) != 2 || !ds[1].Force {
+		t.Fatalf("SES-77 的重送要帶 Force、真的重貼：%+v", ds)
 	}
 }

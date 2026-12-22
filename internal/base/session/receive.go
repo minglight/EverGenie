@@ -290,6 +290,7 @@ func (m *Module) forgetTries(ctx context.Context) {
 		delete(m.tries, id)
 		delete(m.retryAt, id)
 		delete(m.enterWait, id)
+		delete(m.queuedPaste, id)
 		m.recvMu.Unlock()
 	}
 }

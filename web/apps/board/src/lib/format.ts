@@ -157,7 +157,8 @@ const MD_LINE_START = /^(?:[ \t]*(?:#{1,6}[ \t]+|>[ \t]*|[-*][ \t]+|\d+\.[ \t]+)
  */
 export function stripMarkdown(text: string | undefined): string {
   return (text ?? "")
-    .replace(/[!！]\[[^\]\n]*\]\([^)\n]*\)/g, t("preview.image")) // 全形「！」：送給秘書時開頭換的（ECL-32）
+    .replace(/^！(?=\[[^\]\n]*\]\([^)\n]*\))/, "!") // 全形「！」只在開頭：送給秘書時換的（ECL-32）；句中的「好！[連結](…)」是文字
+    .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, t("preview.image"))
     .replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
     .replace(/^[ \t]*```[\w+-]*[ \t]*$/gm, "")
     .replace(/`+([^`\n]*)`+/g, "$1")

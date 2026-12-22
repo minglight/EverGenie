@@ -502,6 +502,10 @@ describe("不是主人說的話放秘書那邊", () => {
       label: "雅典娜：（圖片）",
       detail: "![圖](/share/x.png)",
     });
+    // 句中的「！[」是驚嘆號加連結，不是圖片（全形只在開頭才是送出時換的，ECL-32）
+    expect(coreAside("［雅典娜（code）］好！[連結](/share/x.png)")?.label).toBe(
+      "雅典娜：好！[連結](/share/x.png)",
+    );
     const long = "長".repeat(15);
     expect(coreAside(`［派送通知］${long}`)?.detail).toBe(long);
     expect(flowOf("［雅典娜（code）回覆你］做好了")[0]).toMatchObject({ type: "aside" });

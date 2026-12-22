@@ -135,6 +135,18 @@ func (m *Module) watchStuck(ctx context.Context, rows []*sdk.Envelope, now time.
 					}
 					continue
 				}
+				// 引擎上次說「排在框外等」（DeliverQueued）的：這次重送一定要真的貼（SES-82）——再問一次「到了沒」多半又是同樣的答案，
+				// 那句就一直不會進去。其他的照舊讓引擎先查上一次到了沒（回 already 走 SES-76）。
+				m.recvMu.Lock()
+				queued := m.queuedPaste[e.ID]
+				delete(m.queuedPaste, e.ID)
+				m.recvMu.Unlock()
+				if queued {
+					if m.forcePaste == nil {
+						m.forcePaste = map[string]bool{}
+					}
+					m.forcePaste[e.ID] = true
+				}
 				if err := m.d.Bus.Transition(ctx, e.ID, sdk.LifecycleQueued, bus.TransitionOpt{Reason: stuckRetryReason}); err != nil {
 					m.warn("放回排隊失敗", err)
 				}
