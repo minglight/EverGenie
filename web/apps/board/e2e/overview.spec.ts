@@ -153,11 +153,14 @@ test("TestOverviewWaitingTaskShownOnce", async ({ page, seed, isMobile }, info) 
 async function showColumn(page: Page, name: "習慣" | "每日" | "待辦", testId: string) {
   await expect(page.getByTestId("daily-columns")).toBeVisible();
   const seg = page.getByRole("group", { name: "日常的種類" });
-  // 版面會在資料到了之後才變窄（等你處理的清單到了、右欄變窄）：切換鈕可能晚一步才出現，重試到看得到那一欄。
+  // 版面會在資料到了之後才變窄（等你處理的清單到了、右欄變窄）：切換鈕可能晚一步才出現，重試到看得到那一欄；
+  // 三欄還在時看得到不算數，過一下（版面站穩）還看得到才放行，不然後面會等一個被收起來的欄。
   await expect(async () => {
     if (await seg.isVisible())
       await seg.getByRole("button", { name: new RegExp(`^${name}`) }).click();
     await expect(page.getByTestId(testId)).toBeVisible({ timeout: 1_000 });
+    await page.waitForTimeout(500);
+    expect(await page.getByTestId(testId).isVisible()).toBe(true);
   }).toPass();
 }
 
