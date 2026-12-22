@@ -1947,6 +1947,7 @@ Session.Kind sdk.SessionKind kind,omitempty
 Session.LastCommand *sdk.SessionCommandNote last_command,omitempty
 Session.LastEvent string last_event,omitempty
 Session.LastEventAt time.Time last_event_at,omitempty
+Session.LastSummary *sdk.SessionSummary last_summary,omitempty
 Session.LastTurnEndAt time.Time last_turn_end_at,omitempty
 Session.LastUserAt time.Time last_user_at,omitempty
 Session.LimitedUntil time.Time limited_until,omitempty
@@ -2039,6 +2040,9 @@ SessionRotateRequest.Name string name,omitempty
 SessionRotateResponse struct
 SessionRotateResponse.Session *sdk.Session session,omitempty
 SessionState string
+SessionSummary struct
+SessionSummary.At time.Time at,omitempty
+SessionSummary.Text string text,omitempty
 SessionWatchRequest struct
 SessionWatchRequest.Agent string agent,omitempty
 SessionWatchResponse struct

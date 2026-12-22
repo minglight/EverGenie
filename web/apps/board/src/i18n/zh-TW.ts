@@ -322,6 +322,8 @@ const dict = {
   "chat.wait.limitedNoTime": "額度用完，恢復了就送。這是 AI 訂閱的用量上限，不是壞掉",
   "chat.wait.retrying": "還沒貼進 {name} 的對話，正在重試",
   "chat.waking": "正在叫醒{name}…",
+  "chat.yesterday.label": "昨天的摘要",
+  "chat.yesterday.title": "{date} 的摘要",
   "chat.sendFailed": "這句沒送到：{reason}",
   "chat.resend": "重送",
   "chat.interruptedTurn": "{name} 沒回完這一句：{reason}",

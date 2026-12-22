@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/minglight/evergenie/internal/base/engine/fake"
+	"github.com/minglight/evergenie/internal/base/platform"
 	"github.com/minglight/evergenie/sdk"
 )
 
@@ -26,6 +27,25 @@ func (f *fixture) spoke(t *testing.T) {
 	f.m.settle()
 }
 
+func init() { nightSummaryRetry = 0 } // 測試不真的等
+
+// answered 記下請她寫摘要的那則已經回覆，回目前請了幾次。
+func (f *fixture) answered() int {
+	f.b.mu.Lock()
+	defer f.b.mu.Unlock()
+	n := 0
+	for _, e := range f.b.sent {
+		if e.ID != "" {
+			e.Lifecycle = sdk.LifecycleReplied
+			n++
+		}
+	}
+	return n
+}
+
+// swept 跑完一次補清：請她寫、寫好了、下一次 Tick 清。
+func (f *fixture) swept() { f.tick(); f.answered(); f.tick() }
+
 // 沒有夜間整理的秘書：凌晨閒著就接回原對話重開、清掉；清過、之後沒再說話的，下一晚不動；又說過話的下一晚再清。
 func TestNightSweepClearsLongConversation(t *testing.T) {
 	f := setup(t)
@@ -37,6 +57,14 @@ func TestNightSweepClearsLongConversation(t *testing.T) {
 		t.Fatalf("還沒到補清的時間不動：%d", n)
 	}
 	f.h.Clock.Advance(15 * time.Minute)
+	f.tick()
+	f.tick()
+	if n := len(f.startRequests()); n != 1 {
+		t.Fatalf("摘要還沒寫好不清：%d", n)
+	}
+	if n := f.answered(); n != 1 {
+		t.Fatalf("要請她寫一次摘要：%d", n)
+	}
 	f.tick()
 	rs := f.startRequests()
 	if len(rs) != 2 || rs[1].ResumeSessionID != "fake-code" {
@@ -50,14 +78,14 @@ func TestNightSweepClearsLongConversation(t *testing.T) {
 		t.Fatalf("要清掉一次：%+v", calls)
 	}
 	f.nightAt(4, 5)
-	f.tick()
+	f.swept()
 	if n := len(f.startRequests()); n != 2 {
 		t.Fatalf("清掉之後沒說過話，不用再清：%d", n)
 	}
 	f.event(t, sdk.EngineEventTypeTurnStarted)
 	f.event(t, sdk.EngineEventTypeTurnEnded)
 	f.nightAt(4, 5)
-	f.tick()
+	f.swept()
 	if n := len(f.startRequests()); n != 3 {
 		t.Fatalf("又說過話，下一晚再清：%d", n)
 	}
@@ -79,7 +107,7 @@ func TestNightSweepRemembersClearAcrossRestart(t *testing.T) {
 		t.Fatalf("清掉的時間要寫進狀態檔：%v", e.record.Fields["cleared_at"])
 	}
 	f.nightAt(4, 5)
-	f.tick()
+	f.swept()
 	if n := len(f.startRequests()); n != 1 {
 		t.Fatalf("主人剛清過、沒再說話，不用補清：%d", n)
 	}
@@ -121,7 +149,7 @@ func TestNightSweepTriesOncePerNight(t *testing.T) {
 	f.spoke(t)
 	f.e.Configure(fake.Behavior{CommandReason: sdk.CommandTyping})
 	f.nightAt(4, 0)
-	f.tick()
+	f.swept()
 	f.event(t, sdk.EngineEventTypeSessionStarted)
 	f.m.settle()
 	for i := 0; i < 100; i++ {
@@ -132,8 +160,54 @@ func TestNightSweepTriesOncePerNight(t *testing.T) {
 		t.Fatalf("一晚只重開一次：%d", n)
 	}
 	f.nightAt(4, 0)
-	f.tick()
+	f.swept()
 	if n := len(f.startRequests()); n != 3 {
 		t.Fatalf("下一晚再試：%d", n)
+	}
+}
+
+// 請她寫摘要的時候主人來說話了：不清，留到下一晚。
+func TestNightSweepStopsWhenOwnerTalks(t *testing.T) {
+	f := setup(t)
+	f.spoke(t)
+	f.nightAt(4, 10)
+	f.tick()
+	f.answered()
+	f.h.Clock.Advance(time.Minute)
+	f.m.mu.Lock()
+	f.m.entries["code"].ownerTalk = f.h.Clock.Now()
+	f.m.mu.Unlock()
+	f.tick()
+	f.tick()
+	if n := len(f.startRequests()); n != 1 {
+		t.Fatalf("主人正在聊，不能清：%d", n)
+	}
+}
+
+// 夜間清掉之前讀走她寫的摘要、記在狀態裡（看板與開場用）；這一輪沒照格式寫就空著，不留更早的、不亂抓別的話。
+func TestNightlyClearKeepsSummary(t *testing.T) {
+	ctx := context.Background()
+	f := setup(t)
+	f.open(t, "code")
+	say := func(text string) {
+		f.e.Configure(fake.Behavior{Delivered: true, Messages: []sdk.ChatMessage{
+			{Uuid: "old", Kind: sdk.ChatKindAssistant, Text: platform.NightSummaryMark + "\n- 前天的事"},
+			{Uuid: "u", Kind: sdk.ChatKindUser, Text: "夜間整理"},
+			{Uuid: "a", Kind: sdk.ChatKindAssistant, Text: text},
+		}})
+		_, err := f.e.Deliver(ctx, &sdk.EngineDeliverRequest{Session: "code", Text: "測試"})
+		must(t, err)
+	}
+	say("整理好了。\n\n" + platform.NightSummaryMark + "\n- 改好每晚清掉\n- 等主人試")
+	must(t, f.m.RotateNightly(ctx, "code", sdk.SessionCommandClear))
+	s, err := f.m.Get(ctx, "code")
+	must(t, err)
+	if s.LastSummary == nil || s.LastSummary.Text != "- 改好每晚清掉\n- 等主人試" || s.LastSummary.At.IsZero() {
+		t.Fatalf("要留下摘要：%+v", s.LastSummary)
+	}
+	say("整理好了")
+	must(t, f.m.RotateNightly(ctx, "code", sdk.SessionCommandClear))
+	if s, err = f.m.Get(ctx, "code"); err != nil || s.LastSummary != nil {
+		t.Fatalf("沒寫就空著：%+v %v", s.LastSummary, err)
 	}
 }

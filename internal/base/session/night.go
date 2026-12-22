@@ -4,12 +4,13 @@ import (
 	"context"
 	"time"
 
+	"github.com/minglight/evergenie/internal/base/platform"
 	"github.com/minglight/evergenie/sdk"
 )
 
 // 每晚補清（SES-79、DEV-186）：夜間整理（SCH-8）做完會清掉那位秘書的對話，但有兩種清不到——沒有夜間整理排程的秘書
 // （例如新加的），和整理那一刻她在忙、排程改到臨時對話做的（SES-10）。對話一直接著寫，開起來就越來越慢。
-// 所以凌晨這段時間核心自己再看一遍：還有上次清掉之後說過話的常駐對話，閒著夠久就接回原對話重開、清掉（跟夜間整理同一條路，rotate.go）。
+// 所以凌晨這段時間核心自己再看一遍：還有上次清掉之後說過話的常駐對話，閒著夠久就先請她寫一份昨天的摘要，再接回原對話重開、清掉（跟夜間整理同一條路，rotate.go）。
 
 const (
 	// 家的時區，nightSweepFrom 點到 nightSweepTo 點（不含）：排在夜間整理（3 點多）後面、早上的排程前面。
@@ -30,7 +31,7 @@ func (m *Module) nightSweepDue(e *entry, now time.Time) bool {
 	if s.Kind != sdk.SessionKindResident || s.State != sdk.SessionStateIdle || s.Pending != nil || s.EngineSessionID == "" {
 		return false
 	}
-	if e.background > 0 || e.rotateWant != "" || e.rotateCmd != "" || e.rotateSending {
+	if e.background > 0 || e.nightAsk != "" || e.rotateWant != "" || e.rotateCmd != "" || e.rotateSending {
 		return false
 	}
 	if !s.LastTurnEndAt.After(e.clearedAt) {
@@ -47,20 +48,101 @@ func (m *Module) nightSweepDue(e *entry, now time.Time) bool {
 	return true
 }
 
-// nightSweep 在背景接回重開並清掉；決定之後她又有話要做了就不動。
-func (m *Module) nightSweep(ctx context.Context, name string) {
-	live, err := m.d.Bus.List(ctx, name, sdk.LifecycleNotified, sdk.LifecycleReceived, sdk.LifecycleWorking, sdk.LifecycleBlocked)
-	if err != nil || len(live) > 0 {
+// nightSweepAsk 補清的第一步：請她把昨天的事寫成幾行（SES-80）。送不出去就算了，留到下一晚。
+func (m *Module) nightSweepAsk(ctx context.Context, name string, now time.Time) {
+	env, err := m.d.Bus.Send(ctx, &sdk.Envelope{
+		Kind: sdk.EnvelopeKindRoutine, Route: sdk.EnvelopeRouteCore, From: "system", To: name,
+		Body:           "［夜間收尾］這段對話等一下會清掉，讓明天從頭開始；記憶、日誌都還在，要長期記得的先寫進記憶。不要推播、不要找主人說話。\n\n" + platform.NightSummaryAsk,
+		IdempotencyKey: "night:" + name + "#" + now.In(m.config.Location()).Format(time.DateOnly),
+	})
+	if err != nil {
+		m.warn("請秘書寫昨天的摘要失敗，留到下一晚", err)
+		return
+	}
+	m.mu.Lock()
+	if e := m.entries[name]; e != nil {
+		e.nightAsk, e.nightAskAt = env.ID, now
+	}
+	m.mu.Unlock()
+}
+
+// nightSweepClear 補清的第二步：她寫完了（或沒寫成）就在背景接回重開並清掉。還沒寫完就等下一次 Tick；
+// 這中間主人來說話了就不清，留到下一晚。
+func (m *Module) nightSweepClear(ctx context.Context, name string) {
+	m.mu.Lock()
+	e := m.entries[name]
+	if e == nil {
+		m.mu.Unlock()
+		return
+	}
+	id, asked, talked := e.nightAsk, e.nightAskAt, e.ownerTalk
+	m.mu.Unlock()
+	done := func() {
+		m.mu.Lock()
+		if e.nightAsk == id {
+			e.nightAsk = ""
+		}
+		m.mu.Unlock()
+	}
+	if talked.After(asked) {
+		done()
+		return
+	}
+	env, err := m.d.Bus.Get(ctx, id)
+	if err != nil {
+		if platform.CodeOf(err) == sdk.ErrorCodeNotFound {
+			done()
+		}
+		return
+	}
+	switch env.Lifecycle {
+	case sdk.LifecycleReplied, sdk.LifecycleFailed, sdk.LifecycleInterrupted:
+	default:
 		return
 	}
 	m.background(ctx, name, func(ctx context.Context) {
 		release, ok := m.quiet(name, false)
 		if !ok {
-			return
+			return // 還在忙：下一次 Tick 再看
 		}
 		defer release()
+		done()
 		if err := m.rotateWith(ctx, name, sdk.SessionCommandClear); err != nil {
 			m.warn("凌晨補清對話失敗，留到下一晚", err)
 		}
 	})
+}
+
+// 她剛寫完時，最後一則有時晚一點才進對話記錄：沒看到就隔 nightSummaryRetry 再讀，最多 nightSummaryReads 次。
+const nightSummaryReads = 3
+
+var nightSummaryRetry = time.Second
+
+// nightSummary 讀她最後一輪寫的摘要（SES-80）：只看最後一則別人的話之後她說的；沒照格式寫、讀不到都回空的，不擋清掉。
+func (m *Module) nightSummary(ctx context.Context, name string) string {
+	for i := 0; i < nightSummaryReads; i++ {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return ""
+			case <-time.After(nightSummaryRetry):
+			}
+		}
+		rctx, cancel := context.WithTimeout(ctx, m.limits.Transcript)
+		msgs, err := m.readChat(rctx, name, "")
+		cancel()
+		if err != nil {
+			m.warn("讀不到昨天的摘要", err)
+			return ""
+		}
+		for k := len(msgs) - 1; k >= 0 && msgs[k].Kind != sdk.ChatKindUser; k-- {
+			if msgs[k].Kind != sdk.ChatKindAssistant {
+				continue
+			}
+			if text := platform.NightSummaryOf(msgs[k].Text); text != "" {
+				return text
+			}
+		}
+	}
+	return ""
 }

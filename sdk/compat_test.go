@@ -456,6 +456,7 @@ var publicTypes = map[string]reflect.Type{
 	"SessionListResponse":               reflect.TypeOf(SessionListResponse{}),
 	"SessionGetRequest":                 reflect.TypeOf(SessionGetRequest{}),
 	"SessionMessage":                    reflect.TypeOf(SessionMessage{}),
+	"SessionSummary":                    reflect.TypeOf(SessionSummary{}),
 	"SessionGetResponse":                reflect.TypeOf(SessionGetResponse{}),
 	"SessionOpenRequest":                reflect.TypeOf(SessionOpenRequest{}),
 	"SessionOpenResponse":               reflect.TypeOf(SessionOpenResponse{}),

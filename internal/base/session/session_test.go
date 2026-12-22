@@ -61,6 +61,9 @@ func (b *testBus) Send(_ context.Context, e *sdk.Envelope) (*sdk.Envelope, error
 		}
 	}
 	copy := *e
+	if strings.HasPrefix(e.IdempotencyKey, "night:") {
+		copy.ID = e.IdempotencyKey // 凌晨補清要靠編號看她寫完沒（night_test.go）
+	}
 	b.sent = append(b.sent, &copy)
 	return &copy, nil
 }
@@ -68,7 +71,15 @@ func (b *testBus) List(context.Context, string, ...sdk.Lifecycle) ([]*sdk.Envelo
 	return nil, nil
 }
 
-func (b *testBus) Get(context.Context, string) (*sdk.Envelope, error) {
+func (b *testBus) Get(_ context.Context, id string) (*sdk.Envelope, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, e := range b.sent {
+		if id != "" && e.ID == id {
+			copy := *e
+			return &copy, nil
+		}
+	}
 	return nil, platform.NotFound("找不到訊息")
 }
 func (b *testBus) Transition(context.Context, string, sdk.Lifecycle, bus.TransitionOpt) error {

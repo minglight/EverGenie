@@ -134,7 +134,7 @@ func (m *Module) encodeState(e *entry) ([]byte, error) {
 	if err = json.Unmarshal(data, &fields); err != nil {
 		return nil, platform.Internal("無法編碼對話狀態")
 	}
-	for _, key := range []string{"pending", "remote_access", "engine_session_id", "attach", "cwd", "queued_at", "task", "last_command", "model", "model_label", "effort"} {
+	for _, key := range []string{"pending", "remote_access", "engine_session_id", "attach", "cwd", "queued_at", "task", "last_command", "last_summary", "model", "model_label", "effort"} {
 		delete(e.record.Fields, key)
 	}
 	for k, v := range fields {
@@ -786,11 +786,22 @@ func (m *Module) rotateWith(ctx context.Context, name string, cmd sdk.SessionCom
 	if err != nil {
 		return err
 	}
+	night := cmd != "" && s.Kind == sdk.SessionKindResident
+	summary := ""
+	if night {
+		summary = m.nightSummary(ctx, name) // 對話清掉之前先讀走（night.go）
+	}
 	if err = m.close(ctx, name); err != nil {
 		return err
 	}
 	m.mu.Lock()
 	e := m.entries[name]
+	if night {
+		e.session.LastSummary = nil // 這次沒寫就空著，不留更早的
+		if summary != "" {
+			e.session.LastSummary = &sdk.SessionSummary{Text: summary, At: m.d.Clock.Now()}
+		}
+	}
 	e.rotateWant, e.rotateCmd, e.rotateSending, e.rotateTries = "", "", false, 0
 	if cmd != "" && e.session.Kind == sdk.SessionKindResident && e.session.EngineSessionID != "" {
 		e.rotateWant = cmd
@@ -866,7 +877,7 @@ func (m *Module) Tick(ctx context.Context, now time.Time) {
 	}
 	closeNames := []string{}
 	rotateNames := []string{}
-	nightNames := []string{}
+	nightNames, nightWaits := []string{}, []string{}
 	wakeLimited := false
 	for name, e := range m.entries {
 		if m.rotateDue(e) {
@@ -874,6 +885,9 @@ func (m *Module) Tick(ctx context.Context, now time.Time) {
 		}
 		if m.nightSweepDue(e, now) {
 			nightNames = append(nightNames, name) // 夜間整理沒清到的，凌晨補清（night.go）
+		}
+		if e.nightAsk != "" {
+			nightWaits = append(nightWaits, name)
 		}
 		if a := m.approvals[name]; a != nil && !a.native && !now.Before(a.deadline) {
 			m.handOff(ctx, e, a) // 逾時：引擎退回自己的確認畫面，Pending 留著（SES-48）
@@ -910,7 +924,10 @@ func (m *Module) Tick(ctx context.Context, now time.Time) {
 		m.rotateSpawn(ctx, name)
 	}
 	for _, name := range nightNames {
-		m.nightSweep(ctx, name)
+		m.nightSweepAsk(ctx, name, now)
+	}
+	for _, name := range nightWaits {
+		m.nightSweepClear(ctx, name)
 	}
 	if wakeLimited {
 		m.wakeDelivery()

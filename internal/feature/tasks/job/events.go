@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minglight/evergenie/internal/base/platform"
 	"github.com/minglight/evergenie/internal/base/timer"
 	"github.com/minglight/evergenie/sdk"
 )
@@ -175,6 +176,9 @@ func (m *Module) deliver(ctx context.Context, id, agent string, at time.Time) (*
 		if body, err = m.d.Agents.RenderJob(ctx, agent, r.Body); err != nil {
 			m.warn("套用排程的 slot 失敗，改用預設內容", err)
 		}
+	}
+	if text(r, "action") == "rotate" {
+		body = strings.TrimRight(body, "\n") + "\n\n" + platform.NightSummaryAsk // 清掉之前留一份昨天的摘要（SES-80）
 	}
 	e, err := m.d.Bus.Send(ctx, &sdk.Envelope{Kind: sdk.EnvelopeKindRoutine, Route: sdk.EnvelopeRouteCore, From: "system", To: agent, Body: "［排程 " + id + "］" + body, IdempotencyKey: envelopeKey(id, at)})
 	if err != nil {

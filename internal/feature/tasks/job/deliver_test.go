@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minglight/evergenie/internal/base/platform"
 	"github.com/minglight/evergenie/internal/base/vault"
 	"github.com/minglight/evergenie/sdk"
 )
@@ -101,6 +102,9 @@ func TestRepliedJobPublishesDoneAndRotates(t *testing.T) {
 			m.d.Sessions = rot
 			m.deliver(context.Background(), "code/ping", "code", c.Now())
 			e := b.envelopes()[0]
+			if strings.Contains(e.Body, platform.NightSummaryMark) != (action == "rotate") {
+				t.Fatalf("只有夜間整理要請她寫昨天的摘要：%q", e.Body)
+			}
 			m.handle(context.Background(), &sdk.BusSubscribeResponse{Topic: "bus.envelope.state", Payload: map[string]any{"id": e.ID, "kind": string(sdk.EnvelopeKindRoutine), "state": string(sdk.LifecycleWorking)}})
 			if len(b.of("schedule.done")) != 0 {
 				t.Fatal("還沒回覆不能算做完")

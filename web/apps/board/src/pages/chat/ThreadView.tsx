@@ -66,6 +66,7 @@ import {
   useWakeOnOpen,
 } from "./useThreadData";
 import { WorkAsk } from "./WorkAsk";
+import { YesterdayCard } from "./YesterdayCard";
 
 const NEAR_BOTTOM_PX = 200;
 // 手機：往上捲離底部超過這個距離，頂端的角色區收成小頭像（REQ-156）。
@@ -272,6 +273,7 @@ export function ThreadView({ name, summary, showBack, persona, bare, home }: Thr
         onAway={showBack ? () => setCollapsed(true) : undefined}
         onSayAgain={(text) => setRetype((r) => ({ text, n: (r?.n ?? 0) + 1 }))}
         cardKey={card?.id ?? ""}
+        top={session?.last_summary ? <YesterdayCard summary={session.last_summary} /> : null}
         card={
           card ? (
             <PendingCard
@@ -427,6 +429,7 @@ function Messages({
   onSayAgain,
   card,
   cardKey,
+  top,
 }: {
   chat: ChatData;
   /** 這一串在哪台：附件（/share/…）的網址、使用者泡泡上「誰說的」都照那台。 */
@@ -443,6 +446,8 @@ function Messages({
   card: ReactNode;
   /** 這張卡片是哪一張：換了或收起來就回到自動捲。 */
   cardKey: string;
+  /** 排在所有訊息前面、跟對話一起滑的東西：昨天的摘要（DEV-186）。 */
+  top?: ReactNode;
 }) {
   const agentName = agent.name;
   const now = useNow();
@@ -549,6 +554,7 @@ function Messages({
           card ? "[overflow-anchor:none]" : "",
         )}
       >
+        {top}
         {!chat.ready ? (
           <div className="flex flex-1 items-center justify-center">
             <Spinner label={t("chat.loading")} />

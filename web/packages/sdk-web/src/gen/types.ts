@@ -2769,6 +2769,7 @@ export interface Session {
   last_command?: SessionCommandNote;
   model_label?: string;
   effort?: string;
+  last_summary?: SessionSummary;
 }
 
 export interface SessionChatRequest {
@@ -2896,6 +2897,11 @@ export interface SessionRotateResponse {
 }
 
 export type SessionState = "stopped" | "starting" | "idle" | "busy" | "waiting" | "limited";
+
+export interface SessionSummary {
+  text?: string;
+  at?: string;
+}
 
 export interface SessionWatchRequest {
   agent?: string;

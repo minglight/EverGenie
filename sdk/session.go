@@ -165,6 +165,14 @@ type Session struct {
 	ModelLabel string `json:"model_label,omitempty"`
 	// Effort 是這段對話現在的思考力度（low、medium、high、xhigh、max、auto；空＝不知道）。來源同 Model（D-46）。
 	Effort string `json:"effort,omitempty"`
+	// LastSummary 是昨晚清掉這段對話之前，她自己寫的摘要（DEV-186）；看板放在這一串最上面。沒寫就空。
+	LastSummary *SessionSummary `json:"last_summary,omitempty"`
+}
+
+// SessionSummary 是夜間清掉對話之前留下的摘要。
+type SessionSummary struct {
+	Text string    `json:"text,omitempty"`
+	At   time.Time `json:"at,omitempty"`
 }
 
 // SessionMessage 是 Session.Messages 的一則。

@@ -146,6 +146,11 @@ func (m *Module) instructions(ctx context.Context, id, sessionName string, trial
 	if err != nil {
 		return "", err
 	}
+	if trial == nil {
+		if s := m.lastSummary(sessionName); s != "" {
+			add("昨天的摘要", s)
+		}
+	}
 	add("現況", snapshot)
 	return strings.Join(sections, "\n\n---\n\n"), nil
 }
@@ -173,6 +178,27 @@ func (m *Module) shareRule() string {
 		"上傳與分享的檔案是暫存，" + strconv.Itoa(platform.ShareKeepDays) + " 天後會清掉；要長期留的，附到任務單或待辦（附上去的不會清），或搬到家裡長期的資料夾（圖放 `" + platform.LayoutFor(m.home).Media("art") + "/`，文件寫進筆記）。"
 
 	return rule
+}
+
+// lastSummary 是這個對話昨晚清掉之前她自己寫的摘要（SES-80），讀核心的對話狀態檔；沒有、讀不到都回空的，不擋開場。
+func (m *Module) lastSummary(sessionName string) string {
+	if sessionName == "" || filepath.Base(sessionName) != sessionName {
+		return ""
+	}
+	data, err := os.ReadFile(platform.RuntimeDir(m.home, "sessions", sessionName+".md"))
+	if err != nil {
+		return ""
+	}
+	r, _, err := vault.Decode(data)
+	if err != nil {
+		return ""
+	}
+	s, _ := r.Fields["last_summary"].(map[string]any)
+	body, _ := s["text"].(string)
+	if strings.TrimSpace(body) == "" {
+		return ""
+	}
+	return "這段對話昨晚清掉了，這是清掉之前你自己寫的（主人在看板最上面也看得到）；細節看日誌 `evergenie journal show`。\n\n" + demoteHeadings(body)
 }
 
 func (m *Module) Context(ctx context.Context, sessionName string) (string, bool, error) {
