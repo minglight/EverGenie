@@ -754,7 +754,10 @@ func (m *Module) close(ctx context.Context, name string) error {
 	return m.changed(ctx, e)
 }
 func (m *Module) Rotate(ctx context.Context, name string) error {
-	return m.rotateLocked(ctx, name, "")
+	l := m.sessionLock(name)
+	l.Lock()
+	defer l.Unlock()
+	return m.rotateWith(ctx, name, "")
 }
 
 // RotateNightly 是夜間整理後的重開（SCH-8）：常駐對話接回原對話重開，開好閒著時再下 cmd（清掉或整理成摘要，rotate.go），
@@ -763,13 +766,17 @@ func (m *Module) RotateNightly(ctx context.Context, name string, cmd sdk.Session
 	if cmd != sdk.SessionCommandClear && cmd != sdk.SessionCommandCompact {
 		return platform.Invalid("command", "夜間重開只能清掉或整理")
 	}
-	return m.rotateLocked(ctx, name, cmd)
-}
-
-func (m *Module) rotateLocked(ctx context.Context, name string, cmd sdk.SessionCommand) error {
 	l := m.sessionLock(name)
 	l.Lock()
 	defer l.Unlock()
+	release, ok := m.nightClaim(name)
+	if !ok {
+		if m.log != nil {
+			m.log.Info("夜間整理完她還在忙或主人正在聊，先不清", "session", name)
+		}
+		return nil
+	}
+	defer release()
 	return m.rotateWith(ctx, name, cmd)
 }
 

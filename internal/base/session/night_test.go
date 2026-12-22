@@ -91,25 +91,26 @@ func TestNightSweepClearsLongConversation(t *testing.T) {
 	}
 }
 
-// 清掉的時間記在狀態檔：服務重開之後不會把剛清過的再清一次。
+// 清掉的時間與摘要記在狀態檔：服務重開之後讀得回來，不會把剛清過的再清一次。
 func TestNightSweepRemembersClearAcrossRestart(t *testing.T) {
 	f := setup(t)
 	f.spoke(t)
 	_, err := f.m.Command(context.Background(), "code", sdk.SessionCommandClear, "", "owner(web)")
 	must(t, err)
 	f.m.mu.Lock()
+	f.m.entries["code"].session.LastSummary = &sdk.SessionSummary{Text: "- 一件事", At: f.h.Clock.Now()}
+	want := f.m.entries["code"].clearedAt
+	must(t, f.m.save(f.m.entries["code"]))
+	err = f.m.restore()
 	e := f.m.entries["code"]
-	data, err := f.m.encodeState(e)
-	want := e.clearedAt
 	f.m.mu.Unlock()
 	must(t, err)
-	if want.IsZero() || instant(e.record.Fields["cleared_at"]).IsZero() || len(data) == 0 {
-		t.Fatalf("清掉的時間要寫進狀態檔：%v", e.record.Fields["cleared_at"])
+	if want.IsZero() || !e.clearedAt.Equal(want) || e.session.LastSummary == nil || e.session.LastSummary.Text != "- 一件事" {
+		t.Fatalf("要讀得回清掉的時間與摘要：%v %+v", e.clearedAt, e.session.LastSummary)
 	}
 	f.nightAt(4, 5)
-	f.swept()
-	if n := len(f.startRequests()); n != 1 {
-		t.Fatalf("主人剛清過、沒再說話，不用補清：%d", n)
+	if f.m.nightSweepDue(e, f.h.Clock.Now()) {
+		t.Fatal("清過之後沒再說話，不用補清")
 	}
 }
 
@@ -209,5 +210,92 @@ func TestNightlyClearKeepsSummary(t *testing.T) {
 	must(t, f.m.RotateNightly(ctx, "code", sdk.SessionCommandClear))
 	if s, err = f.m.Get(ctx, "code"); err != nil || s.LastSummary != nil {
 		t.Fatalf("沒寫就空著：%+v %v", s.LastSummary, err)
+	}
+}
+
+// 夜間整理清過、留了摘要之後，凌晨又跑了別的排程：今晚不再清，摘要留著。
+func TestNightSweepKeepsTonightsSummary(t *testing.T) {
+	f := setup(t)
+	f.spoke(t)
+	f.nightAt(3, 45)
+	f.m.mu.Lock()
+	e := f.m.entries["code"]
+	e.clearedAt = f.h.Clock.Now()
+	f.m.mu.Unlock()
+	f.h.Clock.Advance(25 * time.Minute)
+	f.event(t, sdk.EngineEventTypeTurnStarted)
+	f.event(t, sdk.EngineEventTypeTurnEnded)
+	f.h.Clock.Advance(40 * time.Minute)
+	f.swept()
+	if n := f.answered(); n != 0 {
+		t.Fatalf("今晚清過就不再請她寫：%d", n)
+	}
+}
+
+// 停著的（隨選秘書閒置收掉）也要清：先請她寫，派送器會把她開起來；停用的不動。
+func TestNightSweepWakesStopped(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		f := setup(t)
+		f.spoke(t)
+		if !enabled {
+			_, err := f.a.PatchAgent(context.Background(), "code", map[string]any{"enabled": false}, nil, "owner(web)")
+			must(t, err)
+		}
+		must(t, f.m.Close(context.Background(), "code"))
+		f.nightAt(4, 10)
+		f.tick()
+		want := 0
+		if enabled {
+			want = 1
+		}
+		if n := f.answered(); n != want {
+			t.Fatalf("啟用=%v：請她寫 %d 次，要 %d", enabled, n, want)
+		}
+	}
+}
+
+// 請她寫之後拖太久（卡在確認、額度用完）：今晚不清，不會到白天才突然清掉；下一晚照常再試。
+func TestNightSweepGivesUpAfterAnHour(t *testing.T) {
+	f := setup(t)
+	f.spoke(t)
+	f.nightAt(4, 10)
+	f.tick()
+	f.h.Clock.Advance(nightAskMax + time.Minute)
+	f.answered()
+	f.tick()
+	f.tick()
+	if n := len(f.startRequests()); n != 1 {
+		t.Fatalf("拖太久就不清：%d", n)
+	}
+	f.nightAt(4, 10)
+	f.swept()
+	if n := len(f.startRequests()); n != 2 {
+		t.Fatalf("下一晚再試：%d", n)
+	}
+}
+
+// 夜間整理做完，但她又開始做事、或主人剛剛還在說話：不關她、不清。
+func TestNightlyClearLeavesActive(t *testing.T) {
+	for name, set := range map[string]func(f *fixture, e *entry){
+		"又在忙":   func(_ *fixture, e *entry) { e.session.State = sdk.SessionStateBusy },
+		"主人剛說話": func(f *fixture, e *entry) { e.ownerTalk = f.h.Clock.Now().Add(-time.Minute) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			f.spoke(t)
+			f.m.mu.Lock()
+			set(f, f.m.entries["code"])
+			f.m.mu.Unlock()
+			must(t, f.m.RotateNightly(context.Background(), "code", sdk.SessionCommandClear))
+			if n := len(f.startRequests()); n != 1 {
+				t.Fatalf("不能重開她：%d", n)
+			}
+			f.m.dispatchMu.Lock()
+			held := f.m.inFlight["code"]
+			f.m.dispatchMu.Unlock()
+			if held {
+				t.Fatal("派送位置要放開")
+			}
+		})
 	}
 }

@@ -162,8 +162,8 @@ export function dropReceived(
   return out;
 }
 
-/** 排程送進對話的那一句的開頭（核心 `job/events.go` 寫的「［排程 <id>］」）。 */
-const ROUTINE_RE = /^［排程 ([^］]+)］/;
+/** 排程送進對話的那一句的開頭（核心 `job/events.go` 寫的「［排程 <id>］」、`session/night.go` 的「［夜間收尾］」）。 */
+const ROUTINE_RE = /^［(?:排程 ([^］]+)|夜間收尾)］/;
 
 /**
  * 排程送給秘書的整段指令不畫成主人的泡泡（作者 2026-11-04：「你有辦法不要 show 這個東西嗎」）：
@@ -174,7 +174,7 @@ export function routineLabel(text: string): string | null {
   if (!m) return null;
   const first = text.trimStart().slice(m[0].length).trimStart().split("\n", 1)[0] ?? "";
   const heading = /^#+\s+(.+)$/.exec(first.trim());
-  return heading?.[1]?.trim() || (m[1] ?? "");
+  return heading?.[1]?.trim() || (m[1] ?? "夜間收尾");
 }
 
 /**

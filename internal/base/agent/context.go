@@ -148,7 +148,7 @@ func (m *Module) instructions(ctx context.Context, id, sessionName string, trial
 	}
 	if trial == nil {
 		if s := m.lastSummary(sessionName); s != "" {
-			add("昨天的摘要", s)
+			add("上次清掉前的摘要", s)
 		}
 	}
 	add("現況", snapshot)
@@ -198,7 +198,21 @@ func (m *Module) lastSummary(sessionName string) string {
 	if strings.TrimSpace(body) == "" {
 		return ""
 	}
-	return "這段對話昨晚清掉了，這是清掉之前你自己寫的（主人在看板最上面也看得到）；細節看日誌 `evergenie journal show`。\n\n" + demoteHeadings(body)
+	when := ""
+	var at time.Time
+	switch v := s["at"].(type) {
+	case time.Time:
+		at = v
+	case string:
+		at, _ = time.Parse(time.RFC3339Nano, v)
+	}
+	if !at.IsZero() {
+		if m.loc != nil {
+			at = at.In(m.loc)
+		}
+		when = "（" + at.Format("2006-01-02 15:04") + " 寫的）"
+	}
+	return "這段對話上次夜裡清掉之前你自己寫的摘要" + when + "（主人在看板最上面也看得到）；細節看日誌 `evergenie journal show`。\n\n" + demoteHeadings(body)
 }
 
 func (m *Module) Context(ctx context.Context, sessionName string) (string, bool, error) {

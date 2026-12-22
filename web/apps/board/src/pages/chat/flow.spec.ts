@@ -434,6 +434,7 @@ describe("排程送進來的指令", () => {
     const body = "［排程 art/nightly］# 夜間整理（每天凌晨）\n\n這是系統的整理工作";
     expect(routineLabel(body)).toBe("夜間整理（每天凌晨）");
     expect(routineLabel("［排程 work/daily-report］寫今天的報告")).toBe("work/daily-report");
+    expect(routineLabel("［夜間收尾］這段對話等一下會清掉")).toBe("夜間收尾");
     expect(routineLabel("幫我看一下［排程 x］")).toBeNull();
     const flow = buildFlow(
       [

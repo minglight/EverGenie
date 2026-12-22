@@ -29,7 +29,7 @@ func TestInstructionsCarryLastSummary(t *testing.T) {
 		t.Fatalf("沒寫摘要：%q", got)
 	}
 	write("last_summary:\n    at: \"2026-12-22T03:41:00+08:00\"\n    text: |-\n        - 改好每晚清掉\n        - 等主人試\n")
-	if got := m.lastSummary("code"); !strings.Contains(got, "- 改好每晚清掉\n- 等主人試") {
+	if got := m.lastSummary("code"); !strings.Contains(got, "- 改好每晚清掉\n- 等主人試") || !strings.Contains(got, "2026-12-22 03:41") {
 		t.Fatalf("開場要帶摘要：%q", got)
 	}
 	if got := m.lastSummary("../code"); got != "" {

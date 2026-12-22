@@ -18,9 +18,12 @@ const (
 	nightSweepTo   = 6
 	// nightSweepIdle：閒著滿這麼久才清，免得清掉主人熬夜正在聊的。
 	nightSweepIdle = 30 * time.Minute
+	// nightAskMax：請她寫摘要後最多等這麼久；過了（卡在確認、額度用完）這晚就算了，不會拖到白天才清。
+	nightAskMax = time.Hour
 )
 
 // nightSweepDue 拿著 m.mu 看：這個對話今晚要不要補清。要的話順手記下今晚試過了：一晚只試一次，沒清成留到下一晚。
+// 停著的也算（隨選秘書閒置就收掉，下次接回還是同一段）：請她寫摘要的那則會把她開起來。
 // 等主人回答（Pending）、還有背景工作在跑、正要清的都不動。
 func (m *Module) nightSweepDue(e *entry, now time.Time) bool {
 	local := now.In(m.config.Location())
@@ -28,7 +31,7 @@ func (m *Module) nightSweepDue(e *entry, now time.Time) bool {
 		return false
 	}
 	s := e.session
-	if s.Kind != sdk.SessionKindResident || s.State != sdk.SessionStateIdle || s.Pending != nil || s.EngineSessionID == "" {
+	if s.Kind != sdk.SessionKindResident || (s.State != sdk.SessionStateIdle && s.State != sdk.SessionStateStopped) || s.Pending != nil || s.EngineSessionID == "" {
 		return false
 	}
 	if e.background > 0 || e.nightAsk != "" || e.rotateWant != "" || e.rotateCmd != "" || e.rotateSending {
@@ -36,6 +39,9 @@ func (m *Module) nightSweepDue(e *entry, now time.Time) bool {
 	}
 	if !s.LastTurnEndAt.After(e.clearedAt) {
 		return false // 清掉之後沒再說過話
+	}
+	if midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location()); !e.clearedAt.Before(midnight) {
+		return false // 今晚已經清過（夜間整理）：之後又跑了排程也不再清，免得把昨天的摘要換成那件小事
 	}
 	if now.Before(s.StateSince.Add(nightSweepIdle)) || now.Before(s.LastUserAt.Add(nightSweepIdle)) {
 		return false
@@ -48,8 +54,39 @@ func (m *Module) nightSweepDue(e *entry, now time.Time) bool {
 	return true
 }
 
+// nightClaim：夜間整理後要清掉之前，先佔住她的派送位置（inFlight），讀摘要、關、開的這幾秒派送器不貼新的話進來。
+// 她又在忙、在等主人回答、有人正貼話，或主人剛剛還在說話：不清，回 ok=false（04:00 之後補清會再看）。呼叫時拿著她的 sessionLock。
+func (m *Module) nightClaim(name string) (release func(), ok bool) {
+	m.dispatchMu.Lock()
+	if m.inFlight[name] {
+		m.dispatchMu.Unlock()
+		return nil, false
+	}
+	m.inFlight[name] = true
+	m.dispatchMu.Unlock()
+	release = func() {
+		m.dispatchMu.Lock()
+		delete(m.inFlight, name)
+		m.dispatchMu.Unlock()
+		m.wakeDelivery()
+	}
+	m.mu.Lock()
+	e := m.entries[name]
+	busy := e != nil && (e.session.State == sdk.SessionStateBusy || e.session.State == sdk.SessionStateWaiting || e.session.Pending != nil ||
+		(!e.ownerTalk.IsZero() && m.d.Clock.Now().Before(e.ownerTalk.Add(nightSweepIdle))))
+	m.mu.Unlock()
+	if busy {
+		release()
+		return nil, false
+	}
+	return release, true
+}
+
 // nightSweepAsk 補清的第一步：請她把昨天的事寫成幾行（SES-80）。送不出去就算了，留到下一晚。
 func (m *Module) nightSweepAsk(ctx context.Context, name string, now time.Time) {
+	if s, ok := m.State(name); ok && s == sdk.SessionStateStopped && !m.wakeable(ctx, name) {
+		return // 停用的、叫不起來的不動
+	}
 	env, err := m.d.Bus.Send(ctx, &sdk.Envelope{
 		Kind: sdk.EnvelopeKindRoutine, Route: sdk.EnvelopeRouteCore, From: "system", To: name,
 		Body:           "［夜間收尾］這段對話等一下會清掉，讓明天從頭開始；記憶、日誌都還在，要長期記得的先寫進記憶。不要推播、不要找主人說話。\n\n" + platform.NightSummaryAsk,
@@ -86,6 +123,13 @@ func (m *Module) nightSweepClear(ctx context.Context, name string) {
 	}
 	if talked.After(asked) {
 		done()
+		return
+	}
+	if m.d.Clock.Now().Sub(asked) > nightAskMax {
+		done()
+		if m.log != nil {
+			m.log.Warn("請她寫昨天的摘要等太久，今晚不清了，留到下一晚", "session", name)
+		}
 		return
 	}
 	env, err := m.d.Bus.Get(ctx, id)

@@ -18,11 +18,17 @@ const NightSummaryAsk = "最後一則回覆請這樣寫（系統會存起來，�
 
 // NightSummaryOf 從一則回覆取出摘要；沒有照格式寫回空字串。
 func NightSummaryOf(reply string) string {
-	_, body, ok := strings.Cut(reply, NightSummaryMark)
-	if !ok {
+	lines := strings.Split(reply, "\n")
+	at := -1
+	for i, line := range lines { // 標記要自己一行；前面先提到這幾個字的不算，取最後一個
+		if strings.Trim(strings.TrimSpace(line), "*# ") == NightSummaryMark {
+			at = i
+		}
+	}
+	if at < 0 {
 		return ""
 	}
-	r := []rune(strings.TrimSpace(body))
+	r := []rune(strings.TrimSpace(strings.Join(lines[at+1:], "\n")))
 	if len(r) > nightSummaryMax {
 		r = append(r[:nightSummaryMax], '…')
 	}
