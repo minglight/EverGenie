@@ -472,7 +472,7 @@ var colorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 // SettableFields 是 agents set 可以改的欄位（schemas/agent.md）。其他欄位有自己的指令：
 // persona 用 assign、account 用 account、id 用 mv；former_names、sites、extras、shares_conversation_with 不開放。
-var SettableFields = []string{"duty", "display_name", "enabled", "mode", "model", "effort", "remote_access", "color", "color_dark", "reminder_slot", "budget.max_runs_per_day"}
+var SettableFields = []string{"duty", "display_name", "enabled", "mode", "model", "effort", "remote_access", "hidden", "color", "color_dark", "reminder_slot", "budget.max_runs_per_day"}
 
 // SetField 改名冊紀錄的單一欄位；值是文字，依欄位轉型與檢查。選填欄位給空字串就拿掉。
 func (m *Module) SetField(ctx context.Context, id, field, value, by string) (*sdk.Record, error) {
@@ -520,6 +520,17 @@ func (m *Module) SetField(ctx context.Context, id, field, value, by string) (*sd
 			return nil, platform.Invalid(field, field+" 要寫 true 或 false")
 		}
 		set[field] = b
+	case "hidden":
+		// 看板的秘書名單不列她（DEV-173）；false 或空字串＝拿掉欄位（沒有欄位就是不藏）。
+		b, err := strconv.ParseBool(value)
+		if value != "" && err != nil {
+			return nil, platform.Invalid(field, field+" 要寫 true 或 false")
+		}
+		if b {
+			set[field] = true
+		} else {
+			unset = append(unset, field)
+		}
 	case "color", "color_dark":
 		if value != "" && !colorPattern.MatchString(value) {
 			return nil, platform.Invalid(field, "顏色要寫成 #rrggbb")

@@ -161,3 +161,26 @@ func TestRosterWithoutDirectoryIsEmpty(t *testing.T) {
 		t.Fatalf("agents = %+v", got)
 	}
 }
+
+// 名冊設了 hidden 的秘書（例如只給語音助理用的，DEV-173）：看板名冊照樣回她（訊息、通知要顯示她的名字頭像），
+// 帶 hidden: true 讓看板的秘書名單不列她；沒設的不帶這個欄位。
+func TestRosterCarriesHiddenFlag(t *testing.T) {
+	m := boardFixture(t, fakeDirectory{
+		list: []*sdk.Record{
+			rec("life", map[string]any{"duty": "生活", "persona": "helper", "enabled": true}),
+			rec("voice", map[string]any{"duty": "傳話", "persona": "relay", "enabled": true, "hidden": true}),
+		},
+		names: map[string]string{"life": "Helper", "voice": "Relay"},
+	})
+	code, raw := post(t, serve(t, m), "/api/web/get_roster", struct{}{})
+	got := decodeInto[sdk.WebGetRosterResponse](t, code, raw)
+	if len(got.Agents) != 2 || got.Agents[0].ID != "life" || got.Agents[1].ID != "voice" {
+		t.Fatalf("藏起來的也要回：%+v", got.Agents)
+	}
+	if got.Agents[0].Hidden || !got.Agents[1].Hidden || got.Agents[1].Name != "Relay" {
+		t.Fatalf("hidden 帶錯：%+v", got.Agents)
+	}
+	if strings.Count(string(raw), `"hidden"`) != 1 {
+		t.Fatalf("沒設的不帶 hidden 欄位：%s", raw)
+	}
+}

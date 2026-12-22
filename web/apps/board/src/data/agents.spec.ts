@@ -9,6 +9,7 @@ import {
   presenceOf,
   primaryOf,
   splitAgentKey,
+  useAgents,
   useSiteAgents,
 } from "./agents";
 import { SITES_CONFIG_KEY } from "./sites";
@@ -65,6 +66,57 @@ describe("看板上的秘書名單（WEB-49）", () => {
       ["system", "電腦"],
     ]);
     expect([...merged]).toEqual([["work", "code"]]);
+  });
+});
+
+describe("名冊設了 hidden 的秘書（DEV-173）", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  test("groupRoster 不列 hidden 的秘書，跟別人同一個角色也不併進那張卡", () => {
+    const { people, merged } = groupRoster([
+      { id: "code", name: "甲", persona: "p1", enabled: true, duty: "寫程式" },
+      { id: "voice", name: "乙", persona: "p2", enabled: true, duty: "傳話", hidden: true },
+      { id: "voice2", name: "甲", persona: "p1", enabled: true, duty: "傳話", hidden: true },
+    ]);
+    expect(people.map((p) => [p.id, p.duty])).toEqual([["code", "寫程式"]]);
+    expect([...merged]).toEqual([]);
+  });
+
+  test("看板名單 list 不列她；照職位列的 all 照樣有她；view 照樣找得到她的名字頭像", async () => {
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (input) => {
+        if (String(input) === "/api/web/get_roster")
+          return json({
+            agents: [
+              { id: "code", name: "甲", persona: "p1", enabled: true },
+              {
+                id: "voice",
+                name: "乙",
+                persona: "p2",
+                enabled: true,
+                hidden: true,
+                avatar_url: "/avatars/voice.png",
+              },
+            ],
+          });
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children);
+    const { result } = renderHook(() => useAgents(), { wrapper });
+    await waitFor(() => expect(result.current.all.map((a) => a.id)).toEqual(["code", "voice"]));
+    expect(result.current.list.map((a) => a.id)).toEqual(["code"]);
+    expect(result.current.view("voice")).toMatchObject({
+      id: "voice",
+      name: "乙",
+      avatarUrl: "/avatars/voice.png",
+    });
+    expect(primaryOf("voice")).toBe("voice");
   });
 });
 

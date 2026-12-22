@@ -229,6 +229,9 @@ type RosterAgent struct {
 	VideoURL  string   `json:"video_url,omitempty"`
 	VideoURLs []string `json:"video_urls,omitempty"`
 	Persona   string   `json:"persona,omitempty"`
+	// Hidden：名冊設了 hidden（DEV-173）——看板的秘書名單（篩選列、頭像列、選秘書的地方）不列她，
+	// 但她的訊息、通知照樣用這筆顯示名字與頭像；設定頁照職位列的地方照樣列。
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 type WebGetRosterRequest struct {

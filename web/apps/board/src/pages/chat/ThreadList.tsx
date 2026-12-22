@@ -229,11 +229,14 @@ function ThreadRow({
   multi: boolean;
   selected: boolean;
 }) {
-  const { view, list } = useAgents(site);
+  const { view, list, all } = useAgents(site);
   // 10 秒更新一次：排隊太久要寫「她那邊沒回應」（threads.ts 的 QUEUED_STUCK_MS），不能等一分鐘才出現。
   const now = useNow(10_000);
   const agent = view(th.agent);
-  const duty = list.find((a) => a.id === th.agent)?.duty;
+  // hidden 的秘書（DEV-173）不在 list：退回她自己的職責；被併的職位照舊不寫（職責在那張卡上）。
+  const hidden = all.find((a) => a.id === th.agent)?.hidden;
+  const duty =
+    list.find((a) => a.id === th.agent)?.duty ?? (hidden ? agent.duty || undefined : undefined);
   // 同一位秘書有好幾串時，標題才分得出來；標題就是人名或 session 名稱時沒有資訊量，改顯示職責。
   const sub =
     th.title && th.title !== agent.name && th.title !== th.name && th.title !== th.agent

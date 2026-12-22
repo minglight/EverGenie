@@ -54,6 +54,7 @@ vi.mock("../../data/agents", async () => {
     ...actual,
     useAgents: (site?: { key: string }) => ({
       list: [],
+      all: [],
       view: (id: string) => ({
         id,
         key: actual.agentKey(site?.key ?? "", id),
