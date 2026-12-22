@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/minglight/evergenie/sdk"
 )
@@ -1209,6 +1208,9 @@ func (e *Engine) enterAndConfirm(ctx context.Context, name, text string, since t
 		return &sdk.EngineDeliverResponse{Reason: "enter"}
 	}
 	if !e.confirmSubmit(ctx, name, text, since, sawInBox) {
+		if e.queuedOutsideBox(name, text) {
+			return &sdk.EngineDeliverResponse{Delivered: true, Reason: sdk.DeliverQueued}
+		}
 		return &sdk.EngineDeliverResponse{Reason: reasonNotSubmitted}
 	}
 	return &sdk.EngineDeliverResponse{Delivered: true}
@@ -1218,8 +1220,9 @@ func (e *Engine) enterAndConfirm(ctx context.Context, name, text string, since t
 //   - 上一次貼上之後平台已經收下這句（UserPromptSubmit 或對話記錄）：回 delivered＋already，不再貼；
 //     例外：那一輪撞到額度、平台沒說會自己接著做（limitStranded，DEV-102）——恢復後她不會動，照常重貼；
 //   - 還沒收下，但還留在輸入框（找不到輸入框時看整個畫面；長文字被收成「[Pasted text …]」也算）：只補按 Enter，再確認一次；
-//   - 輸入框是空的，但輸入框外面（對話區）看得到這句：多半已經送出、平台的回報還沒到——不貼不按，回 reasonNotSubmitted，
-//     讓核心退避後再查（重貼會變成兩則，最壞只是記成沒送到，看得見）；
+//   - 輸入框是空的，但輸入框外面（對話區）看得到這句：已經送出（她忙或在整理對話時排在輸入框外面等，或平台的回報還沒到）
+//     ——不貼不按，回 delivered＋sdk.DeliverQueued，核心當成送到了、等開始的事件（DEV-182；以前回 enter 讓核心再查，
+//     她忙得久，核心會一直重查、當成按了沒反應）；
 //   - 看不到輸入框、清單裡的平台選單開著（ECL-66）：回 done=false，不補 Enter，由貼上那條路先取消選單；
 //   - 都沒有：回 done=false，照常重貼。
 //
@@ -1249,11 +1252,21 @@ func (e *Engine) recheck(ctx context.Context, name, text string, since time.Time
 	}
 	if !holds {
 		if !force && found && holdsText(outsideBox(screen), text) {
-			return &sdk.EngineDeliverResponse{Reason: reasonNotSubmitted}, true
+			return &sdk.EngineDeliverResponse{Delivered: true, Reason: sdk.DeliverQueued}, true
 		}
 		return nil, false
 	}
 	return e.enterAndConfirm(ctx, name, text, since, found), true
+}
+
+// queuedOutsideBox：按了送出之後，看得到輸入框、框是空的、這句在輸入框外面（對話區）——送出去了，排著等她（DEV-182）。
+func (e *Engine) queuedOutsideBox(name, text string) bool {
+	screen, err := e.d.Tmux.Capture(name)
+	if err != nil {
+		return false
+	}
+	holds, found := boxHolds(screen, text)
+	return found && !holds && holdsText(outsideBox(screen), text)
 }
 
 // probeText 是拿來比對的一小段：第一個非空白行的前 n 個字（長的會在畫面上折行，不比整段）。
@@ -1272,17 +1285,9 @@ func probeText(text string, n int) string {
 
 // safeLeading：Claude 的輸入框把開頭的 `/` 當斜線指令（`/model`、`/permissions`、`/export` 都會直接執行，不經工具權限與
 // check hook）、`!` 當跑終端機指令（只傳照片時看板送的是 `![檔名](/share/…)`）、`#` 當寫進記憶檔；送出前還會去掉開頭的空白，
-// 所以補空白擋不住（ECL-32，2.1.355 實測）。改成：拿掉開頭的空白與換行（含全形空白、BOM），第一個字是 `/`、`!`、`#` 就換成
+// 所以補空白擋不住（ECL-32，2.1.355 實測）。改成：拿掉開頭的空白與換行（含全形空白、BOM、零寬字），第一個字是 `/`、`!`、`#` 就換成
 // 全形 `／`、`！`、`＃`。聊天、回答這類「人或秘書的文字」都過這裡（sendText），核心自己要下的平台指令（Command）不過。
-func safeLeading(text string) string {
-	text = strings.TrimLeftFunc(text, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' || r == '\u200B' })
-	for _, p := range [][2]string{{"/", "／"}, {"!", "！"}, {"#", "＃"}} {
-		if rest, ok := strings.CutPrefix(text, p[0]); ok {
-			return p[1] + rest
-		}
-	}
-	return text
-}
+func safeLeading(text string) string { return sdk.SafeLeading(text) } // 規則放在 sdk，核心比對對話紀錄用 sdk.TypedKey 換回來
 
 // sendText 是要貼進 tmux 的人或秘書的文字（ECL-4）：一律 cleanPaste、safeLeading（開頭的 /、!、# 換全形，ECL-32）；鎖上的對話（有名單檔，或家已經鎖上）再把 `@` 換成全形 `＠`
 // ——輸入框的 `@路徑` 會讓平台直接把檔案內容讀進對話，不經過工具與 check hook（ECL-72）。沒鎖的家不動。

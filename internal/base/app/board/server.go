@@ -172,7 +172,7 @@ func (m *Module) serveAPI(w http.ResponseWriter, r *http.Request) {
 		writeStatusError(w, http.StatusRequestEntityTooLarge, &sdk.Error{Code: sdk.ErrorCodeInvalid, Message: "請求太大"})
 		return
 	}
-	// 同一個物件裡有重複的 key（含大小寫不同：Go 的 JSON 解碼器當成同一個欄位、取最後一個）一律 400：
+	// 最上層（與看板會讀的 record）有重複的 key（含大小寫不同：Go 的 JSON 解碼器當成同一個欄位、取最後一個）一律 400：
 	// 看板的檢查跟核心看到的內容才不會不一樣（例：{"command":"model","Command":"clear"}）。
 	if duplicateJSONKeys(body) {
 		writeStatusError(w, http.StatusBadRequest, &sdk.Error{Code: sdk.ErrorCodeInvalid, Message: "JSON 裡有重複的欄位"})
@@ -377,60 +377,52 @@ func forceIdentity(service, method string, body []byte) ([]byte, *sdk.Error) {
 	return out, nil
 }
 
-// duplicateJSONKeys：body 裡任何一層的物件有重複的 key（大小寫不同也算，照 Go 的 JSON 解碼器的認法）。解不開回 false
-// （交給後面的檢查回錯）。
+// duplicateJSONKeys：body 最上層的物件有重複的 key（大小寫不同也算，照 Go 的 JSON 解碼器的認法）；看板自己會讀的巢狀物件
+// （`record`：vault.put 看它的 kind、id 判斷能不能轉）也查它那一層。更深的自由內容（紀錄的欄位、資料的內容）不查：
+// 那是使用者的資料，大小寫不同的兩個鍵可以同時存在，看板也不拿它判斷（WEB-203）。解不開回 false（交給後面的檢查回錯）。
 func duplicateJSONKeys(body []byte) bool {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	type frame struct {
-		obj  bool
-		seen map[string]bool
-		key  bool // 物件裡下一個 token 是 key
+	if topLevelDuplicate(body) {
+		return true
 	}
-	var stack []*frame
-	for {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(body, &obj) != nil {
+		return false
+	}
+	for k, v := range obj {
+		if strings.EqualFold(k, "record") && topLevelDuplicate(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// topLevelDuplicate：raw 是物件、而且它這一層（不看裡面的值）有重複的 key（大小寫不同也算）。
+func topLevelDuplicate(raw []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return false
+	}
+	seen := map[string]bool{}
+	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
 			return false
 		}
-		var top *frame
-		if len(stack) > 0 {
-			top = stack[len(stack)-1]
-		}
-		if top != nil && top.obj && top.key {
-			if k, ok := tok.(string); ok {
-				fold := strings.ToLower(strings.ToUpper(k))
-				if top.seen[fold] {
-					return true
-				}
-				top.seen[fold] = true
-				top.key = false
-				continue
-			}
-		}
-		switch tok {
-		case json.Delim('{'):
-			stack = append(stack, &frame{obj: true, seen: map[string]bool{}, key: true})
-			continue
-		case json.Delim('['):
-			stack = append(stack, &frame{})
-			continue
-		case json.Delim('}'), json.Delim(']'):
-			stack = stack[:len(stack)-1]
-			if len(stack) == 0 {
-				return false
-			}
-			if p := stack[len(stack)-1]; p.obj {
-				p.key = true
-			}
-			continue
-		}
-		if top == nil {
+		k, ok := tok.(string)
+		if !ok {
 			return false
 		}
-		if top.obj {
-			top.key = true // 值讀完，下一個是 key
+		fold := strings.ToLower(strings.ToUpper(k))
+		if seen[fold] {
+			return true
+		}
+		seen[fold] = true
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return false
 		}
 	}
+	return false
 }
 
 // dropFold 刪掉大小寫不同但 Go 的 JSON 解碼器會當成同一個欄位的 key。

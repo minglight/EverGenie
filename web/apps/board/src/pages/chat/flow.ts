@@ -189,7 +189,7 @@ const CORE_FRAME_RE =
 const ASIDE_FITS = 14;
 
 /** 圖片在一小排只寫「（圖片）」，點開才看圖。 */
-const MD_IMAGE_RE = /!\[[^\]]*\]\([^)]*\)/g;
+const MD_IMAGE_RE = /[!！]\[[^\]]*\]\([^)]*\)/g; // 全形「！」：送給秘書時開頭換的（ECL-32）
 
 function asideText(who: string | null, body: string): { label: string; detail?: string } {
   const trimmed = body.trim();

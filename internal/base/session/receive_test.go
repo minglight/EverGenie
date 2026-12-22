@@ -357,7 +357,7 @@ func TestDeliverDialogWaitsForAnswer(t *testing.T) {
 }
 
 // 暫時的錯誤（paste／capture）：退避重試，不會馬上重貼；試多久都留在排隊、不記失敗、不發提醒；每次的原因寫進歷程。
-// enter（按了送出沒看到她收下）有上限，見 TestDeliverEnterGivesUpAfterLimit。
+// enter（按了送出沒看到她收下）重試累計滿 StuckAfter 才放棄，見 TestDeliverEnterRetriesThenGivesUpAfterStuckAfter。
 func TestDeliverTransientErrorsBackOff(t *testing.T) {
 	for _, reason := range []string{"paste", "capture"} {
 		t.Run(reason, func(t *testing.T) {
@@ -490,35 +490,49 @@ func TestPasteRetryLogIsThrottled(t *testing.T) {
 	}
 }
 
-// 引擎說「按了送出、沒看到她收下」（enter）：字可能已經送出去了（開頭是 / 的被平台當成指令執行），重貼到 PasteEnterLimit 次
-// 就記送不了、不再貼（SES-82）。中間貼進去一次就重新算。
-func TestDeliverEnterGivesUpAfterLimit(t *testing.T) {
+// 引擎說「按了送出、沒看到她收下」（enter）：照 SES-51 退避重試，不設次數上限；重試累計滿 StuckAfter 才記送不了、不再貼（SES-82）。
+// 中間貼進去一次就重新算；她忙、派送器沒在貼的時間不算。
+func TestDeliverEnterRetriesThenGivesUpAfterStuckAfter(t *testing.T) {
 	f := dispatchSetup(t)
 	var logs bytes.Buffer
 	f.m.log = slog.New(slog.NewTextHandler(&logs, nil))
 	f.e.Configure(fake.Behavior{Delivered: false, Reason: "enter"})
-	e := f.send(t, ownerChat("/model sonnet"))
-	for i := 0; i < 40; i++ {
+	e := f.send(t, ownerChat("在嗎"))
+	start := f.h.Clock.Now()
+	for f.h.Clock.Now().Before(start.Add(StuckAfter / 2)) {
 		f.h.Clock.Advance(PasteRetryMax)
 		f.tick()
 	}
-	if n := len(f.deliveries()); n != PasteEnterLimit {
-		t.Fatalf("enter 最多貼 %d 次，貼了 %d 次", PasteEnterLimit, n)
+	if n := len(f.deliveries()); n < 10 {
+		t.Fatalf("按了沒反應要照退避一直重試：%d 次", n)
+	}
+	f.want(t, e.ID, sdk.LifecycleQueued)
+	for i := 0; i < 80 && f.get(t, e.ID).Lifecycle != sdk.LifecycleFailed; i++ {
+		f.h.Clock.Advance(PasteRetryMax)
+		f.tick()
 	}
 	got := f.get(t, e.ID)
 	if got.Lifecycle != sdk.LifecycleFailed || got.Reason != PasteEnterGiveUpReason {
-		t.Fatalf("到上限要記送不了：%s %q", got.Lifecycle, got.Reason)
+		t.Fatalf("重試滿 10 分鐘要記送不了：%s %q", got.Lifecycle, got.Reason)
 	}
-	// 主人送的看板上直接顯示「送不了」與原因（秘書寄的另有回音，echo.go）。
+	if waited := f.h.Clock.Now().Sub(start); waited < StuckAfter {
+		t.Fatalf("不到 10 分鐘就放棄：%s", waited)
+	}
+	n := len(f.deliveries())
+	f.h.Clock.Advance(StuckAfter)
+	f.tick()
+	if len(f.deliveries()) != n {
+		t.Fatal("記送不了之後不再貼")
+	}
 	if !strings.Contains(logs.String(), "不再重貼") {
 		t.Fatalf("要記 log：%s", logs.String())
 	}
 
-	// 中間有一次貼進去：下一則重新算。
+	// 中間有一次貼進去：清掉累計。
 	f2 := dispatchSetup(t)
 	f2.e.Configure(fake.Behavior{Delivered: false, Reason: "enter"})
 	e2 := f2.send(t, ownerChat("在嗎"))
-	for len(f2.deliveries()) < PasteEnterLimit-1 {
+	for i := 0; i < 5; i++ {
 		f2.h.Clock.Advance(PasteRetryMax)
 		f2.tick()
 	}
@@ -527,9 +541,34 @@ func TestDeliverEnterGivesUpAfterLimit(t *testing.T) {
 	f2.tick()
 	f2.want(t, e2.ID, sdk.LifecycleNotified)
 	f2.m.recvMu.Lock()
-	left := f2.m.enterFails[e2.ID]
+	_, left := f2.m.enterWait[e2.ID]
 	f2.m.recvMu.Unlock()
-	if left != 0 {
-		t.Fatalf("貼進去了要清掉次數：%d", left)
+	if left {
+		t.Fatal("貼進去了要清掉累計")
+	}
+}
+
+// 她忙或在整理、句子排在輸入框外面等：引擎回送到了（sdk.DeliverQueued），核心當成已送出、等開始事件，不重貼、不記送不了；
+// 她處理到時照常記收到（不會被當成主人自己打的）（SES-82）。
+func TestDeliverQueuedOutsideBoxWaitsForStart(t *testing.T) {
+	f := dispatchSetup(t)
+	f.event(t, sdk.EngineEvent{Type: sdk.EngineEventTypeTurnStarted, Source: sdk.InputSourceTyped, Input: "手上的事"}) // 她在忙
+	f.e.Configure(fake.Behavior{Delivered: true, Reason: sdk.DeliverQueued})
+	e := f.send(t, ownerChat("等你忙完看一下"))
+	f.tick()
+	f.want(t, e.ID, sdk.LifecycleNotified)
+	for i := 0; i < 30; i++ { // 5 分鐘：她一直忙
+		f.h.Clock.Advance(PasteRetryMax)
+		f.tick()
+	}
+	f.want(t, e.ID, sdk.LifecycleNotified)
+	if n := len(f.deliveries()); n != 1 {
+		t.Fatalf("排著等的不重貼：%d 次", n)
+	}
+	f.event(t, sdk.EngineEvent{Type: sdk.EngineEventTypeTurnEnded})
+	f.typed(t, "等你忙完看一下")
+	got := f.get(t, e.ID)
+	if got.Lifecycle != sdk.LifecycleReceived {
+		t.Fatalf("她處理到時記收到：%s %q", got.Lifecycle, got.Reason)
 	}
 }

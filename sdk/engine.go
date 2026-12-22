@@ -140,12 +140,16 @@ type EngineDeliverRequest struct {
 
 type EngineDeliverResponse struct {
 	Delivered bool   `json:"delivered"`
-	Reason    string `json:"reason,omitempty"` // delivered=false 時：busy、waiting、stopped…；delivered=true 時可以是 DeliverAlready
+	Reason    string `json:"reason,omitempty"` // delivered=false 時：busy、waiting、stopped…；delivered=true 時可以是 DeliverAlready、DeliverQueued
 }
 
 // DeliverAlready：同一個 envelope_id 再送一次是「重查」（REQ-384、ENG-13）：引擎先看上一次的到了沒，
 // 已經在對話裡就回 delivered=true、reason=already，不再貼一次。
 const DeliverAlready = "already"
+
+// DeliverQueued：按了送出，輸入框空了、句子排在輸入框外面等她（她忙或在整理對話時平台先收著）。核心當成送到了、等開始的事件，
+// 不重貼（DEV-182；沒開始照 SES-77 的期限處理）。
+const DeliverQueued = "queued"
 
 type EngineTranscriptRequest struct {
 	Session   string `json:"session,omitempty"`

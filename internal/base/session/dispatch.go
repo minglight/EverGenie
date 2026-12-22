@@ -134,28 +134,34 @@ func (m *Module) pasteRetry(ctx context.Context, e *sdk.Envelope, why string) er
 	return nil
 }
 
-// PasteEnterLimit：同一則話引擎說「按了送出、沒看到她收下」（enter）幾次就不再重貼、記送不了（SES-82）。那幾次字可能
-// 都已經送出去了（開頭是 / 的被平台當成指令執行，不會有開始的事件），無限重貼會一直重複、卡住後面的話，換了新對話還會再送。
-// 其他原因（貼不進去、看不到畫面、叫引擎失敗）字沒送出去，照舊退避重試。
-const PasteEnterLimit = 3
+// PasteEnterGiveUpReason：同一則話引擎一直說「按了送出、沒看到她收下」（enter），重試累計滿 StuckAfter 就記送不了、不再貼（SES-82）。
+// 她忙或在整理、句子排在輸入框外面等，引擎回的是送到了（sdk.DeliverQueued），不走這裡；這裡只剩「按了真的沒反應」，
+// 照 SES-51 退避重試，只用時間保底，不設次數上限。
+const PasteEnterGiveUpReason = "按了送出 10 分鐘都沒看到她收下，不再重貼"
 
-// PasteEnterGiveUpReason 是重貼到上限時記在歷程的原因。
-const PasteEnterGiveUpReason = "按了 3 次送出都沒看到她收下，不再重貼（字可能已經送出去了）"
+// enterGap：兩次 enter 之間最多算這麼久（她忙、對話重開這類派送器沒在貼的時間不算進 StuckAfter）。
+const enterGap = 2 * PasteRetryMax
 
-// enterGaveUp 記一次 enter，到上限回 true（recvMu）。
+// enterGaveUp 記一次 enter，重試累計滿 StuckAfter 回 true（recvMu）。累計的是兩次 enter 之間的時間，每段最多 enterGap。
 func (m *Module) enterGaveUp(id string) bool {
 	m.recvMu.Lock()
 	defer m.recvMu.Unlock()
-	if m.enterFails == nil {
-		m.enterFails = map[string]int{}
+	if m.enterWait == nil {
+		m.enterWait = map[string]enterClock{}
 	}
-	m.enterFails[id]++
-	if m.enterFails[id] >= PasteEnterLimit {
-		delete(m.enterFails, id)
+	now := m.d.Clock.Now()
+	c, seen := m.enterWait[id]
+	if seen {
+		c.waited += min(now.Sub(c.last), enterGap)
+	}
+	c.last = now
+	if c.waited >= StuckAfter {
+		delete(m.enterWait, id)
 		delete(m.tries, id)
 		delete(m.retryAt, id)
 		return true
 	}
+	m.enterWait[id] = c
 	return false
 }
 
@@ -427,7 +433,7 @@ func (m *Module) deliver(ctx context.Context, d delivery) {
 		delete(m.dialogAt, d.e.To)
 		tried := m.tries[d.e.ID]
 		delete(m.tries, d.e.ID) // 貼進去了：之後再回到排隊（對話結束、額度）不是「正在重試」
-		delete(m.enterFails, d.e.ID)
+		delete(m.enterWait, d.e.ID)
 		delete(m.retryAt, d.e.ID)
 		m.recvMu.Unlock()
 		if tried > PasteLogFirst && m.log != nil {
@@ -473,12 +479,12 @@ func (m *Module) deliver(ctx context.Context, d delivery) {
 		m.dispatchMu.Lock()
 		current, readErr := m.d.Bus.Get(ctx, d.e.ID)
 		if readErr == nil && current.Lifecycle == sdk.LifecycleNotified && deliverErr == nil && !late && reason == "enter" && m.enterGaveUp(current.ID) {
-			// 按了送出好幾次都沒看到她收下：字可能每次都送出去了（被平台當成指令執行），不再重貼（SES-82）。
+			// 按了送出、重試了 10 分鐘都沒看到她收下：不再重貼（SES-82）。
 			if err := m.finish(ctx, current, sdk.LifecycleFailed, PasteEnterGiveUpReason, "", false); err != nil {
 				m.warn("記錄送不了失敗", err)
 			}
 			if m.log != nil {
-				m.log.Warn("按了送出幾次都沒看到她收下，不再重貼", "session", current.To, "id", current.ID, "tries", PasteEnterLimit)
+				m.log.Warn("按了送出 10 分鐘都沒看到她收下，不再重貼", "session", current.To, "id", current.ID)
 			}
 			m.dispatchMu.Unlock()
 			return

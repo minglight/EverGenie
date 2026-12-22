@@ -254,7 +254,7 @@ func (m *Module) giveUp(ctx context.Context, e *sdk.Envelope, reason string) {
 // answeredInChat：對話記錄裡，這句（看開頭）最後一次出現之後、下一句使用者的話之前，她有沒有說話；有就回她最後那句。
 // 讀不到對話記錄算沒有。
 func (m *Module) answeredInChat(ctx context.Context, name, body string) (last string, answered bool) {
-	probe := firstLine(body, 40)
+	probe := firstLine(sdk.TypedKey(body), 40) // 對話紀錄裡的字送出前改寫過，兩邊都過 sdk.TypedKey（SES-82）
 	if probe == "" {
 		return "", false
 	}
@@ -264,7 +264,7 @@ func (m *Module) answeredInChat(ctx context.Context, name, body string) (last st
 	}
 	at := -1
 	for i, msg := range msgs {
-		if msg.Kind == sdk.ChatKindUser && strings.Contains(msg.Text, probe) {
+		if msg.Kind == sdk.ChatKindUser && strings.Contains(sdk.TypedKey(msg.Text), probe) {
 			at = i
 		}
 	}

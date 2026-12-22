@@ -22,4 +22,13 @@ describe("splitAttachments", () => {
     const external = "![x](https://example.com/x.png)";
     expect(splitAttachments(external)).toEqual({ text: external, attachments: [] });
   });
+
+  // 送給秘書時訊息開頭的 ! 換成全形（ECL-32）：對話紀錄裡只傳照片的那則第一行是「！[…](/share/…)」，照樣是附件、換回 ! 給 Markdown 畫縮圖。
+  test("對話紀錄裡開頭換成全形的「！[」也是附件", () => {
+    expect(splitAttachments("！[a.png](/share/a.png)\n![b.png](/share/b.png)")).toEqual({
+      text: "",
+      attachments: ["![a.png](/share/a.png)", "![b.png](/share/b.png)"],
+    });
+    expect(splitAttachments("看這個 ！[a](/share/a.png)").attachments).toEqual([]);
+  });
 });

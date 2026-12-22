@@ -17,9 +17,12 @@ type Call struct {
 }
 type Behavior struct {
 	// Delivered：Deliver 回 delivered=true＝平台已經收下這句（ENG-13；假引擎記進對話後馬上回，不模擬確認的等待）。
-	// false 時回 Reason（paste／capture／enter／dialog／gone…），核心照它退避再試。
+	// false 時回 Reason（paste／capture／enter／dialog／gone…），核心照它退避再試；true 時照樣帶 Reason（例 sdk.DeliverQueued）。
 	Delivered bool
 	Reason    string
+	// Rewrite：記進對話的字照真的引擎送出前的改寫（sdk.SafeLeading：開頭的 / ! # 換全形；加上鎖上的家把 @ 換全形），
+	// 測核心拿原文比對對話紀錄（SES-82）。
+	Rewrite bool
 	// Recheck：同一個封包 id 再交來（核心重試，ENG-13）時，回 delivered＋sdk.DeliverAlready、不再記一則（模擬「其實已經到了」）；請求帶 Force 就照常再貼。
 	Recheck   bool
 	Events    []sdk.EngineEvent
@@ -290,7 +293,11 @@ func (e *Engine) Deliver(ctx context.Context, r *sdk.EngineDeliverRequest) (*sdk
 		e.seen[r.EnvelopeID] = true
 	}
 	n := len(e.messages[r.Session])
-	e.messages[r.Session] = append(e.messages[r.Session], sdk.ChatMessage{Uuid: fmt.Sprintf("%s-%d", r.Session, n+1), Kind: sdk.ChatKindUser, Text: r.Text})
+	text := r.Text
+	if b.Rewrite {
+		text = strings.ReplaceAll(sdk.SafeLeading(sdk.CleanTyped(text)), "@", "＠")
+	}
+	e.messages[r.Session] = append(e.messages[r.Session], sdk.ChatMessage{Uuid: fmt.Sprintf("%s-%d", r.Session, n+1), Kind: sdk.ChatKindUser, Text: text})
 	for _, msg := range b.Messages {
 		if msg.Uuid == "" {
 			msg.Uuid = fmt.Sprintf("%s-%d", r.Session, len(e.messages[r.Session])+1)
@@ -357,7 +364,7 @@ func (e *Engine) Deliver(ctx context.Context, r *sdk.EngineDeliverRequest) (*sdk
 			return nil, err
 		}
 	}
-	return &sdk.EngineDeliverResponse{Delivered: true}, nil
+	return &sdk.EngineDeliverResponse{Delivered: true, Reason: b.Reason}, nil // Reason 可以是 sdk.DeliverQueued（排在輸入框外等）
 }
 func (e *Engine) Transcript(ctx context.Context, r *sdk.EngineTranscriptRequest, send func(*sdk.EngineTranscriptResponse) error) error {
 	record(e, "Transcript", r)

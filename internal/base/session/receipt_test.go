@@ -479,6 +479,34 @@ func TestReceiptMatchingByBody(t *testing.T) {
 		f.typed(t, "hello are you still there ?")
 		f.want(t, e.ID, sdk.LifecycleReceived)
 	})
+	// 引擎送出前改寫過開頭（/ ! # 換全形、拿掉開頭空白，ECL-32）、鎖上的家整段 @ 換全形：對話紀錄裡的字照樣認得原文（SES-82）。
+	for body, typed := range map[string]string{
+		"/x 是什麼":                 "／x 是什麼",
+		"!x 是什麼":                 "！x 是什麼",
+		"  #x 是什麼":               "＃x 是什麼",
+		"![a.png](/share/b.png)": "！[a.png](/share/b.png)",
+		"寄到 kid@example.org 好嗎":  "寄到 kid＠example.org 好嗎",
+	} {
+		t.Run("送出前改寫過也認得："+typed, func(t *testing.T) {
+			f := dispatchSetup(t)
+			e := f.send(t, ownerChat(body))
+			f.pasteFails(t, e)
+			f.typed(t, typed)
+			f.want(t, e.ID, sdk.LifecycleReceived)
+		})
+	}
+}
+
+// 對話記錄裡找「這句之後她有沒有回話」（answeredInChat）也認得送出前改寫過的字（SES-82）。
+func TestAnsweredInChatMatchesRewrittenText(t *testing.T) {
+	f := dispatchSetup(t)
+	f.e.Configure(fake.Behavior{Delivered: true, Rewrite: true, Messages: []sdk.ChatMessage{{Kind: sdk.ChatKindAssistant, Text: "好了"}}})
+	e := f.send(t, ownerChat("/x 寄到 kid@example.org"))
+	f.tick()
+	f.want(t, e.ID, sdk.LifecycleNotified)
+	if last, ok := f.m.answeredInChat(context.Background(), "code", e.Body); !ok || last != "好了" {
+		t.Fatalf("要認得改寫過的那句：%q %v", last, ok)
+	}
 }
 
 // 主人叫她停下（SES-62）：引擎回報帶 interrupted 的閒著，這一輪的話記中斷「你叫她停下了」，

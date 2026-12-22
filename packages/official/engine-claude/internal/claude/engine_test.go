@@ -1103,7 +1103,7 @@ func TestDeliverConfirmsSubmitBeforeDelivered(t *testing.T) {
 	}
 
 	// 她忙著（插話）：Enter 後那句排到輸入框外面、平台的回報還沒到 → 輸入框清空就算送到；
-	// 核心再交來同一個封包（重查）時，輸入框空、對話區看得到這句 → 不重貼不按，回 enter 讓核心晚點再查。
+	// 核心再交來同一個封包（重查）時，輸入框空、對話區看得到這句 → 不重貼不按，回送到了＋queued（排著等她，DEV-182）。
 	v = newEngEnv(t)
 	v.start("code", nil)
 	v.transcriptFile(t)
@@ -1113,8 +1113,8 @@ func TestDeliverConfirmsSubmitBeforeDelivered(t *testing.T) {
 		t.Fatalf("插話時輸入框清空要算送到：%+v", r)
 	}
 	pastes, keys := count(v, "paste"), count(v, "key")
-	if r, _ := v.e.Deliver(ctx, &sdk.EngineDeliverRequest{Session: "code", Text: "插話：先停一下", EnvelopeID: "E-9"}); r.Delivered || r.Reason != "enter" {
-		t.Fatalf("對話區看得到、回報還沒到：要回 enter、不重貼：%+v", r)
+	if r, _ := v.e.Deliver(ctx, &sdk.EngineDeliverRequest{Session: "code", Text: "插話：先停一下", EnvelopeID: "E-9"}); !r.Delivered || r.Reason != sdk.DeliverQueued {
+		t.Fatalf("對話區看得到、回報還沒到：要回送到了＋queued、不重貼：%+v", r)
 	}
 	if count(v, "paste") != pastes || count(v, "key") != keys {
 		t.Fatalf("對話區看得到這句時重查不能重貼也不能按：paste %d→%d key %d→%d", pastes, count(v, "paste"), keys, count(v, "key"))
@@ -1277,6 +1277,30 @@ func TestPathPutsCoreBinFirst(t *testing.T) {
 		r.Locked = true
 		if _, err := v.e.Start(context.Background(), r); err == nil {
 			t.Errorf("%s：鎖上找不到核心的 evergenie 要不開", name)
+		}
+	}
+}
+
+// 貼上時看不到輸入框（畫面還在重畫）、按了送出之後框是空的、這句排在輸入框外面（她忙或在整理對話，平台的開始事件還沒來）：
+// 回送到了＋queued，核心等開始的事件，不當成按了沒反應（DEV-182）。框外面也看不到這句才回 enter。
+func TestEnterQueuedOutsideBoxCountsAsDelivered(t *testing.T) {
+	for _, echo := range []bool{true, false} {
+		v := newEngEnv(t)
+		v.tmux.setAlive("code", true)
+		v.tmux.setScreen("code", "重畫中…")
+		v.tmux.typing = false // 貼上的字不畫進輸入框（看不到框）
+		v.tmux.onKey = func(name, key string) (string, bool) {
+			if !echo {
+				return withBox("她在整理對話", ""), true
+			}
+			return withBox("她在整理對話\n> 先等我一下", ""), true
+		}
+		r := deliverTo(t, v, "先等我一下")
+		if echo && (!r.Delivered || r.Reason != sdk.DeliverQueued) {
+			t.Fatalf("排在框外面等：要回送到了＋queued：%+v", r)
+		}
+		if !echo && (r.Delivered || r.Reason != reasonNotSubmitted) {
+			t.Fatalf("框外面看不到：照舊回 enter：%+v", r)
 		}
 	}
 }

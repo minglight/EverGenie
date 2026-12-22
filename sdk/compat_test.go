@@ -853,6 +853,7 @@ var publicEnums = map[string]string{
 	"MessageWaitLimited":             string(MessageWaitLimited),
 	"ReceiveWithin":                  ReceiveWithin.String(),
 	"DeliverAlready":                 DeliverAlready,
+	"DeliverQueued":                  DeliverQueued,
 	"SessionEndReasonLoggedOut":      SessionEndReasonLoggedOut,
 	"AnswerNone":                     AnswerNone,
 	"AnswerUnsupported":              AnswerUnsupported,

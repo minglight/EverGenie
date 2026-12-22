@@ -444,13 +444,14 @@ func (m *Module) claimPasted(ctx context.Context, ev EngineEvent) (*sdk.Envelope
 	if err != nil {
 		return nil, err
 	}
-	input := squash(ev.Input)
+	// 引擎送出前會改寫開頭（/ ! # 換全形、拿掉開頭空白）、鎖上的家整段 @ 換全形：兩邊都過 sdk.TypedKey 再比（SES-82）。
+	input := squash(sdk.TypedKey(ev.Input))
 	var match, notified *sdk.Envelope
 	for _, e := range rows {
 		if e.Route != sdk.EnvelopeRouteCore || (e.Lifecycle == sdk.LifecycleQueued && !pastedBefore(e)) {
 			continue
 		}
-		if body := squash(prefix(printable(e.Body), 40)); match == nil && body != "" && strings.Contains(input, body) {
+		if body := squash(prefix(sdk.TypedKey(e.Body), 40)); match == nil && body != "" && strings.Contains(input, body) {
 			match = e
 		}
 		if notified == nil && e.Lifecycle == sdk.LifecycleNotified {

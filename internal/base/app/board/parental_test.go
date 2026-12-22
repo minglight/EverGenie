@@ -302,8 +302,9 @@ func TestParentalLockRejectsHomeBackupCreateAndDownload(t *testing.T) {
 	}
 }
 
-// 看板收到的 JSON 同一個物件裡有重複的 key（含大小寫不同）一律 400、不轉給核心：Go 的 JSON 解碼器鍵名不分大小寫、
-// 重複取最後一個，看板的檢查跟核心看到的會不一樣（DEV-182 第四輪）。所有家都這樣，沒鎖也一樣。
+// 看板收到的 JSON 最上層（與看板會讀的 record）有重複的 key（含大小寫不同）一律 400、不轉給核心：Go 的 JSON 解碼器鍵名不分大小寫、
+// 重複取最後一個，看板的檢查跟核心看到的會不一樣（DEV-182 第四輪）。所有家都這樣，沒鎖也一樣。更深的自由內容（紀錄的欄位、
+// 資料、篩選條件）不查：大小寫不同的兩個鍵是使用者的資料，照常轉給核心（WEB-203）。
 func TestBoardRejectsDuplicateJSONKeys(t *testing.T) {
 	for _, locked := range []bool{true, false} {
 		h, api, _ := parentalEnv(t, locked, "爸爸")
@@ -312,7 +313,7 @@ func TestBoardRejectsDuplicateJSONKeys(t *testing.T) {
 			{"/api/session/command", `{"session":"kid","command":"clear","command":"model","arg":"opus"}`},
 			{"/api/system/backup_sweep", `{"run":true,"Run":false}`},
 			{"/api/web/get_phone", `{"Local":true,"local":true}`},
-			{"/api/notify/list", `{"filter":{"agent":"a","AGENT":"b"}}`},
+			{"/api/vault/put", `{"record":{"kind":"habits.checkin","Kind":"agent","id":"x"}}`},
 		} {
 			if w := post(h, c.path, c.body); w.Code != http.StatusBadRequest {
 				t.Errorf("鎖=%v %s %s：要 400，是 %d %s", locked, c.path, c.body, w.Code, w.Body.String())
@@ -321,14 +322,21 @@ func TestBoardRejectsDuplicateJSONKeys(t *testing.T) {
 		if n := api.count(); n != 0 {
 			t.Fatalf("重複 key 的請求不該轉給核心：%v", api.paths)
 		}
+		// 巢狀的自由內容照常轉。
+		if w := post(h, "/api/notify/list", `{"filter":{"agent":"a","AGENT":"b"}}`); w.Code == http.StatusBadRequest {
+			t.Errorf("鎖=%v 巢狀的鍵不查：%d %s", locked, w.Code, w.Body.String())
+		}
 	}
 	for body, want := range map[string]bool{
 		`{"a":1,"b":{"a":2},"c":[{"a":1},{"a":2}]}`: false,
-		`{"a":1,"A":2}`:            true,
-		`{"x":{"k":1,"\u212a":2}}`: true, // Kelvin 符號照 Go 的解碼器也算 k
-		`[{"a":1,"a":2}]`:          true,
-		`{"s":"a","ſ":1,"S":2}`:    true,
-		`not json`:                 false,
+		`{"a":1,"A":2}`:                             true,
+		`{"k":1,"\u212a":2}`:                        true, // Kelvin 符號照 Go 的解碼器也算 k
+		`{"x":{"k":1,"\u212a":2}}`:                  false,
+		`{"record":{"fields":{"note":1,"Note":2}}}`: false,
+		`{"record":{"id":"a","ID":"b"}}`:            true,
+		`[{"a":1,"a":2}]`:                           false,
+		`{"s":"a","ſ":1,"S":2}`:                     true,
+		`not json`:                                  false,
 	} {
 		if got := duplicateJSONKeys([]byte(body)); got != want {
 			t.Errorf("duplicateJSONKeys(%s) = %v，要 %v", body, got, want)

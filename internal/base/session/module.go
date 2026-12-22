@@ -300,11 +300,10 @@ type Module struct {
 	// dialogAt＝引擎上次說這個 session 的畫面開著確認框的時間。只決定多久再試，不判失敗。
 	recvMu sync.Mutex
 	tries  map[string]int
-	// enterFails＝引擎說「按了送出、沒看到她收下」（enter）幾次：那幾次字可能已經送出去了（例：被平台當成指令執行、
-	// 不會有開始的事件），重貼有上限（PasteEnterLimit，SES-82）。
-	enterFails map[string]int
-	retryAt    map[string]time.Time
-	dialogAt   map[string]time.Time
+	// enterWait＝引擎說「按了送出、沒看到她收下」（enter）的那則重試了多久（SES-82，enterGaveUp）。
+	enterWait map[string]enterClock
+	retryAt   map[string]time.Time
+	dialogAt  map[string]time.Time
 }
 
 func New(d Deps) *Module {
@@ -525,4 +524,10 @@ func (m *Module) SetTrust(levels TrustLevels, recorder DenialRecorder) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.trustLevels, m.denialRecorder = levels, recorder
+}
+
+// enterClock：同一則話 enter 重試的累計時間（waited）與上一次的時間（last）。
+type enterClock struct {
+	last   time.Time
+	waited time.Duration
 }
