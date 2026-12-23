@@ -44,6 +44,7 @@ build:
 	scripts/go-build-bin.sh packages/official/closet bin/evergenie-closet ./cmd/evergenie-closet
 	scripts/go-build-bin.sh packages/official/closet-mine bin/evergenie-closet-mine ./cmd/evergenie-closet-mine
 	scripts/go-build-bin.sh packages/official/admin bin/evergenie-admin ./cmd/evergenie-admin
+	scripts/go-build-bin.sh packages/official/admin bin/evergenie-ship ./cmd/evergenie-ship
 
 vet:
 	go vet -p $(EVERGENIE_CPU) ./...

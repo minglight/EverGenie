@@ -1,0 +1,829 @@
+package ship
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/minglight/evergenie/sdk"
+)
+
+// Ship 是上線程式：一次只推進一件的一步。
+type Ship struct {
+	Cfg    *Config
+	Store  Store
+	Homes  Homes
+	Asker  Asker
+	Notify Notifier
+	Tasks  TaskSource
+	Owner  OwnerCheck
+	Now    func() time.Time
+	Log    io.Writer
+
+	jobs  jobs
+	fails int // 連續幾次因為環境問題（連不上、寫不進去）沒走成
+}
+
+// New 用正式的零件組一支；self 是這支執行檔的位置（引擎放在它旁邊）。
+func New(cfg *Config, self string, log io.Writer) *Ship {
+	s := &Ship{Cfg: cfg, Store: Store{cfg.Root()}, Now: time.Now, Log: log, Owner: noProof{}, Tasks: liveTasks{cfg}, Notify: liveNotify{cfg}}
+	s.Homes = liveHomes{cfg, time.Now}
+	bin := cfg.Review.EngineBin
+	if bin == "" {
+		bin = defaultEngine(self)
+	}
+	s.Asker = engineAsker{bin: bin, dir: filepath.Join(s.Store.Root, "work", "ask")}
+	s.jobs = jobs{dir: s.logs(), poll: time.Second}
+	return s
+}
+
+const (
+	probeEvery  = time.Minute
+	badLimit    = 3 // 連續幾次不健康才算壞：重開後頭一兩次可能還在暖機
+	lostLimit   = 5
+	failLimit   = 10
+	roundLimit  = 2 // 同一張單退過這麼多次，再交就要主人看
+	rollBuffer  = 15 * time.Minute
+	loopEvery   = 5 * time.Second
+	afterErrors = 30 * time.Second
+)
+
+func (s *Ship) logs() string    { return filepath.Join(s.Store.Root, "logs") }
+func (s *Ship) checkout() repo  { return repo{s.Cfg.Checkout} }
+func (s *Ship) toolDir() string { return filepath.Join(s.Store.Root, "work", "tools") }
+
+func (s *Ship) logf(format string, args ...any) {
+	if s.Log != nil {
+		fmt.Fprintf(s.Log, "%s %s\n", s.Now().In(s.Cfg.loc).Format("2006-01-02 15:04:05"), tilde(fmt.Sprintf(format, args...)))
+	}
+}
+
+// Serve 是常駐迴圈；同一個進度資料夾只會有一支在跑。
+func (s *Ship) Serve(ctx context.Context) error {
+	unlock, err := s.Store.lock("serve.lock", false)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	s.logf("上線程式開始，模式 %s", s.Cfg.Mode)
+	pruned := ""
+	for {
+		if day := s.Now().Format("2006-01-02"); day != pruned {
+			pruned = day
+			s.prune()
+		}
+		busy, err := s.Step(ctx)
+		if ctx.Err() != nil {
+			s.logf("上線程式停下；做到一半的下次接著做")
+			return nil
+		}
+		wait := time.Duration(0)
+		if err != nil {
+			wait = afterErrors
+			s.trouble(ctx, err)
+		} else {
+			s.fails = 0
+			if !busy {
+				wait = loopEvery
+			}
+		}
+		if m := s.Store.Memo(); s.Now().Sub(m.Beat) > time.Minute {
+			m.Beat = s.Now()
+			_ = s.Store.SaveMemo(m)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+	}
+}
+
+const keepLogs = 30 * 24 * time.Hour
+
+// prune 清掉一個月前的輸出（一次完整檢查的輸出有好幾 MB）；隊伍的紀錄檔很小，一直留著。
+func (s *Ship) prune() {
+	files, _ := filepath.Glob(filepath.Join(s.logs(), "[0-9]*"))
+	for _, f := range files {
+		if info, err := os.Stat(f); err == nil && s.Now().Sub(info.ModTime()) > keepLogs {
+			_ = os.RemoveAll(f)
+		}
+	}
+}
+
+// trouble 是環境的問題（連不上正本、寫不進硬碟）：先重試，一直不好才停下來找人。
+func (s *Ship) trouble(ctx context.Context, err error) {
+	s.logf("這一步沒走成，等一下再試：%v", err)
+	if s.fails++; s.fails == failLimit {
+		s.stop(ctx, nil, "一直走不下去："+err.Error())
+	}
+}
+
+// Step 推進一步；busy＝還有事可以馬上接著做。
+func (s *Ship) Step(ctx context.Context) (busy bool, err error) {
+	defer s.flush(ctx) // 這一步要說的、之前沒送到的，存好狀態之後一起送
+	pause := s.Store.Paused()
+	if pause != nil && pause.Kind == pauseStuck {
+		return false, nil
+	}
+	items, err := s.Store.List()
+	if err != nil {
+		return false, err
+	}
+	if done, err := s.requests(ctx, items); done || err != nil {
+		return true, err
+	}
+	var active, next *Item
+	for _, it := range items {
+		switch {
+		case it.State.final():
+		case it.State == StateWaiting:
+			if moved, err := s.askedOwner(ctx, it); moved || err != nil {
+				return true, err
+			}
+		case it.State != StateQueued:
+			if active == nil || (it.State.shipped() && !active.State.shipped()) { // 已經動到家的先做完，後來才點頭的紅級不能插隊
+				active = it
+			}
+		case next == nil || (it.Kind == KindUndo && next.Kind != KindUndo): // 要退的先做
+			next = it
+		}
+	}
+	if active == nil {
+		if pause != nil {
+			return false, nil // 暫停：只排隊
+		}
+		if s.publishDue(s.Now()) {
+			return true, s.weekly(ctx)
+		}
+		if next == nil {
+			return false, nil
+		}
+		return true, s.enter(next, StateMerging, "")
+	}
+	if pause != nil && active.State != StateDeploy && active.State != StateSoak && active.State != StateRolling { // 已經上去的還是要看著、壞了還是要退
+		return false, s.waiting(active, "暫停中")
+	}
+	switch active.State {
+	case StateMerging:
+		return true, s.merging(ctx, active)
+	case StateChecking:
+		return true, s.checking(ctx, active)
+	case StateGraded:
+		return s.graded(ctx, active)
+	case StateLanding:
+		return true, s.landing(ctx, active)
+	case StateDeploy:
+		return s.deploying(ctx, active, pause != nil)
+	case StateSoak:
+		return s.soaking(ctx, active, pause != nil)
+	case StateRolling:
+		return s.rolling(ctx, active)
+	}
+	return false, fmt.Errorf("第 %d 件的狀態「%s」不認得", active.ID, active.State)
+}
+
+// enter 換到下一步並存檔。
+func (s *Ship) enter(it *Item, to State, note string) error {
+	now := s.Now()
+	it.State, it.Since, it.Note, it.Waited = to, now, note, ""
+	it.History = append(it.History, Step{At: now, State: to, Note: note})
+	s.logf("%s：%s %s", it.title(), stateWords[to], note)
+	return s.Store.Save(it)
+}
+
+// waiting 記下在等什麼（給 status 看），沒變就不寫。
+func (s *Ship) waiting(it *Item, why string) error {
+	if it.Waited == why {
+		return nil
+	}
+	it.Waited = why
+	return s.Store.Save(it)
+}
+
+// giveBack 退給交件的人：改好再交是新的一件。
+func (s *Ship) giveBack(ctx context.Context, it *Item, why string) error {
+	body := why
+	if it.Kind == KindChange {
+		body += fmt.Sprintf("\n分支 %s 修好後再交一次。完整輸出在 %s/%04d-*。", it.Branch, tilde(s.logs()), it.ID)
+	}
+	s.post(Message{Key: fmt.Sprintf("ship-%d-returned", it.ID), ToAgent: true, Task: it.Task, Title: it.title() + "退回，沒有上線", Body: body})
+	return s.enter(it, StateReturned, why)
+}
+
+// stop 停下整個隊伍等人處理；it 停在原來那一步，resume 之後從那裡接著做。
+func (s *Ship) stop(ctx context.Context, it *Item, why string) {
+	p := Pause{Kind: pauseStuck, Reason: tilde(why), At: s.Now()}
+	title := "自動上線停下來了，要看一下"
+	if it != nil {
+		p.Item = it.ID
+		title += "：" + it.title()
+	}
+	s.post(Message{Key: fmt.Sprintf("ship-stuck-%d-%d", p.Item, s.Now().UnixNano()), Kind: sdk.CategoryApprove, Urgent: true, Title: title, Body: p.Reason,
+		Todo: "請秘書照維運手冊「上線程式」處理，處理好再叫它繼續（evergenie-ship resume）", Options: []string{optSeen}})
+	if it != nil {
+		it.Waited = "停下來等人處理：" + p.Reason
+		if err := s.Store.Save(it); err != nil { // 原因一樣也要存：這一步剛查到的（換到哪、斷在哪）不能掉
+			s.logf("記不下停在哪：%v", err)
+		}
+	}
+	if err := s.Store.SetPause(p); err != nil {
+		s.logf("寫不了停下來的記號：%v", err)
+	}
+	s.fails = 0
+	s.logf("停下來：%s", why)
+	s.flush(ctx)
+}
+
+// ---- 合併 ----
+
+func (s *Ship) merging(ctx context.Context, it *Item) error {
+	r := s.checkout()
+	live, err := r.live(ctx)
+	if err != nil {
+		return err
+	}
+	it.Base, it.Merge, it.SameTree, it.Scanned, it.Checked, it.Reviews = live, "", false, false, false, nil
+	it.Grade, it.Reasons = "", nil
+	if it.Kind == KindUndo {
+		return s.mergeUndo(ctx, it)
+	}
+	ref := fmt.Sprintf("refs/ship/%d", it.ID)
+	if _, err := r.run(ctx, "fetch", "-q", "--no-tags", it.Repo, "+refs/heads/"+it.Branch+":"+ref); err != nil {
+		return s.giveBack(ctx, it, "抓不到交件的分支："+err.Error())
+	}
+	if ok, err := r.ancestor(ctx, it.SHA, ref); err != nil || !ok {
+		return s.giveBack(ctx, it, "分支在交件之後改寫過，找不到交件時的 commit "+short(it.SHA))
+	}
+	if ok, err := r.ancestor(ctx, it.SHA, live); err != nil {
+		return err
+	} else if ok {
+		return s.giveBack(ctx, it, "這個 commit 已經在正本裡了，沒有東西要上")
+	}
+	if err := r.clean(ctx, live); err != nil {
+		return err
+	}
+	message := fmt.Sprintf("%s %s\n\nShip-Item: %d", it.Task, it.Summary, it.ID)
+	_, merr := r.run(ctx, "merge", "--no-ff", "--no-commit", it.SHA)
+	conflicts, err := r.zlines(ctx, "diff", "-z", "--name-only", "--diff-filter=U")
+	if err != nil {
+		return err
+	}
+	var real []string
+	for _, p := range conflicts {
+		if !strings.HasPrefix(p, distDir) {
+			real = append(real, p)
+		}
+	}
+	switch {
+	case len(real) > 0:
+		return s.giveBack(ctx, it, "跟現在的正本衝突，請先合併 live 的 main 再交："+strings.Join(real, "、"))
+	case merr != nil && len(conflicts) == 0:
+		return s.giveBack(ctx, it, "合併不了："+merr.Error())
+	}
+	rebuild := len(conflicts) > 0
+	if !rebuild { // 兩邊都改了前端：檔案沒衝突，打包結果也不會對
+		if rebuild, err = bothTouchedWeb(ctx, r, live, it.SHA); err != nil {
+			return err
+		}
+	}
+	if rebuild {
+		if why, err := s.rebuildDist(ctx, it, live); err != nil || why != "" {
+			if why != "" {
+				return s.giveBack(ctx, it, why)
+			}
+			return err
+		}
+	}
+	if _, err := r.run(ctx, "commit", "-q", "--no-verify", "-m", message); err != nil {
+		return err
+	}
+	if it.Merge, err = r.rev(ctx, "HEAD"); err != nil {
+		return err
+	}
+	return s.enter(it, StateChecking, "")
+}
+
+var webRE = regexp.MustCompile(`^web/|^packages/.*/pages/|^` + regexp.QuoteMeta(distDir))
+
+func bothTouchedWeb(ctx context.Context, r repo, live, sha string) (bool, error) {
+	base, err := r.run(ctx, "merge-base", live, sha)
+	if err != nil {
+		return false, err
+	}
+	for _, side := range []string{live, sha} {
+		files, err := changes(ctx, r, base, side)
+		if err != nil {
+			return false, err
+		}
+		touched := false
+		for _, c := range files {
+			touched = touched || webRE.MatchString(c.Path) || webRE.MatchString(c.From)
+		}
+		if !touched {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// rebuildDist：看板打包結果衝突（或兩邊都改了前端）時重新打包，不手動挑。why 不空＝退件。
+func (s *Ship) rebuildDist(ctx context.Context, it *Item, live string) (why string, err error) {
+	r := s.checkout()
+	if _, err := r.run(ctx, "checkout", "-q", "--force", live, "--", distDir); err != nil {
+		return "", err
+	}
+	name := fmt.Sprintf("%04d-dist-%s", it.ID, short(live))
+	s.jobs.forget(name) // 合併每次都從頭來，不接著等
+	rc, err := s.jobs.run(ctx, Job{Name: name, Dir: r.dir, Argv: []string{"make", "web"}, Max: 30 * time.Minute, Kill: true})
+	if ctx.Err() != nil {
+		s.jobs.kill(name)
+		return "", ctx.Err()
+	}
+	if err != nil || rc != 0 {
+		return "合併後看板打包不起來：\n" + tail(s.jobs.log(name), 12), nil
+	}
+	_, err = r.run(ctx, "add", "-A", "--", distDir)
+	return "", err
+}
+
+func (s *Ship) mergeUndo(ctx context.Context, it *Item) error {
+	r := s.checkout()
+	victim, err := s.Store.Get(it.Undo)
+	if err != nil {
+		return err
+	}
+	if ok, err := r.ancestor(ctx, victim.Merge, it.Base); err != nil {
+		return err
+	} else if !ok || victim.State != StateDone {
+		return s.giveBack(ctx, it, fmt.Sprintf("第 %d 件不在現在的正本裡，沒有東西要退", it.Undo))
+	}
+	if err := r.clean(ctx, it.Base); err != nil {
+		return err
+	}
+	rev, err := r.revert(ctx, victim.Merge, fmt.Sprintf("退掉第 %d 件：%s\n\n%s\n\nThis reverts commit %s.\nShip-Item: %d", victim.ID, victim.Summary, it.Summary, victim.Merge, it.ID))
+	if err != nil {
+		_ = r.clean(ctx, it.Base)
+		return s.giveBack(ctx, it, "後來的改動跟這一件纏在一起，退不乾淨，要人手改："+err.Error())
+	}
+	it.Merge, it.SameTree = rev, r.sameTree(ctx, rev, victim.Base)
+	return s.enter(it, StateChecking, "")
+}
+
+// ---- 檢查與審查 ----
+
+var toolRE = regexp.MustCompile(`^(scripts/|Makefile$|\.github/)`)
+
+func (s *Ship) checking(ctx context.Context, it *Item) error {
+	r := s.checkout()
+	files, err := changes(ctx, r, it.Base, it.Merge)
+	if err != nil {
+		return err
+	}
+	if len(it.Shots) == 0 && it.Kind == KindChange && screens(files) {
+		return s.giveBack(ctx, it, "改到畫面，但沒有附截圖：請在開發家看過、截圖後用 --shot 附上")
+	}
+	if !it.Scanned {
+		tools, err := r.worktree(ctx, s.toolDir(), it.Base) // 用現在正本那一版的腳本，不用交件裡的
+		if err != nil {
+			return err
+		}
+		if err := r.clean(ctx, it.Merge); err != nil {
+			return err
+		}
+		err = scanDir(ctx, tools, r.dir)
+		if err == nil {
+			err = scanHistory(ctx, r, tools, it.Base, it.Merge, it.Merge)
+		}
+		if isHit(err) {
+			return s.giveBack(ctx, it, "有不能公開的字：\n"+err.Error())
+		}
+		if err != nil {
+			return err
+		}
+		it.Scanned = true
+		if err := s.Store.Save(it); err != nil {
+			return err
+		}
+	}
+
+	it.Grade, it.Reasons = "", nil
+	it.gradeFiles(files)
+	if it.Kind == KindUndo {
+		if it.SameTree {
+			it.Checked = true
+			return s.enter(it, StateGraded, "退完跟那一件上線前一模一樣，不用重測")
+		}
+	} else {
+		if err := it.gradeTests(ctx, r, it.Base, it.Merge, files); err != nil {
+			return err
+		}
+		it.gradeTask(ctx, s.Tasks)
+		if err := s.gradeRounds(it); err != nil {
+			return err
+		}
+	}
+
+	type result struct {
+		reviews []Review
+		why     string
+		check   bool
+		err     error
+	}
+	results := make(chan result, 2)
+	pending := 0
+	if !it.Checked {
+		pending++
+		go func() {
+			why, err := s.fullCheck(ctx, it, files)
+			results <- result{why: why, check: true, err: err}
+		}()
+	}
+	var parts []string
+	if it.Kind == KindChange && len(it.Reviews) == 0 {
+		parts, err = packDiff(ctx, r, it.Base, it.Merge, files, s.Cfg.Review.ChunkBytes, s.Cfg.Review.MaxChunks)
+		if err != nil && parts == nil {
+			it.raise(Red, "太大，審查看不完："+err.Error())
+		} else {
+			pending++
+			go func() {
+				rs, err := s.reviewAll(ctx, it, parts)
+				results <- result{reviews: rs, err: err}
+			}()
+		}
+	}
+	var fails []string
+	var firstErr error
+	var checked bool
+	var reviews []Review
+	oldFail := ""
+	for ; pending > 0; pending-- { // 兩邊都等完：退件時一次把要改的都說清楚，也不會留一個還在跑的檢查占著 checkout
+		got := <-results
+		switch {
+		case got.err != nil:
+			firstErr = got.err
+		case got.check:
+			if strings.HasPrefix(got.why, oldCheck) {
+				oldFail, got.why = got.why, ""
+			}
+			if checked = got.why == ""; !checked {
+				fails = append(fails, got.why)
+			}
+		default:
+			reviews = got.reviews
+		}
+	}
+	it.Checked = it.Checked || checked && oldFail == ""
+	if reviews != nil {
+		it.Reviews = reviews
+	}
+	if firstErr != nil {
+		if err := s.Store.Save(it); err != nil {
+			return err
+		}
+		return firstErr
+	}
+	if oldFail != "" {
+		it.raise(Red, oldFail)
+	}
+	if why := it.applyReviews(it.Reviews); why != "" {
+		fails = append(fails, why)
+	}
+	if len(fails) > 0 {
+		return s.giveBack(ctx, it, strings.Join(fails, "\n"))
+	}
+	it.Checked = true
+	return s.enter(it, StateGraded, "等級 "+gradeWords[it.Grade])
+}
+
+const oldCheck = "用原本的檢查工具沒過"
+
+// fullCheck 跑完整檢查，回沒過的原因。改到檢查工具的件跑兩次：它自己的要過；另外換回現在正本那一版的工具再跑一次，
+// 沒過就把原因帶回去（oldCheck 開頭），讓主人知道檢查可能被改鬆了。
+func (s *Ship) fullCheck(ctx context.Context, it *Item, files []change) (string, error) {
+	r := s.checkout()
+	name := fmt.Sprintf("%04d-check-%s", it.ID, short(it.Merge))
+	if why, err := s.checkDist(ctx, it, files); err != nil || why != "" {
+		return why, err
+	}
+	why, err := s.runCheck(ctx, name, func() error { return r.clean(ctx, it.Merge) })
+	if err != nil || why != "" {
+		return why, err
+	}
+	touched := false
+	for _, c := range files {
+		touched = touched || toolRE.MatchString(c.Path) || toolRE.MatchString(c.From)
+	}
+	if !touched {
+		return "", nil
+	}
+	why, err = s.runCheck(ctx, name+"-old", func() error { return s.withOldTools(ctx, it) })
+	if err == nil && why != "" {
+		why = oldCheck + "（檢查可能被改鬆了）：\n" + why
+	}
+	return why, err
+}
+
+// checkDist：改到看板打包檔的，從原始碼強制重新打包，結果要一模一樣。完整檢查只比 .source-hash，手改過的打包檔它看不出來；
+// 審查也看不到打包檔的內容，所以這裡要擋住。
+func (s *Ship) checkDist(ctx context.Context, it *Item, files []change) (string, error) {
+	touched := false
+	for _, c := range files {
+		touched = touched || strings.HasPrefix(c.Path, distDir) || strings.HasPrefix(c.From, distDir)
+	}
+	if !touched {
+		return "", nil
+	}
+	r := s.checkout()
+	name := fmt.Sprintf("%04d-web-%s", it.ID, short(it.Merge))
+	if !s.jobs.started(name) {
+		if err := r.clean(ctx, it.Merge); err != nil {
+			return "", err
+		}
+	}
+	rc, err := s.jobs.run(ctx, Job{Name: name, Dir: r.dir, Argv: []string{"make", "web", "FORCE=1"}, Env: s.heavyWait(), Max: s.checkMax(), Kill: true})
+	if why, err := s.jobResult(name, "看板重新打包", rc, err); err != nil || why != "" {
+		return why, err
+	}
+	diff, err := r.run(ctx, "status", "--porcelain", "--", distDir)
+	if err != nil {
+		return "", err
+	}
+	if diff != "" {
+		return "交的看板打包檔跟從原始碼重新打包的不一樣（" + distDir + "），請跑 make web FORCE=1 再 commit：\n" + tail(diff, 6), nil
+	}
+	return "", nil
+}
+
+func (s *Ship) checkMax() time.Duration {
+	return time.Duration(s.Cfg.Check.TimeoutMinutes) * time.Minute
+}
+
+// heavyWait：全機共用的測試鎖等多久都行，到檢查的時限為止。
+func (s *Ship) heavyWait() []string {
+	return []string{fmt.Sprintf("EVERGENIE_HEAVY_WAIT=%d", s.Cfg.Check.TimeoutMinutes*60)}
+}
+
+// 測試鎖（scripts/heavy-lock.sh）排隊時說的話；TestDeployScriptStillSaysTheseWords 守著。
+const (
+	saidLockWaiting = "等另一個測試跑完"
+	saidLockGaveUp  = "還是沒拿到鎖"
+)
+
+// lockBusy：指令停在等別人的測試，不是這一件的錯。
+func (s *Ship) lockBusy(name string) bool {
+	logs := []string{s.jobs.log(name)}
+	files, _ := filepath.Glob(filepath.Join(s.logs(), name+".d", "*"))
+	for _, f := range files {
+		data, _ := os.ReadFile(f)
+		logs = append(logs, string(data))
+	}
+	for _, l := range logs {
+		if strings.Contains(l, saidLockGaveUp) || strings.Contains(tail(l, 1), saidLockWaiting) {
+			return true
+		}
+	}
+	return false
+}
+
+// jobResult 把檢查類指令的結果分成：過了（都空）、這一件的錯（why）、環境的問題（err，等一下重跑）。
+func (s *Ship) jobResult(name, what string, rc int, err error) (why string, _ error) {
+	switch {
+	case errors.Is(err, errJobLost):
+		s.jobs.forget(name)
+		return "", err
+	case (errors.Is(err, errJobTimeout) || err == nil && rc != 0) && s.lockBusy(name):
+		s.jobs.forget(name)
+		_ = os.RemoveAll(filepath.Join(s.logs(), name+".d"))
+		return "", errors.New(what + "一直等不到別的測試跑完")
+	case errors.Is(err, errJobTimeout):
+		return fmt.Sprintf("%s超過 %d 分鐘還沒跑完", what, s.Cfg.Check.TimeoutMinutes), nil
+	case err != nil:
+		return "", err
+	case rc != 0:
+		return fmt.Sprintf("%s沒過（結束碼 %d）：\n%s", what, rc, tail(s.jobs.log(name), 20)), nil
+	}
+	return "", nil
+}
+
+func (s *Ship) withOldTools(ctx context.Context, it *Item) error {
+	r := s.checkout()
+	if err := r.clean(ctx, it.Merge); err != nil {
+		return err
+	}
+	for _, p := range []string{"scripts", "Makefile", ".github"} {
+		if _, err := r.run(ctx, "rm", "-rq", "--ignore-unmatch", "--", p); err != nil {
+			return err
+		}
+		if r.cmd(ctx, "cat-file", "-e", it.Base+":"+p).Run() == nil {
+			if _, err := r.run(ctx, "checkout", "-q", it.Base, "--", p); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := r.run(ctx, "commit", "-q", "--allow-empty", "--no-verify", "-m", "暫時換回原本的檢查工具（不會推出去）")
+	return err
+}
+
+func (s *Ship) runCheck(ctx context.Context, name string, prepare func() error) (string, error) {
+	if !s.jobs.started(name) { // 開始過了就接著等，不能動它正在用的資料夾
+		if err := prepare(); err != nil {
+			return "", err
+		}
+	}
+	rc, err := s.jobs.run(ctx, Job{Name: name, Dir: s.Cfg.Checkout, Argv: s.Cfg.Check.Command, Max: s.checkMax(), Kill: true,
+		Env: append(s.heavyWait(), "EVERGENIE_RELEASE_CHECK_LOGS="+filepath.Join(s.logs(), name+".d"))})
+	return s.jobResult(name, "完整檢查", rc, err)
+}
+
+func (s *Ship) gradeRounds(it *Item) error {
+	items, err := s.Store.List()
+	if err != nil {
+		return err
+	}
+	n := 0
+	for _, o := range items {
+		if o.ID < it.ID && o.Task == it.Task && o.State == StateReturned {
+			n++
+		}
+	}
+	if n >= roundLimit {
+		it.raise(Red, fmt.Sprintf("%s 已經退過 %d 次", it.Task, n))
+	}
+	return nil
+}
+
+// ---- 上線 ----
+
+func (s *Ship) graded(ctx context.Context, it *Item) (bool, error) {
+	if s.Cfg.Mode == ModeCheckOnly {
+		s.post(Message{Key: fmt.Sprintf("ship-%d-checked", it.ID), ToAgent: true, Task: it.Task, Title: it.title() + "檢查過了，沒有上線（只檢查模式）",
+			Body: "等級 " + gradeWords[it.Grade] + "\n" + strings.Join(it.Reasons, "\n")})
+		return true, s.enter(it, StateChecked, "等級 "+gradeWords[it.Grade])
+	}
+	if it.Grade == Red && it.Approved != it.subject() {
+		return true, s.askOwner(ctx, it)
+	}
+	if until, ok := s.Cfg.room(s.Now(), s.stageNeed(it, s.stage(0), s.soakFor(it))); !ok {
+		return false, s.waiting(it, "離安靜時段太近，等到 "+until.Format("01-02 15:04"))
+	}
+	live, err := s.checkout().live(ctx)
+	if err != nil {
+		return false, err
+	}
+	if live != it.Base {
+		return true, s.enter(it, StateMerging, "正本有新的東西，重新合併再測")
+	}
+	return true, s.enter(it, StateLanding, "")
+}
+
+// subject 是主人點頭的對象：交件的 commit（重新合併還是算數，內容沒變），或要退掉哪一件。
+func (it *Item) subject() string {
+	if it.Kind == KindUndo {
+		return fmt.Sprintf("undo-%d", it.Undo)
+	}
+	return it.SHA
+}
+
+func (s *Ship) askOwner(ctx context.Context, it *Item) error {
+	it.Notice = ""
+	m := Message{Key: fmt.Sprintf("ship-%d-ask-%s", it.ID, short(it.Merge)), Kind: sdk.CategoryApprove, Task: it.Task, Item: it.ID, Shot: it.shot(), Title: it.title() + "檢查都過了，要你點頭才上"}
+	m.Body = "為什麼要問你：\n" + strings.Join(it.Reasons, "\n")
+	if s.Owner.CanProve() {
+		m.Todo, m.Options = "要上線嗎？", []string{optShip, optDrop}
+	} else {
+		_, why := s.Owner.Verify(ctx, nil)
+		m.Body += "\n\n" + why + "，這裡沒有「好」可以按。要上的話直接跟秘書說，由她照舊流程做。"
+		m.Todo, m.Options = "要上就直接跟秘書說；不要就按「"+optDrop+"」", []string{optSeen, optDrop}
+	}
+	s.post(m)
+	return s.enter(it, StateWaiting, strings.Join(it.Reasons, "；")) // 之後送成功會把通知編號記進這一件
+}
+
+// askedOwner 看等主人點頭的那一件有沒有結果；moved＝有往前。
+func (s *Ship) askedOwner(ctx context.Context, it *Item) (moved bool, err error) {
+	if s.Now().Sub(it.LastProbe) < probeEvery {
+		return false, nil
+	}
+	it.LastProbe = s.Now()
+	if err := s.Store.Save(it); err != nil {
+		return false, err
+	}
+	r := s.checkout()
+	if live, err := r.live(ctx); err == nil && it.SHA != "" {
+		if in, err := r.ancestor(ctx, it.SHA, live); err == nil && in {
+			return true, s.enter(it, StateDone, "主人點頭後由秘書人手上線了")
+		}
+	}
+	if it.Notice == "" {
+		return false, nil
+	}
+	n, err := s.Notify.Get(ctx, it.Notice)
+	if err != nil {
+		return false, nil // 那個家可能正在重開，下次再看
+	}
+	if refused(n) {
+		return true, s.giveBack(ctx, it, "主人說不要上")
+	}
+	if !agreed(n) {
+		return false, nil
+	}
+	ok, why := s.Owner.Verify(ctx, n)
+	if !ok {
+		return false, s.waiting(it, why)
+	}
+	it.Approved = it.subject()
+	return true, s.enter(it, StateGraded, "主人點頭了")
+}
+
+func (s *Ship) landing(ctx context.Context, it *Item) error {
+	r := s.checkout()
+	live, err := r.live(ctx)
+	if err != nil {
+		return err
+	}
+	switch live {
+	case it.Merge: // 上次推完還沒記下就被關掉
+	case it.Base:
+		if err := r.push(ctx, "origin", it.Merge, true); err != nil {
+			return err
+		}
+	default:
+		if in, err := r.ancestor(ctx, it.Merge, live); err != nil || in {
+			s.stop(ctx, it, "推上正本之後，有別的東西直接接在後面，不知道現在的正本測過沒有")
+			return nil
+		}
+		return s.enter(it, StateMerging, "正本有新的東西，重新合併再測")
+	}
+	if it.Landed.IsZero() {
+		it.Landed = s.Now()
+		if err := s.Store.Save(it); err != nil {
+			return err
+		}
+	}
+	if err := s.mirror(ctx, it.Merge); err != nil {
+		s.stop(ctx, it, "正本推好了，但另一台的複本推不到，還沒有動任何家："+err.Error())
+		return nil
+	}
+	it.Target = s.stage(0)[0].Target
+	return s.enter(it, StateDeploy, s.stage(0)[0].Name)
+}
+
+func (s *Ship) mirror(ctx context.Context, sha string) error {
+	if s.Cfg.Mirror == "" {
+		return nil
+	}
+	if now, err := s.checkout().remoteMain(ctx, s.Cfg.Mirror); err == nil && now == sha {
+		return nil
+	}
+	return s.checkout().push(ctx, s.Cfg.Mirror, sha, true)
+}
+
+// finish 是走完了：記連續幾件、通知主人。
+func (s *Ship) finish(ctx context.Context, it *Item) error {
+	var names, notes []string
+	for _, h := range s.Cfg.Homes {
+		if run := it.Homes[h.Target]; run != nil {
+			if run.Changed {
+				names = append(names, h.Name)
+			}
+			if run.Skipped != "" {
+				notes = append(notes, h.Name+"："+run.Skipped)
+			} else if !run.Baseline.Talk {
+				notes = append(notes, h.Name+"：上線前測試對話就沒有回，這次沒辦法拿它確認")
+			}
+		}
+	}
+	if it.Kind == KindUndo {
+		victim, err := s.Store.Get(it.Undo)
+		if err != nil {
+			return err
+		}
+		if victim.State != StateUndone {
+			victim.Revert = it.Merge
+			if err := s.enter(victim, StateUndone, fmt.Sprintf("由第 %d 件退掉", it.ID)); err != nil {
+				return err
+			}
+		}
+	}
+	body := "上到：" + strings.Join(names, "、") + "。觀察沒有問題。"
+	if len(notes) > 0 {
+		body += "\n要注意：\n" + strings.Join(notes, "\n")
+	}
+	s.post(Message{Key: fmt.Sprintf("ship-%d-done", it.ID), Kind: sdk.CategoryDone, Task: it.Task, Shot: it.shot(), Title: it.title() + "上線了",
+		Body: body + fmt.Sprintf("\n想退掉就跟秘書說「退掉第 %d 件」。", it.ID)})
+	if err := s.enter(it, StateDone, strings.Join(names, "、")); err != nil {
+		return err
+	}
+	m := s.Store.Memo()
+	m.Streak++
+	if err := s.Store.SaveMemo(m); err != nil {
+		s.logf("記不下連續幾件：%v", err)
+	}
+	return nil
+}

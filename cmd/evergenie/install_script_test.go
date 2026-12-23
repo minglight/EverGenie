@@ -113,6 +113,9 @@ func TestProductNameSameEverywhere(t *testing.T) {
 	recipe = recipe[:strings.Index(recipe[1:], "\n\n")+1]
 	var made []string
 	for _, m := range regexp.MustCompile(`go-build-bin\.sh \S+ bin/(\S+) `).FindAllStringSubmatch(recipe, -1) {
+		if m[1] == name+"-ship" { // 上線程式只在維護者的開發機上用，make build 編、發行檔不帶（admin 卡 ADM-40）
+			continue
+		}
 		made = append(made, m[1])
 	}
 	var shipped []string

@@ -1,0 +1,301 @@
+package ship
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/minglight/evergenie/sdk"
+)
+
+const (
+	versionCheck  = "config.version" // doctor 裡寫核心版本的那一條
+	versionPrefix = "核心版本："
+	logSlack      = 5 // 重開本身會多幾筆錯誤紀錄，多這麼多以內不算變差
+)
+
+// Probe 是一個家某一刻的狀況。
+type Probe struct {
+	Down    bool     `json:"down,omitempty"`    // 那台連得到，但家沒有回應
+	Version string   `json:"version,omitempty"` // 正在跑的核心版本
+	Errors  []string `json:"errors,omitempty"`  // doctor 要處理的項目代號
+	Board   bool     `json:"board"`             // 看板首頁打得開
+	Logs    int      `json:"logs"`              // 看的那段時間裡錯誤紀錄有幾筆
+	Talk    bool     `json:"talk"`              // 上線前測試對話有沒有回（沒回的話上線後就不拿它當標準）
+}
+
+// Homes 看各家的狀況；正式的是 liveHomes，測試用假的。
+type Homes interface {
+	// Probe 看一個家；since 之後的錯誤紀錄才算。連不到那台電腦回 errUnreachable。
+	Probe(ctx context.Context, h Home, since time.Time) (Probe, error)
+	// Talk 真的送一句話給測試對話、等到她回；key 一樣的不會重送。
+	Talk(ctx context.Context, h Home, key string) error
+}
+
+var errUnreachable = errors.New("連不到那台電腦")
+
+// worse 拿現在跟上線前比，回哪裡變差（空＝沒有變差）。上線前就有的問題不怪這一件。
+func (p Probe) worse(before Probe) string {
+	var bad []string
+	if p.Down {
+		return "家沒有回應"
+	}
+	known := map[string]bool{}
+	for _, id := range before.Errors {
+		known[id] = true
+	}
+	var fresh []string
+	for _, id := range p.Errors {
+		if !known[id] {
+			fresh = append(fresh, id)
+		}
+	}
+	if len(fresh) > 0 {
+		bad = append(bad, "健康檢查多了要處理的："+strings.Join(fresh, "、"))
+	}
+	if !p.Board && before.Board {
+		bad = append(bad, "看板打不開")
+	}
+	if p.Logs > before.Logs+logSlack {
+		bad = append(bad, fmt.Sprintf("錯誤紀錄變多（上線前一小時 %d 筆，上線後 %d 筆）", before.Logs, p.Logs))
+	}
+	return strings.Join(bad, "；")
+}
+
+func orUnknown(v string) string {
+	if v == "" {
+		return "看不出版本"
+	}
+	return v
+}
+
+var versionSHA = regexp.MustCompile(`(?:^|-g)([0-9a-f]{7,40})$`)
+
+// runs：版本字串（scripts/version.sh）指的是不是這個 commit。不同 clone 的短碼長度可能不一樣，所以比開頭；
+// 剛好在 tag 上的版本沒有短碼、有沒提交改動的帶 -dirty，都看不出是哪個 commit，不算是。
+func runs(version, sha string) bool {
+	m := versionSHA.FindStringSubmatch(version)
+	return m != nil && sha != "" && strings.HasPrefix(sha, m[1])
+}
+
+// dial 連一個家的 API。別台的用 ssh 把它的 socket 接過來，用完就關。
+func (c *Config) dial(ctx context.Context, h Home, use func(*sdk.Client) error) error {
+	h, err := h.located()
+	if err != nil {
+		return err
+	}
+	if h.Host == "" {
+		return use(sdk.Dial(h.Socket))
+	}
+	dir, err := os.MkdirTemp("/tmp", "eg-ship-") // socket 路徑有長度上限，系統暫存資料夾太長
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "s")
+	args := append(append([]string(nil), c.SSH[1:]...), "-o", "ExitOnForwardFailure=yes", "-N", "-L", sock+":"+h.Socket, h.Host)
+	tctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(tctx, c.SSH[0], args...)
+	cmd.Env = cleanEnv()
+	if err := cmd.Start(); err != nil {
+		return errUnreachable
+	}
+	gone := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(gone) }()
+	defer func() { cancel(); <-gone }()
+	for i := 0; ; i++ {
+		if _, err := os.Lstat(sock); err == nil {
+			return use(sdk.Dial(sock))
+		}
+		select {
+		case <-gone:
+			return errUnreachable
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+			if i > 200 {
+				return errUnreachable
+			}
+		}
+	}
+}
+
+// on 在那個家的電腦上跑一段 shell。
+func (c *Config) on(ctx context.Context, h Home, script string) (string, error) {
+	var cmd *exec.Cmd
+	if h.Host == "" {
+		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", script)
+	} else {
+		cmd = exec.CommandContext(ctx, c.SSH[0], append(append([]string(nil), c.SSH[1:]...), h.Host, script)...)
+	}
+	cmd.Env = cleanEnv()
+	return output(cmd, "看那台電腦")
+}
+
+type liveHomes struct {
+	cfg *Config
+	now func() time.Time
+}
+
+func (l liveHomes) Probe(ctx context.Context, h Home, since time.Time) (Probe, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	h, err := h.located()
+	if err != nil {
+		return Probe{}, err
+	}
+	if h.Host != "" {
+		if _, err := l.cfg.on(ctx, h, "true"); err != nil {
+			return Probe{}, errUnreachable
+		}
+	}
+	var p Probe
+	err = l.cfg.dial(ctx, h, func(c *sdk.Client) error {
+		res, err := sdk.NewSystemClient(c).Doctor(ctx, &sdk.SystemDoctorRequest{})
+		if err != nil {
+			return err
+		}
+		for _, d := range res.Checks {
+			if d.ID == versionCheck {
+				p.Version = strings.TrimPrefix(d.Detail, versionPrefix)
+			}
+			if !d.Ok && d.Severity == sdk.DoctorSeverityError {
+				p.Errors = append(p.Errors, d.ID)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		p.Down = true
+		return p, nil
+	}
+	sort.Strings(p.Errors)
+	p.Board = l.board(ctx, h)
+	p.Logs, err = l.logs(ctx, h, since)
+	return p, err
+}
+
+// board：看板首頁要回 200。網址是從那台自己看的（例如 http://127.0.0.1:<port>/）。
+func (l liveHomes) board(ctx context.Context, h Home) bool {
+	if h.BoardURL == "" {
+		return true // 這個家沒有看板
+	}
+	if h.Host != "" {
+		out, err := l.cfg.on(ctx, h, "curl -s -o /dev/null -m 10 -w '%{http_code}' "+shQuote(h.BoardURL))
+		return err == nil && out == "200"
+	}
+	call, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(call, http.MethodGet, h.BoardURL, nil)
+	if err != nil {
+		return false
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer res.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
+	return res.StatusCode == http.StatusOK
+}
+
+// logs 數 since 之後的錯誤紀錄。只拿每行的時間與等級，不把紀錄內容搬過來。
+func (l liveHomes) logs(ctx context.Context, h Home, since time.Time) (int, error) {
+	n := 0
+	for day := since.In(l.cfg.loc); !day.After(l.now().In(l.cfg.loc).AddDate(0, 0, 1)); day = day.AddDate(0, 0, 1) {
+		name := filepath.Join(h.LogDir, day.Format("2006-01-02"))
+		files := shQuote(name+".1.jsonl") + " " + shQuote(name+".jsonl") // 太大時會輪替出 .1
+		out, err := l.cfg.on(ctx, h, `for f in `+files+`; do [ -f "$f" ] && grep '"level":"ERROR"' "$f" | cut -c1-80; done; true`)
+		if err != nil {
+			return 0, err
+		}
+		sc := bufio.NewScanner(strings.NewReader(out))
+		for sc.Scan() {
+			if at, ok := logTime(sc.Text()); ok && at.After(since) {
+				n++
+			}
+		}
+	}
+	return n, nil
+}
+
+var logTimeRE = regexp.MustCompile(`"time":"([^"]+)"`)
+
+func logTime(line string) (time.Time, bool) {
+	m := logTimeRE.FindStringSubmatch(line)
+	if m == nil {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(time.RFC3339Nano, m[1])
+	return at, err == nil
+}
+
+const (
+	talkRoom = "ship-check"
+	talkBody = "［上線檢查］這是上線程式在確認對話收得到、回得了。請只回「收到」兩個字，不用做別的事。"
+)
+
+var talkWait, talkEvery = 6 * time.Minute, 3 * time.Second
+
+func (l liveHomes) Talk(ctx context.Context, h Home, key string) error {
+	return l.cfg.dial(ctx, h, func(c *sdk.Client) error {
+		sessions, bus := sdk.NewSessionClient(c), sdk.NewBusClient(c)
+		call, cancel := context.WithTimeout(ctx, talkWait)
+		defer cancel()
+		if _, err := sessions.Open(call, &sdk.SessionOpenRequest{Name: talkRoom, Agent: h.Agent, Kind: sdk.SessionKindTemp, Topic: "上線檢查", By: &sdk.Actor{Name: "system"}}); err != nil {
+			return fmt.Errorf("開不了測試對話：%w", err)
+		}
+		defer func() {
+			end, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer stop()
+			_, _ = sessions.Close(end, &sdk.SessionCloseRequest{Name: talkRoom}) // 關不掉也會自己閒置關掉
+		}()
+		sent, err := bus.Send(call, &sdk.BusSendRequest{From: "system", To: talkRoom, Kind: sdk.EnvelopeKindRoutine, Body: talkBody, IdempotencyKey: key})
+		if err != nil {
+			return fmt.Errorf("送不出測試的話：%w", err)
+		}
+		for {
+			got, err := bus.Get(call, &sdk.BusGetRequest{ID: sent.Envelope.ID})
+			if err == nil {
+				switch got.Envelope.Lifecycle {
+				case sdk.LifecycleReplied:
+					return nil
+				case sdk.LifecycleFailed, sdk.LifecycleInterrupted:
+					return fmt.Errorf("測試的話送到了但沒有回完")
+				}
+			}
+			select {
+			case <-call.Done():
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return fmt.Errorf("等了 %s 分鐘，測試對話沒有回", strconv.Itoa(int(talkWait.Minutes())))
+			case <-time.After(talkEvery):
+			}
+		}
+	})
+}
+
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// baseline 是部署前的樣子：前一小時的錯誤紀錄、doctor、看板，還有測試對話會不會回。
+func baseline(ctx context.Context, homes Homes, h Home, now time.Time, key string) (Probe, error) {
+	p, err := homes.Probe(ctx, h, now.Add(-time.Hour))
+	if err != nil || p.Down {
+		return p, err
+	}
+	p.Talk = homes.Talk(ctx, h, key) == nil
+	return p, ctx.Err()
+}
