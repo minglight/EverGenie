@@ -871,7 +871,7 @@ DEV_TARGET=""
 dev_here_cmd() {
   printf '%sr=%s; h=%s; ' "$PREFIX" "$(rq "$DEV_REPO")" "$(rq "$DEV_HOME")"
   cat <<'EOS'
-if [ ! -e "$r/.git" ]; then echo "HGDEV SKIP 沒有它的 repo（$r）"
+if [ ! -e "$r/.git" ]; then echo "HGDEV SKIP 沒有它的 repo（${r}）"
 elif [ ! -f "$h/home.toml" ]; then echo "HGDEV SKIP 沒有這個家（$h/home.toml）"
 else
   st="$(cd "$r" && EVERGENIE_HOME="$h" evergenie service status 2>&1)"
@@ -1000,7 +1000,7 @@ printf "%s" "$st" | grep -q '"awaiting_accept":{[^}]*"migrations":\[' || exit 0
 to="$(printf "%s" "$st" | sed -n 's/.*"awaiting_accept":{[^}]*"to":"\([^"]*\)".*/\1/p')"
 cur=""; [ "$cur_ok" = 0 ] || cur="$(printf "%s" "$st" | sed -e ':a' -e 's/\([:,[]\){[^{}]*}/\10/g' -e 'ta' | sed -n 's/.*"current":"\([^"]*\)".*/\1/p')"
 if [ -z "$to" ] || { [ "$when" = now ] && [ -z "$cur" ]; }; then echo "以前的更新整理過資料格式，但比不出是不是現在這一版：先當成不能只換回程式。請改用 evergenie upgrade --rollback（資料會一起回到更新前）"; exit 1; fi
-if [ "$when" = now ] && [ "$to" = "$cur" ]; then echo "這一版（$cur）整理過資料格式：只換回程式的話舊版會讀不懂。請改用 evergenie upgrade --rollback（資料會一起回到更新前）"; exit 1; fi
+if [ "$when" = now ] && [ "$to" = "$cur" ]; then echo "這一版（${cur}）整理過資料格式：只換回程式的話舊版會讀不懂。請改用 evergenie upgrade --rollback（資料會一起回到更新前）"; exit 1; fi
 exit 0
 EOS
 }
