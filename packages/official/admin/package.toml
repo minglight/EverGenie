@@ -20,10 +20,11 @@ dev_only = true
 entry = "cmd/evergenie-admin"
 restart = "always"
 
+# notify：上線程式的心跳停了時通知主人（internal/run/shipwatch.go）。
 # files:home.toml 讀 [admin] 設定；repo、release_state、開發家資料夾在家外面（照 [admin] 設定的路徑只讀，不寫）。
 [capabilities]
 read = ["vault:pkg/admin", "files:home.toml"]
-write = ["vault:pkg/admin"]
+write = ["vault:pkg/admin", "notify"]
 
 [[contributes.data]]
 kind = "release"

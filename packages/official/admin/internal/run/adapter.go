@@ -77,5 +77,10 @@ func (p Program) Run(ctx context.Context, host *sdk.PackageHost) error {
 		}
 		return "", nil
 	}
-	return NewService(SDKVault{C: sdk.NewVaultClient(host.Client)}, home, version, p.Stderr).Run(ctx)
+	s := NewService(SDKVault{C: sdk.NewVaultClient(host.Client)}, home, version, p.Stderr)
+	s.Notify = func(ctx context.Context, req *sdk.NotifySendRequest) error {
+		_, err := sdk.NewNotifyClient(host.Client).Send(ctx, req)
+		return err
+	}
+	return s.Run(ctx)
 }

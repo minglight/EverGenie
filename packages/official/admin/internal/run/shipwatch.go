@@ -1,0 +1,63 @@
+package run
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/minglight/evergenie/sdk"
+)
+
+// 上線程式（cmd/evergenie-ship）常駐時每分鐘把心跳寫在 <release_state>/ship/ship-beat.json。它自己死了不會說話，
+// 所以由這個家的 admin 程式看：心跳停太久就通知主人。沒有這個檔＝沒裝過，不管。
+const (
+	ShipBeatName = "ship-beat.json"
+	shipSilent   = 10 * time.Minute
+	shipAgain    = 3 * time.Minute // 看到停住之後隔這麼久再看一次還是停著才說
+)
+
+// ShipBeat 是心跳檔的內容。
+type ShipBeat struct {
+	At time.Time `json:"at"`
+}
+
+// NotifyFunc 發一則通知；測試用假的。
+type NotifyFunc func(ctx context.Context, req *sdk.NotifySendRequest) error
+
+// watchShip 看心跳。隔一陣子再看還停在同一個時間才說（電腦剛睡醒時心跳本來就是舊的），同一次停只說一次。
+func (s *Service) watchShip(ctx context.Context, cfg Config) error {
+	if s.Notify == nil {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(cfg.ReleaseState, "ship", ShipBeatName))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	var beat ShipBeat
+	if err == nil {
+		err = json.Unmarshal(data, &beat)
+	}
+	if err != nil {
+		return fmt.Errorf("讀不到上線程式的心跳：%w", err)
+	}
+	silent := s.Now().Sub(beat.At)
+	if silent <= shipSilent {
+		s.beatSeen, s.beatTold = time.Time{}, false
+		return nil
+	}
+	if !s.beatSeen.Equal(beat.At) {
+		s.beatSeen, s.beatFrom, s.beatTold = beat.At, s.Now(), false
+		return nil
+	}
+	if s.beatTold || s.Now().Sub(s.beatFrom) < shipAgain {
+		return nil
+	}
+	err = s.Notify(ctx, &sdk.NotifySendRequest{Agent: actor, Category: sdk.CategoryApprove, Urgent: true, Title: "上線程式沒有在動了",
+		Context: fmt.Sprintf("它最後一次有動靜是 %s（%d 分鐘前）。這段時間不會自動上線，已經換上去的也沒有人看著、壞了不會自動退回。", beat.At.Local().Format("01-02 15:04"), int(silent.Minutes())),
+		Todo:    "請秘書照維運手冊「上線程式」看它為什麼停", Options: []string{"知道了"}, By: &sdk.Actor{Name: actor}})
+	s.beatTold = err == nil
+	return err
+}
