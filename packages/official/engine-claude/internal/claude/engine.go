@@ -1632,6 +1632,7 @@ func (e *Engine) AnswerApproval(_ context.Context, req *sdk.EngineAnswerApproval
 	if err := e.d.Tmux.SendKey(name, strconv.Itoa(target)); err != nil {
 		return &sdk.EngineAnswerApprovalResponse{Reason: "keys"}, nil
 	}
+	forgetAsked(e.d.Home, name, req.Pending.Summary)
 	if clipped && req.Decision.Allow {
 		// 開頭看不到，分不出還開著的是這一題還是排在後面、結尾一樣的下一題：不補 Enter（游標預設就停在 Yes，ECL-74）。
 		return &sdk.EngineAnswerApprovalResponse{Answered: true}, nil

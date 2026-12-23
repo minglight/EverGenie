@@ -265,23 +265,50 @@ func TestAnswerApprovalClippedNeverPressesEnterToAllow(t *testing.T) {
 	}
 }
 
-// 開頭看得到、但前 24 字一樣的別題：記得的整段對得出來是別題就不按。
+// 開頭看得到時，別題也不能被當成看板那一題：前 24 字一樣、看板那題剛好是別題的開頭、前 200 字一樣。
 func TestAnswerApprovalRefusesOtherDialogWithSameStart(t *testing.T) {
-	rule, dash := strings.Repeat("─", 40), strings.Repeat("╌", 40)
-	list, wipe := "cd web\npnpm exec playwright test --list", "cd web\npnpm exec playwright test --wipe"
-	for _, c := range []struct {
-		shown string
-		want  bool
-	}{{list, true}, {wipe, false}} {
+	long := "cd web && echo " + strings.Repeat("a", 220) + "\n"
+	for name, c := range map[string]struct {
+		board, other, shown string // other 空＝沒有別題
+		noRecord            bool
+		want                bool
+	}{
+		"就是看板那題":       {board: "cd web\npnpm exec playwright test --list", other: "cd web\npnpm exec playwright test --wipe", shown: "cd web\npnpm exec playwright test --list", want: true},
+		"前 24 字一樣的別題":  {board: "cd web\npnpm exec playwright test --list", other: "cd web\npnpm exec playwright test --wipe", shown: "cd web\npnpm exec playwright test --wipe"},
+		"看板那題是別題的開頭":   {board: "git push", other: "git push --force origin main", shown: "git push --force origin main"},
+		"別題是看板那題的開頭":   {board: "git push --force origin main", other: "git push", shown: "git push --force origin main", want: true},
+		"前 200 字一樣的別題": {board: long + "ls", other: long + "rm -rf /srv", shown: long + "rm -rf /srv"},
+		"沒有紀錄、留著很短的別題": {board: "git status && ls", other: "ls", shown: "git status && ls", noRecord: true, want: true},
+	} {
 		v := newEngEnv(t)
 		v.tmux.setAlive("code", true)
+		rule, dash := strings.Repeat("─", 40), strings.Repeat("╌", 40)
 		v.tmux.setScreen("code", rule+"\n Bash command\n"+dash+"\n │ "+strings.ReplaceAll(c.shown, "\n", "\n │ ")+"\n"+dash+"\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n esc to cancel\n")
 		v.tmux.onKey = func(string, string) (string, bool) { return readScreen(t, "remote-control-active.txt"), true }
-		longAsk(t, v, wipe)
-		p := longAsk(t, v, list)
+		p := longAsk(t, v, c.board)
+		if c.noRecord {
+			_ = os.RemoveAll(asksDir(v.home, "code"))
+		}
+		longAsk(t, v, c.other)
 		r, err := v.e.AnswerApproval(context.Background(), &sdk.EngineAnswerApprovalRequest{Session: "code", Pending: p, Decision: &sdk.Decision{Allow: true}})
 		if err != nil || r.Answered != c.want {
-			t.Fatalf("畫面上是 %q：answered 要 %v：%+v %v", c.shown, c.want, r, err)
+			t.Errorf("%s：answered 要 %v：%+v %v", name, c.want, r, err)
+		}
+	}
+}
+
+// 長指令在看板被拒之後，她改幾行（前 200 字一樣）再問：上一版的紀錄已經清掉，照樣按得到。
+func TestAnswerApprovalClippedAfterDeniedRetry(t *testing.T) {
+	screen, command := longSample(t)
+	v := newEngEnv(t)
+	v.tmux.setAlive("code", true)
+	v.tmux.onKey = func(string, string) (string, bool) { return readScreen(t, "remote-control-active.txt"), true }
+	for _, step := range []string{`"step-4X"`, `"step-40"`} {
+		v.tmux.setScreen("code", strings.Replace(screen, `"step-40"`, step, 1))
+		p := longAsk(t, v, strings.Replace(command, `"step-40"`, step, 1))
+		r, err := v.e.AnswerApproval(context.Background(), &sdk.EngineAnswerApprovalRequest{Session: "code", Pending: p, Decision: &sdk.Decision{}})
+		if err != nil || !r.Answered {
+			t.Fatalf("%s：要按得到：%+v %v", step, r, err)
 		}
 	}
 }
@@ -295,6 +322,9 @@ func TestAskRecordsAreRemovedWhenSettled(t *testing.T) {
 	}{
 		"動作做完":          {"PostToolUse", `{` + input + `}`, 0},
 		"subagent 動作做完": {"PostToolUse", `{"agent_id":"a1",` + input + `}`, 0},
+		"動作失敗":          {"PostToolUseFailure", `{` + input + `}`, 0},
+		"這一輪結束":         {"Stop", `{}`, 0},
+		"這一輪結束、背景還在做":   {"Stop", `{"background_tasks":[{"id":"b1","status":"running"}]}`, 1},
 		"別的動作做完":        {"PostToolUse", `{"tool_name":"Bash","tool_input":{"command":"ls"}}`, 1},
 		"對話重開":          {"SessionStart", `{"source":"startup"}`, 0},
 		"壓縮":            {"SessionStart", `{"source":"compact"}`, 1},

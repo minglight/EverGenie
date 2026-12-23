@@ -56,34 +56,57 @@ func openAsks(home, session string) []askRecord {
 	return out
 }
 
-// askOnScreen：畫面上的確認框是不是看板那一題（summary）。clipped＝框比畫面高、指令開頭捲掉，只對得到後半段。
-//   - 開頭看得到：摘要的開頭在框裡（summaryOnScreen）就算；但記得的另一題整段都在框裡、看板這一題卻沒有，就是別題。
-//   - 開頭捲掉：記得的裡面剛好只有一題的結尾跟畫面一樣、它就是看板這一題，而且沒有另一題的摘要跟它相同（看板上分不出是哪一題）。
-func askOnScreen(body, summary string, asks []askRecord) (ok, clipped bool) {
-	same := func(a askRecord) bool { return strings.TrimSpace(a.Summary) == strings.TrimSpace(summary) }
-	if seen, isClipped := clippedCommand(body); isClipped {
-		matched, mine, summaries := 0, false, 0
-		for _, a := range asks {
-			if same(a) {
-				summaries++
-			}
-			if strings.HasSuffix(plainText(a.Text), seen) {
-				matched++
-				mine = mine || same(a)
-			}
+// forgetAsked：引擎替主人按完看板那一題，紀錄就不留（拒絕不會有「動作做完」的事件，留著會讓她改幾行再問時分不清）。
+func forgetAsked(home, session, summary string) {
+	for _, a := range openAsks(home, session) {
+		if a.is(summary) {
+			_ = os.Remove(askFilePath(home, session, a.Text))
 		}
-		return matched == 1 && mine && summaries == 1, true
 	}
-	if !summaryOnScreen(body, summary) {
+}
+
+// is：這一題的摘要就是看板上那一題的（核心存檔再讀回來會少掉頭尾的空白）。
+func (a askRecord) is(summary string) bool {
+	return strings.TrimSpace(a.Summary) == strings.TrimSpace(summary)
+}
+
+// askOnScreen：畫面上的確認框是不是看板那一題（summary）。clipped＝框比畫面高、指令開頭捲掉，只對得到後半段。
+// 記得的不只一題的摘要（前 200 字）跟看板那一題相同：看板上分不出是哪一題，一律不算。
+//   - 開頭捲掉：記得的裡面剛好只有一題的結尾跟畫面一樣，而且它就是看板這一題。
+//   - 開頭看得到：摘要的開頭在框裡（summaryOnScreen），而且整段都在框裡的那些題，最長的是看板這一題
+//     （看板是「git push」、畫面是「git push --force」時，兩題都「在框裡」，畫面上的是長的那題）。
+func askOnScreen(body, summary string, asks []askRecord) (ok, clipped bool) {
+	seen, clipped := clippedCommand(body)
+	if !clipped && !summaryOnScreen(body, summary) {
 		return false, false
 	}
 	shown := plainText(withoutBars(body))
-	mine, other := false, false
+	summaries, matched, tail := 0, 0, false
+	// 沒有紀錄的（這版上線前就掛著的）用摘要自己算。
+	mine, other := 0, 0
+	if text := plainText(summary); strings.Contains(shown, text) {
+		mine = len(text)
+	}
 	for _, a := range asks {
-		if text := plainText(a.Text); text != "" && strings.Contains(shown, text) {
-			mine = mine || same(a)
-			other = other || !same(a)
+		text, same := plainText(a.Text), a.is(summary)
+		if same {
+			summaries++
+		}
+		if clipped && strings.HasSuffix(text, seen) {
+			matched++
+			tail = tail || same
+		}
+		if !strings.Contains(shown, text) {
+			continue
+		}
+		if same {
+			mine = max(mine, len(text))
+		} else {
+			other = max(other, len(text))
 		}
 	}
-	return mine || !other, false
+	if clipped {
+		return matched == 1 && tail && summaries == 1, true
+	}
+	return summaries <= 1 && mine >= other, false
 }

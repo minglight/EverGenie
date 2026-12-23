@@ -46,7 +46,7 @@ func TestGeneratedHooksTimeouts(t *testing.T) {
 	}
 	wantCommands := map[string][]string{
 		"SessionStart": {"SessionStart"}, "UserPromptSubmit": {"UserPromptSubmit", "context"},
-		"PreToolUse": {"PreToolUse", "check"}, "PostToolUse": {"PostToolUse"}, "Stop": {"Stop"}, "StopFailure": {"StopFailure"},
+		"PreToolUse": {"PreToolUse", "check"}, "PostToolUse": {"PostToolUse"}, "PostToolUseFailure": {"PostToolUseFailure"}, "Stop": {"Stop"}, "StopFailure": {"StopFailure"},
 		"SessionEnd": {"SessionEnd"}, "Notification": {"Notification"}, "PermissionRequest": {"PermissionRequest"}, "PreCompact": {"PreCompact"},
 	}
 	if len(s.Hooks) != len(wantCommands) {

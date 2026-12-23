@@ -133,7 +133,7 @@ func RunHook(ctx context.Context, event string, stdin io.Reader, stdout io.Write
 		return denyOnError()
 	}
 	switch event {
-	case "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "StopFailure", "SessionEnd", "Notification", "PreCompact":
+	case "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "SessionEnd", "Notification", "PreCompact":
 		if staleLaunch(home, session, getenv(launchVar)) {
 			return 0
 		}
@@ -162,7 +162,12 @@ func RunHook(ctx context.Context, event string, stdin io.Reader, stdout io.Write
 	case "PostToolUse":
 		h.forgetAsk() // subagent 的也要，所以在 toolEvent 前面
 		h.toolEvent(ctx, sdk.EngineEventTypeActivityEnded)
+	case "PostToolUseFailure":
+		h.forgetAsk() // 只清紀錄，不回報：狀態照舊
 	case "Stop":
+		if len(p.BackgroundTasks) == 0 {
+			h.forgetAsks() // 這一輪結束、背景也沒有人在做事：畫面上不會有確認框
+		}
 		ev := &sdk.EngineEvent{Type: sdk.EngineEventTypeTurnEnded, BackgroundTasks: int32(len(p.BackgroundTasks)), LastMessage: p.LastAssistantMessage}
 		// 這一輪實際用的模型：對話記錄最後一則她的回話（這一次開起來、主人上次換模型之後的，ECL-49）。
 		// Stop 有時比這一輪的回話寫進對話記錄還早（2.1.310 實測：開起來第一輪讀不到），沒讀到就再等一下。
