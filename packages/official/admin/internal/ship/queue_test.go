@@ -100,9 +100,11 @@ func TestLongLockWaitIsReported(t *testing.T) {
 
 // 等鎖的時間不算進時限：跑的時間才算。
 func TestLockWaitDoesNotCountAsRunning(t *testing.T) {
+	t.Parallel()
+	// 時間留寬：每看 10 次才問一次還在不在排隊，機器忙的時候這一段會拉長
 	j := jobs{dir: t.TempDir(), poll: 5 * time.Millisecond}
-	free := time.Now().Add(400 * time.Millisecond)
-	job := Job{Name: "a", Dir: t.TempDir(), Argv: []string{"sleep", "0.6"}, Max: 350 * time.Millisecond, Kill: true, Waiting: func() bool { return time.Now().Before(free) }}
+	free := time.Now().Add(5 * time.Second)
+	job := Job{Name: "a", Dir: t.TempDir(), Argv: []string{"sleep", "6"}, Max: 4 * time.Second, Kill: true, Waiting: func() bool { return time.Now().Before(free) }}
 	if rc, err := j.run(context.Background(), job); err != nil || rc != 0 {
 		t.Errorf("排隊的時間不算：%d %v", rc, err)
 	}
