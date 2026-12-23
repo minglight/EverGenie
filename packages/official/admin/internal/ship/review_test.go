@@ -127,14 +127,14 @@ func TestReviewedContentIsFencedAsData(t *testing.T) {
 func TestLargeDiffIsSplitOrRed(t *testing.T) {
 	w := newWorld(t)
 	w.cfg.Review.ChunkBytes, w.cfg.Review.MaxChunks = 1000, 2
-	asked := 0
-	w.asker = func(req *sdk.EngineAskRequest) (string, error) { asked++; return passAll(req) }
+	a := w.record(nil)
 	big := func(n int) string { return strings.Repeat("0123456789\n", n) }
 	w.branch("two", map[string]string{"a.txt": big(50), "b.txt": big(50), distDir + "assets/x.js": big(900)})
 	w.submit("two")
 	w.reach(1, StateDone)
-	if asked != 6 {
-		t.Errorf("兩段三位要問 6 次，問了 %d 次", asked)
+	rules, _, asked := a.take()
+	if asked != 7 || strings.Count(rules, `"reviewer":"privacy"`) != 3 {
+		t.Errorf("兩段三位，加上隱私那位多看一段歷史，要問 7 次，問了 %d 次", asked)
 	}
 	w.branch("many", map[string]string{"c.txt": big(50), "d.txt": big(50), "e.txt": big(50)})
 	w.submit("many")
