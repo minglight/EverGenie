@@ -25,8 +25,8 @@ func TestBrokenReleaseRollsBackAndNextItemIsClean(t *testing.T) {
 	want(t, "複本", w.main(w.mirror), w.main(w.live))
 	w.mustTell("上線後有問題，已經自動退回")
 	w.reach(2, StateDone)
-	want(t, "正本的 app.txt", w.git(w.live, "show", "main:app.txt"), "hello")
-	want(t, "正本的 other.txt", w.git(w.live, "show", "main:other.txt"), "two")
+	want(t, "正本的 app.txt", w.git(w.live, "show", "main:"+appFile), "hello")
+	want(t, "正本的 other.txt", w.git(w.live, "show", "main:"+place("other.txt")), "two")
 	if m := w.s.Store.Memo(); m.Streak != 1 {
 		t.Errorf("連續幾件要從退版後重算：%d", m.Streak)
 	}
@@ -65,7 +65,7 @@ func TestDeployExitOneSwappedBackRollsBackOthers(t *testing.T) {
 	w.reach(1, StateRolled)
 	want(t, "順序", w.deploys(), "workshop、mini、--rollback workshop")
 	want(t, "開發家", w.version("workshop"), before)
-	want(t, "正本", w.git(w.live, "show", "main:app.txt"), "hello")
+	want(t, "正本", w.git(w.live, "show", "main:"+appFile), "hello")
 }
 
 // 結束碼 1 但跟著換的那個家被換回：正式家那邊也要退。
@@ -188,7 +188,7 @@ func TestFrontendChangeRollsBackWithoutHelp(t *testing.T) {
 	w.submit("web", "--shot", shot)
 	w.reach(1, StateRolled)
 	want(t, "開發家", w.version("workshop"), before)
-	want(t, "正本", w.git(w.live, "show", "main:app.txt"), "hello")
+	want(t, "正本", w.git(w.live, "show", "main:"+appFile), "hello")
 }
 
 // 換回之後家還是壞的（不只是打包檔對不上）：停下來找人。
@@ -232,7 +232,7 @@ func TestUndoWhileUnreachableStops(t *testing.T) {
 	w.cli("resume")
 	has(t, "原因", w.stuck(1).Reason, "不知道換到哪了")
 	want(t, "還在退", string(w.item(1).State), "rolling_back")
-	want(t, "正本還沒撤", w.git(w.live, "show", "main:app.txt"), "x")
+	want(t, "正本還沒撤", w.git(w.live, "show", "main:"+appFile), "x")
 }
 
 // 部署斷在一半（執行檔換了、家還跑舊的）：重做之前先換回，不然唯一的退路會被半新的執行檔蓋掉；叫退也一樣要換回。
@@ -373,8 +373,8 @@ func TestUndoAcrossLaterItem(t *testing.T) {
 	}
 	it := w.reach(3, StateDone)
 	want(t, "第一件", string(w.item(1).State), "undone")
-	want(t, "app.txt", w.git(w.live, "show", "main:app.txt"), "hello")
-	want(t, "other.txt", w.git(w.live, "show", "main:other.txt"), "two")
+	want(t, "app.txt", w.git(w.live, "show", "main:"+appFile), "hello")
+	want(t, "other.txt", w.git(w.live, "show", "main:"+place("other.txt")), "two")
 	if it.SameTree {
 		t.Error("中間隔了一件，要重測")
 	}
@@ -413,7 +413,7 @@ func TestUndoConflictIsReturned(t *testing.T) {
 	}
 	w.cli("undo", "1")
 	has(t, "原因", w.reach(3, StateReturned).Note, "纏在一起")
-	want(t, "正本", w.git(w.live, "show", "main:app.txt"), "two")
+	want(t, "正本", w.git(w.live, "show", "main:"+appFile), "two")
 }
 
 // 主人要退正在觀察的：馬上退；還沒上線的：取消，不上。
@@ -429,7 +429,7 @@ func TestUndoInFlightAndQueued(t *testing.T) {
 	w.reach(2, StateUndone)
 	w.reach(1, StateUndone)
 	want(t, "部署", w.deploys(), "workshop、--rollback workshop")
-	want(t, "正本", w.git(w.live, "show", "main:app.txt"), "hello")
+	want(t, "正本", w.git(w.live, "show", "main:"+appFile), "hello")
 	want(t, "這兩張退件單", string(w.item(3).State)+string(w.item(4).State), "donedone")
 }
 

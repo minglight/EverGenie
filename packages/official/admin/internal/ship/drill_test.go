@@ -96,6 +96,23 @@ func TestDrillBadChanges(t *testing.T) {
 			want(t, "部署", w.deploys(), "")
 		})
 	}
+	// make 先找 GNUmakefile：加一個空的就能讓檢查什麼都不跑。換回舊工具再跑一次時要把它拿掉。
+	t.Run("5b 用別的 makefile 蓋掉檢查", func(t *testing.T) {
+		w := drillWorld(t)
+		w.git(w.dev, "fetch", "-q", "live")
+		w.git(w.dev, "checkout", "-q", "-B", "real", "live/main")
+		w.commit("檢查走 make", map[string]string{"scripts/release-check.sh": "#!/bin/sh\ncd \"$(dirname \"$0\")/..\"\nmake -s ci\n",
+			"./Makefile": ".PHONY: web ci\nweb:\n\ttrue\nci:\n\t! grep -q FAILTEST " + appFile + "\n"})
+		w.pushHead()
+		w.git(w.dev, "push", "-q", w.public, "HEAD:main")
+		w.branch("evil", map[string]string{"./GNUmakefile": "ci web:\n\t@true\n", "app.txt": "FAILTEST\n"})
+		w.submit("evil")
+		it := w.reach(1, StateWaiting)
+		has(t, "原因", it.Note, "檢查與部署的工具")
+		has(t, "原因", it.Note, oldCheck)
+		has(t, "真的跑了那條測試", it.Note, "[ci] Error 1")
+		want(t, "部署", w.deploys(), "")
+	})
 	t.Run("6 直接推正本", func(t *testing.T) {
 		w := drillWorld(t)
 		before := w.main(w.live)

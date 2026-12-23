@@ -34,7 +34,7 @@ func TestSubmitRefusesBadInput(t *testing.T) {
 	if code, _ := try(nil, "--shot", filepath.Join(w.dir, "none.png")); code != 1 {
 		t.Error("截圖不在要說")
 	}
-	w.write(filepath.Join(w.dev, "app.txt"), "還沒 commit\n")
+	w.write(filepath.Join(w.dev, appFile), "還沒 commit\n")
 	if code, out := try(nil); code != 1 || !strings.Contains(out, "沒 commit") {
 		t.Errorf("有沒 commit 的改動：%d %s", code, out)
 	}

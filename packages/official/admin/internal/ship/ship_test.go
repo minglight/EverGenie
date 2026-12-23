@@ -33,6 +33,7 @@ type world struct {
 	sent              []Message
 	notices           map[string]*sdk.Notification
 	tasks             map[string]*sdk.Task
+	goals             map[string]*sdk.Goal
 	asker             func(req *sdk.EngineAskRequest) (string, error)
 	log               strings.Builder
 	notifyDown        bool
@@ -91,7 +92,7 @@ git rev-parse HEAD >>"$d/checked"
 while [ -f "$d/hold" ]; do sleep 0.05; done
 if [ -f "$d/lock-busy" ]; then echo "等了 1800 秒（上限 EVERGENIE_HEAVY_WAIT=1800）還是沒拿到鎖，放棄。"; exit 5; fi
 [ "${EVERGENIE_HEAVY_WAIT:-0}" -gt 1800 ] || { echo "等鎖的時間沒有放長"; exit 1; }
-if grep -q FAILTEST app.txt; then echo "--- FAIL: TestApp"; exit 1; fi
+if grep -q FAILTEST packages/official/habits/app.txt; then echo "--- FAIL: TestApp"; exit 1; fi
 `
 
 const fakeScan = `#!/bin/sh
@@ -174,14 +175,14 @@ func makeWorld(t *testing.T, real bool) *world {
 	}
 	w := &world{t: t, dir: dir, live: filepath.Join(dir, "live.git"), mirror: filepath.Join(dir, "mirror.git"), public: filepath.Join(dir, "public.git"), dev: filepath.Join(dir, "dev"),
 		now: time.Date(2026, 3, 3, 10, 0, 0, 0, time.UTC), sick: map[string]string{}, talkFails: map[string]bool{}, broken: map[string]bool{}, notices: map[string]*sdk.Notification{}, tasks: map[string]*sdk.Task{}}
-	w.write(w.dev+"/app.txt", "hello\n")
-	w.write(w.dev+"/other.txt", "one\n")
-	w.write(w.dev+"/app_test.go", "package app\n\nfunc TestApp(t *testing.T) {\n\tif bad() {\n\t\tt.Fatal(\"x\")\n\t}\n}\n")
+	w.write(filepath.Join(w.dev, place("app.txt")), "hello\n")
+	w.write(filepath.Join(w.dev, place("other.txt")), "one\n")
+	w.write(filepath.Join(w.dev, place("app_test.go")), "package app\n\nfunc TestApp(t *testing.T) {\n\tif bad() {\n\t\tt.Fatal(\"x\")\n\t}\n}\n")
 	w.write(w.dev+"/scripts/deploy.sh", fakeDeploy)
 	w.write(w.dev+"/scripts/release-check.sh", fakeCheck)
 	w.write(w.dev+"/"+distDir+"index.html", "dist a \n")
-	w.write(w.dev+"/web/src/a.ts", "a\n")
-	w.write(w.dev+"/Makefile", ".PHONY: web\nweb:\n\techo \"dist $$(cat web/src/*.ts | tr '\\n' ' ')\" > "+distDir+"index.html\n")
+	w.write(filepath.Join(w.dev, place("web/src/a.ts")), "a\n")
+	w.write(w.dev+"/Makefile", ".PHONY: web\nweb:\n\techo \"dist $$(cat web/apps/board/src/*.ts | tr '\\n' ' ')\" > "+distDir+"index.html\n")
 	w.write(w.dev+"/scripts/public-check.sh", fakeScan)
 	if real {
 		for _, f := range []string{"scripts/public-check.sh", "scripts/lib/public-glob.awk"} {
@@ -215,7 +216,7 @@ func makeWorld(t *testing.T, real bool) *world {
 		t.Fatal(err)
 	}
 	w.asker = passAll
-	w.tasks["DEV-1"] = &sdk.Task{ID: "DEV-1", By: "owner(web)"}
+	w.tasks["DEV-1"] = &sdk.Task{ID: "DEV-1", By: "owner(web)", Status: sdk.TaskStatusDoing}
 	w.restart()
 	m := Memo{PublishTried: w.now, Beat: w.now}
 	if err := w.s.Store.SaveMemo(m); err != nil {
@@ -259,7 +260,7 @@ func (w *world) Probe(_ context.Context, h Home, _ time.Time) (Probe, error) {
 	if m := versionSHA.FindStringSubmatch(p.Version); m != nil {
 		broken, known := w.broken[m[1]]
 		if !known {
-			broken = strings.Contains(w.git(w.live, "show", m[1]+":app.txt"), "BROKEN")
+			broken = strings.Contains(w.git(w.live, "show", m[1]+":"+appFile), "BROKEN")
 			w.broken[m[1]] = broken
 		}
 		if broken {
@@ -297,6 +298,13 @@ func (w *world) Task(_ context.Context, id string) (*sdk.Task, error) {
 	return nil, errors.New("找不到")
 }
 
+func (w *world) Goal(_ context.Context, id string) (*sdk.Goal, error) {
+	if g := w.goals[id]; g != nil {
+		return g, nil
+	}
+	return nil, errors.New("找不到")
+}
+
 func (w *world) Ask(_ context.Context, req *sdk.EngineAskRequest) (string, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -325,9 +333,23 @@ func (w *world) branch(name string, files map[string]string) {
 	w.commit(name, files)
 }
 
+// place：測試裡的檔名寫短的，放到可以自動上線的資料夾裡；要放在別處就寫完整路徑（有斜線的照原樣）。
+func place(name string) string {
+	switch {
+	case strings.HasPrefix(name, "web/src/"):
+		return "web/apps/board/" + strings.TrimPrefix(name, "web/")
+	case strings.Contains(name, "/"):
+		return name
+	}
+	return "packages/official/habits/" + name
+}
+
+const appFile = "packages/official/habits/app.txt"
+
 func (w *world) commit(message string, files map[string]string) {
 	w.t.Helper()
 	for p, text := range files {
+		p = place(p)
 		if text == "" {
 			w.git(w.dev, "rm", "-q", p)
 			continue

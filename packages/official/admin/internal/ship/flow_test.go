@@ -57,7 +57,7 @@ func TestSecondItemWaitsAndIsTestedOnTopOfFirst(t *testing.T) {
 	commits := strings.Fields(string(checked))
 	want(t, "第二次測的", commits[len(commits)-1], second.Merge)
 	w.git(w.live, "merge-base", "--is-ancestor", first.Merge, second.Merge)
-	has(t, "第二件測的內容", w.git(w.live, "show", second.Merge+":app.txt"), "hello 2")
+	has(t, "第二件測的內容", w.git(w.live, "show", second.Merge+":"+appFile), "hello 2")
 }
 
 // A3：測試不會過的退回，沒有任何家、正本被動到，後面的照走。
@@ -312,7 +312,7 @@ func TestRestartAfterPushDoesNotPushAgain(t *testing.T) {
 
 // A3：看不出是主人交代的單子一律紅級，等主人點頭；不擋後面的。
 func TestTaskWithoutOwnerIsRed(t *testing.T) {
-	for name, task := range map[string]*sdk.Task{"秘書自己開的": {ID: "DEV-1", By: "code"}, "查不到": nil} {
+	for name, task := range map[string]*sdk.Task{"秘書自己開的": {ID: "DEV-1", By: "code", Status: sdk.TaskStatusDoing}, "查不到": nil} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			delete(w.tasks, "DEV-1")
@@ -324,18 +324,45 @@ func TestTaskWithoutOwnerIsRed(t *testing.T) {
 			it := w.reach(1, StateWaiting)
 			want(t, "等級", string(it.Grade), "red")
 			want(t, "部署", w.deploys(), "")
-			w.tasks["DEV-1"] = &sdk.Task{ID: "DEV-1", By: "code", CriteriaOwner: true}
+			w.tasks["DEV-1"] = &sdk.Task{ID: "DEV-1", By: "code", Status: sdk.TaskStatusDoing, Criteria: "會動", CriteriaOwner: true}
 			w.branch("b2", map[string]string{"other.txt": "two\n"})
 			w.submit("b2")
 			w.reach(2, StateDone)
 			want(t, "第一件", string(w.item(1).State), "waiting_owner")
 		})
 	}
-	for name, task := range map[string]*sdk.Task{"主人開的": {By: "owner(cli)"}, "主人給的條件": {By: "code", CriteriaOwner: true}, "掛在目標下": {By: "code", Goal: "GOAL-3"}} {
-		w := &world{tasks: map[string]*sdk.Task{"DEV-1": task}}
+}
+
+func TestTaskFromOwner(t *testing.T) {
+	doing := sdk.TaskStatusDoing
+	goals := map[string]*sdk.Goal{
+		"GOAL-1": {State: sdk.GoalStateActive, ConfirmedBy: "owner(web)"},
+		"GOAL-2": {State: sdk.GoalStateDraft},
+		"GOAL-3": {State: sdk.GoalStateActive, ConfirmedBy: "owner(web)", Period: "2027-Q1"},
+		"GOAL-4": {State: sdk.GoalStateDone, ConfirmedBy: "owner(web)"},
+	}
+	for name, c := range map[string]struct {
+		task  sdk.Task
+		grade Grade
+	}{
+		"主人開的":       {sdk.Task{By: "owner(cli)", Status: doing}, Green},
+		"主人給的條件":     {sdk.Task{By: "code", Status: doing, Criteria: "會動", CriteriaOwner: true}, Green},
+		"等主人驗收":      {sdk.Task{By: "owner(cli)", Status: sdk.TaskStatusWaitingUser}, Green},
+		"掛在確認過的目標":   {sdk.Task{By: "code", Status: doing, Criteria: "會動", Goal: "[[GOAL-1]]"}, Green},
+		"目標還沒確認":     {sdk.Task{By: "code", Status: doing, Criteria: "會動", Goal: "GOAL-2"}, Red},
+		"期間目標":       {sdk.Task{By: "code", Status: doing, Criteria: "會動", Goal: "GOAL-3"}, Red},
+		"目標已經結了":     {sdk.Task{By: "code", Status: doing, Criteria: "會動", Goal: "GOAL-4"}, Red},
+		"目標查不到":      {sdk.Task{By: "code", Status: doing, Criteria: "會動", Goal: "GOAL-9"}, Red},
+		"掛目標但沒有驗收條件": {sdk.Task{By: "code", Status: doing, Goal: "GOAL-1"}, Red},
+		"標了主人給的卻是空的": {sdk.Task{By: "code", Status: doing, CriteriaOwner: true}, Red},
+		"取消了":        {sdk.Task{By: "owner(cli)", Status: sdk.TaskStatusCancelled}, Red},
+		"結掉了":        {sdk.Task{By: "owner(cli)", Status: sdk.TaskStatusDone}, Red},
+		"還沒開始":       {sdk.Task{By: "owner(cli)", Status: sdk.TaskStatusIdea}, Red},
+	} {
+		w := &world{tasks: map[string]*sdk.Task{"DEV-1": &c.task}, goals: goals}
 		it := &Item{Task: "DEV-1", Grade: Green}
-		if it.gradeTask(context.Background(), w); it.Grade != Green {
-			t.Errorf("%s 不該升級：%v", name, it.Reasons)
+		if it.gradeTask(context.Background(), w); it.Grade != c.grade {
+			t.Errorf("%s：%s %v", name, it.Grade, it.Reasons)
 		}
 	}
 }

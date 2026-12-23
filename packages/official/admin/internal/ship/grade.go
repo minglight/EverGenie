@@ -40,64 +40,120 @@ type pathRule struct {
 
 func rule(g Grade, why, re string) pathRule { return pathRule{g, why, regexp.MustCompile(re)} }
 
-// pathRules 照改到的檔分級，每個檔取命中的裡面最高的；沒命中＝綠。寧可多升：漏掉一個紅的比多問一次糟。
-var pathRules = []pathRule{
-	rule(Red, "檢查與部署的工具", `^(scripts/|Makefile$|\.github/|internal/tools/)`),
-	rule(Red, "檢查的設定", `(^|/)(biome\.json|tsconfig[^/]*\.json|vitest\.config\.[a-z]+|(playwright|vite)\.config\.[a-z]+|\.gitattributes|\.gitignore)$|_script_test\.go$`),
-	rule(Red, "公開前檢查的清單", `^ai_docs/public-(allow|exclude)\.txt$`),
-	rule(Red, "上線程式自己", `^packages/official/admin/(cmd/evergenie-ship|internal/ship)/|^ai_docs/runbooks/ship\.md$`),
-	rule(Red, "審查用的一次性提問", `^packages/official/engine-claude/(cmd/|internal/claude/ask\.go$)`),
-	rule(Red, "相依套件", `(^|/)(go\.mod|go\.sum|go\.work|go\.work\.sum|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc)$`),
-	rule(Red, "登入、信任、權限、家長鎖或密鑰", `^internal/(base/app/(httpserver|parental)|base/app/board/(login|cors|server|host|thismac|voiceshortcut|upload)|base/platform/(owner|identity|parental)|base/engine/policy|feature/trust/|feature/system/accounts/)`),
-	rule(Red, "登入、信任、權限、家長鎖或密鑰", `^packages/official/engine-claude/internal/claude/(lock|settings|account|hook)[^/]*$`), // 秘書能做什麼由這幾支決定
-	rule(Red, "登入、信任、權限、家長鎖或密鑰", `(?i)^(cmd|internal|sdk|web|packages)/.*(login|auth([^o/]|$)|trust|parental|permission|polic(y|ies)|secret|credential|passw|whois|keychain|vapid)[^/]*$`),
-	rule(Red, "登入、信任、權限、家長鎖或密鑰", `(?i)^(cmd|internal|sdk|web|packages)/.*(policy|permission|parental|trust|login)[^/]*/`),
-	rule(Red, "資料格式與遷移", `(?i)^(cmd|internal|sdk|web|packages)/.*migrat|^ai_docs/schemas/|(^|/)schemas/|(^|/)schema[^/]*\.go$|^internal/base/(vault|platform/(layout|install_layout|move|pointer))`),
-	rule(Red, "更新、備份與還原", `^internal/feature/system/(update|homebackup|gitbackup|backupsweep)/|^internal/base/(app/board|platform)/home_backup|^INSTALL\.md$`),
+// autoPaths 是可以自動上線的地方，只寫在這裡。不在裡面的一律紅：新的資料夾、新套件、沒見過的檔案種類都要先問過主人，
+// 再改這張表（改這張表本身也是紅的）。大小寫要完全一樣。同一個檔命中好幾條取最高的。
+var autoPaths = []pathRule{
+	rule(Green, "", `^README\.md$|^ai_docs/([^/]+|(modules|guides|runbooks)/[^/]+)\.md$`),                                                                   // 一般文件（授權規則另外列紅）
+	rule(Green, "", `^docs/images/[^/]+\.(png|jpg)$`),                                                                                                       // 文件的圖；新圖片看不到內容，另外會升紅
+	rule(Green, "", `^web/(apps/board|packages/(ui|sdk-web))/src/.+\.(ts|tsx|css)$`),                                                                        // 看板畫面與文字
+	rule(Green, "", `^web/apps/board/e2e/.+\.(ts|tsx|toml|json)$`),                                                                                          // 看板的瀏覽器測試
+	rule(Green, "", `^internal/base/app/board/dist/(\.source-hash|index\.html|sw\.js|assets/[^/]+\.(js|css))$`),                                             // 看板打包檔：另外從原始碼重打包比對
+	rule(Green, "", `^internal/feature/(tasks|agents|packages|system)/.+\.(go|md|golden)$`),                                                                 // 一般功能
+	rule(Green, "", `^packages/official/(body|closet|closet-mine|fitness|habits|health|nutrition|personas)/(.+/)?[^/]+\.(go|ts|tsx|css|md|json|txt|toml)$`), // 已經有的套件
+	rule(Green, "", `^packages/official/(admin|secretaries|engine-claude)/(.+/)?[^/]+\.(go|ts|tsx|css|md|json|jsonl|txt|toml)$`),
 
-	rule(Yellow, "對話與引擎", `^internal/base/(session|engine|bus|timer)/|^packages/official/engine-claude/`),
-	rule(Yellow, "收送話與通知", `^internal/feature/(chat|inbox)/`),
+	rule(Yellow, "對話與引擎", `^internal/base/(session|engine|bus|timer)/.+\.(go|md|jsonl)$|^packages/official/engine-claude/`),
+	rule(Yellow, "收送話與通知", `^internal/feature/(chat|inbox)/.+\.go$`),
 	rule(Yellow, "排程", `^internal/feature/tasks/job/`),
-	rule(Yellow, "共用規則與秘書的職責", `^internal/base/agent/|^internal/feature/agents/|^packages/official/secretaries/|(^|/)(AGENTS|CLAUDE|SKILL)\.md$|(^|/)agents/[^/]+/`),
-	rule(Yellow, "核心的啟動與共用部分", `^cmd/evergenie/|^internal/base/(app|platform)/|^sdk/`),
+	rule(Yellow, "共用規則與秘書的職責", `^internal/base/agent/.+\.(go|md|txt)$|^internal/feature/agents/|^packages/official/secretaries/|^packages/official/.+/(SKILL\.md|agents/.+)$`),
+	rule(Yellow, "核心的啟動與共用部分", `^cmd/evergenie/.+\.(go|md|toml)$|^internal/base/(app|platform)/([^/]+/)*[^/]+\.go$|^sdk/.+\.(go|golden|removed)$`),
 }
 
+// redPaths 不管在哪裡都要主人點頭，比對不分大小寫。
+var redPaths = []pathRule{
+	rule(Red, "隱藏檔或隱藏資料夾", `(^|/)\.[^/]`),
+	rule(Red, "檢查與部署的工具", `^(scripts|\.github|internal/tools)(/|$)|(^|/)(gnu)?makefile$|\.mk$`),
+	rule(Red, "測試與建置的設定", `(^|/)(biome\.jsonc?|[jt]sconfig[^/]*\.json|[^/]*\.config(\.[^/]+)?\.[a-z]+|vite-plugin[^/]*|vitest\.[^/]*|(global[-.]?)?(setup|teardown)\.[cm]?[jt]s)$|_script_test\.go$`),
+	rule(Red, "公開前檢查的清單", `^ai_docs/public-(allow|exclude)\.txt$`),
+	rule(Red, "誰可以做什麼的規則", `(^|/)(agents|claude)\.md$|^ai_docs/conventions/|^ai_docs/runbooks/(ship|release|public-release|homes)\.md$|^ai_docs/modules/admin\.md$`),
+	rule(Red, "上線程式自己", `^packages/official/admin/(cmd/evergenie-ship|internal/ship)/`),
+	rule(Red, "審查用的一次性提問", `^packages/official/engine-claude/(cmd/|internal/claude/ask\.go$)`),
+	rule(Red, "相依套件", `(^|/)(go\.mod|go\.sum|go\.work|go\.work\.sum|package\.json|pnpm-workspace\.yaml|requirements[^/]*\.txt|npm-shrinkwrap\.json|[^/]*[-.]lock(b|file)?(\.(json|ya?ml|toml|hcl))?|\.npmrc|\.pnpmfile\.[a-z]+)$|(^|/)(vendor|patches|node_modules)/`),
+	rule(Red, "套件的宣告與權限", `^packages/.*/package\.toml$`),
+	rule(Red, "登入、信任、權限、家長鎖或密鑰", `^internal/(base/app/(httpserver|parental)|base/app/board/(login|cors|server|host|thismac|voiceshortcut|upload)|base/platform/(owner|identity|parental)|base/engine/policy|feature/trust/|feature/system/accounts/)`),
+	rule(Red, "登入、信任、權限、家長鎖或密鑰", `^packages/official/engine-claude/internal/claude/(lock|settings|account|hook)[^/]*$`), // 秘書能做什麼由這幾支決定
+	rule(Red, "登入、信任、權限、家長鎖或密鑰", `^(cmd|internal|sdk|web|packages)/.*(login|auth([^o/]|$)|trust|parental|permission|polic(y|ies)|secret|credential|passw|whois|keychain|vapid)[^/]*$`),
+	rule(Red, "登入、信任、權限、家長鎖或密鑰", `^(cmd|internal|sdk|web|packages)/.*(policy|permission|parental|trust|login)[^/]*/`),
+	rule(Red, "資料格式與遷移", `^(cmd|internal|sdk|web|packages)/.*migrat|^ai_docs/schemas/|(^|/)schemas/|(^|/)schema[^/]*\.go$|^internal/base/(vault|platform/(layout|install_layout|move|pointer))`),
+	rule(Red, "更新、備份與還原", `^internal/feature/system/(update|homebackup|gitbackup|backupsweep)/|^internal/base/(app/board|platform)/home_backup|^install\.md$`),
+	rule(Red, "把東西送出去", `^internal/feature/inbox/push/`),
+}
+
+const outsideWhy = "不在可以自動上線的清單裡的地方"
+
 func gradePath(p string) (Grade, string) {
-	g, why := Green, ""
-	for _, r := range pathRules {
+	low := strings.ToLower(foldPath(p))
+	if !notRed[p] {
+		for _, r := range redPaths {
+			if r.re.MatchString(low) {
+				return Red, r.why
+			}
+		}
+	}
+	g, why := Grade(""), ""
+	for _, r := range autoPaths {
 		if gradeRank[r.grade] > gradeRank[g] && r.re.MatchString(p) {
 			g, why = r.grade, r.why
 		}
 	}
+	if g == "" {
+		return Red, outsideWhy
+	}
 	return g, why
+}
+
+// notRed 是名字剛好撞到紅級規則的，只放一模一樣的路徑。
+var notRed = map[string]bool{
+	distDir + ".source-hash":    true, // 看板打包檔的指紋；改到就會從原始碼重新打包比對（checkDist）
+	"ai_docs/modules/agents.md": true, // 秘書名冊那個模組的說明卡，不是給 AI 的規則檔
 }
 
 var (
 	testFileRE = regexp.MustCompile(`(_test\.go|\.(test|spec)\.[cm]?[jt]sx?|-test\.sh)$`)
-	assertRE   = regexp.MustCompile(`\bt\.(Error|Errorf|Fatal|Fatalf|Fail|FailNow)\(|\bexpect\(|\bassert[A-Z(.]|^\s*check "`)
-	skipRE     = regexp.MustCompile(`\bt\.Skip|testing\.Short\(\)|\b(it|test|describe)\.(skip|only|todo|fixme)\b|\bx(it|describe)\(|//go:build`)
-	mediaRE    = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp|avif|heic|svg|ico|pdf|mp[34]|mov|m4a|wav|woff2?|ttf|otf|zip|gz|tgz|sqlite|db)$`)
-	screenRE   = regexp.MustCompile(`^web/(apps|packages)/.*\.(tsx|css|html)$|^packages/[^/]+/[^/]+/pages/.*\.(tsx|css)$`)
+	testAreaRE = regexp.MustCompile(`(^|/)(testdata|e2e)/`)
+	// 這些檔名 go test 不跑，或只在別的平台跑。
+	notRunRE = regexp.MustCompile(`(^|/)(testdata|vendor|[_.][^/]*)(/|$)|_(aix|android|darwin|dragonfly|freebsd|hurd|illumos|ios|js|linux|nacl|netbsd|openbsd|plan9|solaris|wasip1|windows|zos|386|amd64|arm|arm64|loong64|mips|mips64|mips64le|mipsle|ppc64|ppc64le|riscv64|s390x|wasm)_test\.go$`)
+	assertRE = regexp.MustCompile(`\bt\.(Error|Errorf|Fatal|Fatalf|Fail|FailNow)\(|\bexpect\(|\bassert[A-Z(.]|(?m:^\s*check ")`)
+	caseRE   = regexp.MustCompile(`(?m:^func (Test|Fuzz)\w*\()|\b(it|test)(\.each)?\(`)
+	skipRE   = regexp.MustCompile(`\bt\.Skip|testing\.Short\(\)|\b(it|test|describe)\.(skip|only|todo|fixme|skipIf|runIf)\b|\bx(it|describe)\(|//go:build|// \+build|\bif (false|!true)\b`)
+	mediaRE  = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp|avif|heic|svg|ico|pdf|mp[34]|mov|m4a|wav|woff2?|ttf|otf|zip|gz|tgz|sqlite|db)$`)
+	screenRE = regexp.MustCompile(`^web/(apps|packages)/.*\.(tsx|css|html)$|^packages/[^/]+/[^/]+/pages/.*\.(tsx|css)$`)
+	codeRE   = regexp.MustCompile(`\.(go|[cm]?[jt]sx?)$`)
 )
+
+// 主人定案：刪資料、花錢或對外發送要先問。看新增的那幾行有沒有這些呼叫；防的是沒注意到，不是存心藏。
+var dangers = []pathRule{
+	rule(Red, "刪檔", `\bos\.(Remove|RemoveAll|Truncate)\b|\b(syscall|unix)\.(Unlink|Rmdir|Unlinkat)\b|\b(unlink|unlinkSync|rmSync|rmdirSync)\(`),
+	rule(Red, "執行外部程式", `\bexec\.Command|"os/exec"|\bos\.StartProcess\b|\b(syscall|unix)\.(Exec|ForkExec)\b|child_process|"(plugin|C)"|//go:(generate|linkname)`),
+	rule(Red, "對外連線", `\bhttp\.(Get|Post|PostForm|Head|NewRequest|Client|DefaultClient|Transport|Serve|ListenAndServe)|\bnet\.(Dial|Listen)|"(net/smtp|net/rpc|crypto/tls)"|\b(tls|websocket)\.Dial|\bfetch\(|\bXMLHttpRequest\b|\bnew (WebSocket|EventSource)\(|\bsendBeacon\(|["'\x60]https?://`),
+	rule(Red, "寄信或推播", `(?i)\bsmtp\.|web-?push\.|\bnotif(y|ier|ications?)\w*\.(send|push|create)\w*\(|\bNewNotifyClient\(`),
+	rule(Red, "把字串當程式或網頁執行", `\beval\(|\bnew Function\(|dangerouslySetInnerHTML|\binnerHTML\s*=`),
+}
+
+// ownPower：檔案裡本來就會刪檔或執行外部程式，改它的哪一行都可能改到「刪什麼、執行什麼」。
+var ownPower = regexp.MustCompile(`\bos\.(Remove|RemoveAll)\(|\bexec\.Command`)
 
 // change 是一個改到的檔。
 type change struct {
-	Status byte // A、M、D、R…
-	Path   string
-	From   string // 改名前
+	Status           byte // A、M、D、R…
+	Path             string
+	From             string // 改名前
+	OldMode, NewMode string
+	OldSHA, NewSHA   string
 }
 
 func changes(ctx context.Context, r repo, base, tip string) ([]change, error) {
-	rows, err := r.zlines(ctx, "diff", "-z", "-M", "--name-status", base, tip)
+	rows, err := r.zlines(ctx, "diff", "-z", "-M", "--raw", "--no-abbrev", base, tip)
 	if err != nil {
 		return nil, err
 	}
 	var out []change
 	for i := 0; i < len(rows); {
-		if rows[i] == "" || i+1 >= len(rows) {
+		f := strings.Fields(strings.TrimPrefix(rows[i], ":"))
+		if len(f) != 5 || i+1 >= len(rows) {
 			return nil, fmt.Errorf("看不懂 git 列出的改動")
 		}
-		c := change{Status: rows[i][0], Path: rows[i+1]}
+		c := change{OldMode: f[0], NewMode: f[1], OldSHA: f[2], NewSHA: f[3], Status: f[4][0], Path: rows[i+1]}
 		i += 2
 		if c.Status == 'R' || c.Status == 'C' {
 			if i >= len(rows) {
@@ -111,79 +167,175 @@ func changes(ctx context.Context, r repo, base, tip string) ([]change, error) {
 	return out, nil
 }
 
-// gradeFiles 照路徑分級；同一個原因只寫一次，附前幾個檔名。
-func (it *Item) gradeFiles(files []change) {
-	it.raise(Green, "")
-	found := map[string][]string{}
-	var order []string
-	for _, c := range files {
-		for _, p := range []string{c.Path, c.From} { // 改名的新舊兩個位置都算：從紅的地方搬走也是動到紅的
-			g, why := gradePath(p)
-			if p == "" || g == Green {
-				continue
-			}
-			key := string(g) + "\x00" + why
-			if found[key] == nil {
-				order = append(order, key)
-			}
-			found[key] = append(found[key], p)
+const plainFile = "100644"
+
+// gradeMode：符號連結、子模組、可以執行的檔、權限位元改變，光看路徑與內容看不出來。
+func gradeMode(c change) string {
+	for _, m := range []string{c.OldMode, c.NewMode} {
+		switch m {
+		case "120000":
+			return "符號連結"
+		case "160000":
+			return "子模組"
 		}
 	}
-	for _, key := range order {
+	if c.OldMode != c.NewMode && c.Status != 'D' && (c.Status != 'A' || c.NewMode != plainFile) {
+		return "檔案的執行權限"
+	}
+	return ""
+}
+
+// gradeFiles 照路徑與檔案種類分級；同一個原因只寫一次，附前幾個檔名。
+func (it *Item) gradeFiles(files []change) {
+	it.raise(Green, "")
+	why := reasons{}
+	for _, c := range files {
+		if m := gradeMode(c); m != "" {
+			why.add(Red, m, c.Path)
+		}
+		for _, p := range []string{c.Path, c.From} { // 改名的新舊兩個位置都算：從紅的地方搬走也是動到紅的
+			if p == "" {
+				continue
+			}
+			if g, w := gradePath(p); g != Green {
+				why.add(g, w, p)
+			}
+		}
+	}
+	why.raise(it, "改到")
+}
+
+// reasons 把同一個原因的檔收在一起，照先看到的順序。
+type reasons map[string][]string
+
+func (r reasons) add(g Grade, why, path string) {
+	key := string(g) + "\x00" + why
+	if r[key] == nil {
+		r["order"] = append(r["order"], key)
+	}
+	r[key] = append(r[key], path)
+}
+
+func (r reasons) raise(it *Item, verb string) {
+	for _, key := range r["order"] {
 		g, why, _ := strings.Cut(key, "\x00")
-		names := found[key]
+		names := r[key]
 		more := ""
 		if len(names) > 3 {
 			more = fmt.Sprintf(" 等 %d 個檔", len(names))
 			names = names[:3]
 		}
-		it.raise(Grade(g), "改到"+why+"（"+strings.Join(names, "、")+more+"）")
+		it.raise(Grade(g), verb+why+"（"+strings.Join(names, "、")+more+"）")
 	}
 }
 
-// gradeTests：測試被刪、被跳過、斷言變少就升紅。改名不算刪（from 有寫）。
-func (it *Item) gradeTests(ctx context.Context, r repo, base, tip string, files []change) error {
-	asserts := 0
-	for _, c := range files {
-		if c.Status == 'D' && testFileRE.MatchString(c.Path) {
-			it.raise(Red, "刪掉測試檔 "+c.Path)
-		}
-		if c.Status == 'R' && testFileRE.MatchString(c.From) && !testFileRE.MatchString(c.Path) {
-			it.raise(Red, "把測試檔改名成不會跑的 "+c.Path)
-		}
+func isTest(p string) bool { return testFileRE.MatchString(p) || testAreaRE.MatchString(p) }
+
+const noBlob = "0000000000000000000000000000000000000000"
+
+func (r repo) blob(ctx context.Context, sha string) (string, error) {
+	if sha == noBlob {
+		return "", nil
 	}
-	diff, err := r.lines(ctx, "diff", "-M", "-U0", base, tip)
+	var out string
+	err := r.objects(ctx, "blob", []string{sha}, func(_ int, data []byte) error { out = string(data); return nil })
+	return out, err
+}
+
+// added 是一個檔新增的行。直接比兩份內容，不靠解析整份差異裡的檔名：內容自己可以寫得像檔名那一行。
+func added(ctx context.Context, r repo, c change) (string, error) {
+	if c.OldSHA == noBlob {
+		return r.blob(ctx, c.NewSHA)
+	}
+	if c.NewSHA == noBlob || c.NewSHA == c.OldSHA {
+		return "", nil
+	}
+	rows, err := r.lines(ctx, "diff", "-U0", "--text", "--no-ext-diff", "--no-textconv", "--no-color", c.OldSHA, c.NewSHA)
 	if err != nil {
-		return err
+		return "", err
 	}
-	file, skipped := "", map[string]bool{}
-	for _, l := range diff {
-		if strings.HasPrefix(l, "+++ ") {
-			if p := strings.TrimPrefix(l, "+++ b/"); p != l {
-				file = strings.Trim(p, "\"\t")
-			}
-			continue // 刪掉的檔（+++ /dev/null）沿用 --- 那行的名字
-		}
-		if strings.HasPrefix(l, "--- ") {
-			file = strings.Trim(strings.TrimPrefix(l, "--- a/"), "\"\t")
-			continue
-		}
-		if len(l) == 0 || !testFileRE.MatchString(file) {
-			continue
-		}
-		switch l[0] {
-		case '+':
-			asserts += len(assertRE.FindAllString(l[1:], -1))
-			if skipRE.MatchString(l[1:]) && !skipped[file] {
-				skipped[file] = true
-				it.raise(Red, "測試裡加了跳過的寫法（"+file+"）")
-			}
-		case '-':
-			asserts -= len(assertRE.FindAllString(l[1:], -1))
+	var out []string
+	in := false
+	for _, l := range rows {
+		if strings.HasPrefix(l, "@@") { // 內容的行一定以 + - 或空格開頭，不會跟這行混在一起
+			in = true
+		} else if in && strings.HasPrefix(l, "+") {
+			out = append(out, l[1:])
 		}
 	}
-	if asserts < 0 {
-		it.raise(Red, fmt.Sprintf("測試的檢查少了 %d 個", -asserts))
+	return strings.Join(out, "\n"), nil
+}
+
+// gradeContent：新增的行會刪檔、執行程式、對外連線、寄東西就升紅；平常算綠的檔本來就會刪檔或執行程式的，改到也升紅。
+func (it *Item) gradeContent(ctx context.Context, r repo, files []change) error {
+	why, own := reasons{}, reasons{}
+	for _, c := range files {
+		if c.NewMode == "160000" || !codeRE.MatchString(c.Path) && !codeRE.MatchString(c.From) || strings.HasPrefix(c.Path, distDir) || c.Status == 'D' && isTest(c.Path) || c.Status != 'D' && isTest(c.Path) {
+			continue
+		}
+		text, err := added(ctx, r, c)
+		if err != nil {
+			return err
+		}
+		for _, d := range dangers {
+			if d.re.MatchString(text) {
+				why.add(Red, d.why, c.Path)
+			}
+		}
+		if g, _ := gradePath(c.Path); g != Green {
+			continue
+		}
+		before, err := r.blob(ctx, c.OldSHA)
+		if err != nil {
+			return err
+		}
+		if ownPower.MatchString(before) {
+			own.add(Red, "本來就會刪檔或執行外部程式的檔", c.Path)
+		}
+	}
+	why.raise(it, "新增的程式會")
+	own.raise(it, "改到")
+	return nil
+}
+
+// gradeTests：測試檔被刪、搬到不會跑的地方、多了跳過的寫法、任何一個檔的檢查或測試變少就升紅。
+func (it *Item) gradeTests(ctx context.Context, r repo, files []change) error {
+	for _, c := range files {
+		from := c.From
+		if from == "" && c.OldSHA != noBlob {
+			from = c.Path
+		}
+		was, now := testFileRE.MatchString(from), c.Status != 'D' && testFileRE.MatchString(c.Path)
+		switch {
+		case was && c.Status == 'D':
+			it.raise(Red, "刪掉測試檔 "+c.Path)
+			continue
+		case was && !now, now && notRunRE.MatchString(c.Path) && (from == "" || !notRunRE.MatchString(from)):
+			it.raise(Red, "測試檔變成不會跑的 "+c.Path)
+			continue
+		case !now:
+			continue
+		}
+		before, err := r.blob(ctx, c.OldSHA)
+		if err != nil {
+			return err
+		}
+		after, err := r.blob(ctx, c.NewSHA)
+		if err != nil {
+			return err
+		}
+		count := func(re *regexp.Regexp) (int, int) {
+			return len(re.FindAllString(before, -1)), len(re.FindAllString(after, -1))
+		}
+		if a, b := count(skipRE); b > a {
+			it.raise(Red, "測試裡加了跳過的寫法（"+c.Path+"）")
+		}
+		if a, b := count(assertRE); b < a {
+			it.raise(Red, fmt.Sprintf("測試的檢查少了 %d 個（%s）", a-b, c.Path))
+		}
+		if a, b := count(caseRE); b < a {
+			it.raise(Red, fmt.Sprintf("測試少了 %d 個（%s）", a-b, c.Path))
+		}
 	}
 	return nil
 }
@@ -197,20 +349,26 @@ func screens(files []change) bool {
 	return false
 }
 
-// TaskSource 查任務單。
+// TaskSource 查任務單與目標。
 type TaskSource interface {
 	Task(ctx context.Context, id string) (*sdk.Task, error)
+	Goal(ctx context.Context, id string) (*sdk.Goal, error)
 }
 
 type liveTasks struct{ cfg *Config }
 
-func (l liveTasks) Task(ctx context.Context, id string) (*sdk.Task, error) {
+func (l liveTasks) call(ctx context.Context, do func(context.Context, *sdk.Client) error) error {
 	h, _ := l.cfg.home(l.cfg.Notify.Home)
-	var task *sdk.Task
-	err := l.cfg.dial(ctx, h, func(c *sdk.Client) error {
+	return l.cfg.dial(ctx, h, func(c *sdk.Client) error {
 		call, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		res, err := sdk.NewTasksClient(c).Get(call, &sdk.TasksGetRequest{ID: id})
+		return do(call, c)
+	})
+}
+
+func (l liveTasks) Task(ctx context.Context, id string) (task *sdk.Task, err error) {
+	err = l.call(ctx, func(ctx context.Context, c *sdk.Client) error {
+		res, err := sdk.NewTasksClient(c).Get(ctx, &sdk.TasksGetRequest{ID: id})
 		if err == nil {
 			task = res.Task
 		}
@@ -219,14 +377,44 @@ func (l liveTasks) Task(ctx context.Context, id string) (*sdk.Task, error) {
 	return task, err
 }
 
-// gradeTask：這件是不是主人交代的（主人開的單、主人給的驗收條件、或掛在 Goal 底下）；看不出來就升紅。
+func (l liveTasks) Goal(ctx context.Context, id string) (goal *sdk.Goal, err error) {
+	err = l.call(ctx, func(ctx context.Context, c *sdk.Client) error {
+		res, err := sdk.NewGoalsClient(c).Get(ctx, &sdk.GoalsGetRequest{ID: id})
+		if err == nil {
+			goal = res.Goal
+		}
+		return err
+	})
+	return goal, err
+}
+
+// gradeTask：這件是不是主人交代的；看不出來就升紅。單子要還在做，而且是主人開的、有主人給的驗收條件，或掛在主人確認過的目標底下
+// （跟秘書能不能自己結單同一套看法；這裡多要求目標還在進行中）。
+// 「主人給的驗收條件」是秘書自己標的：防的是忘了問，不防存心亂標。
 func (it *Item) gradeTask(ctx context.Context, src TaskSource) {
 	t, err := src.Task(ctx, it.Task)
-	switch {
-	case err != nil || t == nil:
+	if err != nil || t == nil {
 		it.raise(Red, "查不到單子 "+it.Task+"，不知道是不是主人交代的")
-	case strings.HasPrefix(t.By, "owner(") || t.CriteriaOwner || t.Goal != "":
-	default:
-		it.raise(Red, it.Task+" 不是主人交代的（單子不是主人開的、沒有主人給的驗收條件、也沒有掛目標）")
+		return
 	}
+	switch t.Status {
+	case sdk.TaskStatusDoing, sdk.TaskStatusWaitingUser, sdk.TaskStatusWaitingExternal:
+	default:
+		it.raise(Red, it.Task+" 不在進行中（還沒開始、已經結掉或取消）")
+		return
+	}
+	if strings.HasPrefix(t.By, "owner(") || t.Criteria != "" && t.CriteriaOwner {
+		return
+	}
+	if id := strings.TrimSuffix(strings.TrimPrefix(t.Goal, "[["), "]]"); id != "" && t.Criteria != "" {
+		g, err := src.Goal(ctx, id)
+		if err != nil || g == nil {
+			it.raise(Red, "查不到 "+it.Task+" 掛的目標 "+id+"，不知道是不是主人交代的")
+			return
+		}
+		if g.ConfirmedBy != "" && g.State == sdk.GoalStateActive && g.Period == "" {
+			return
+		}
+	}
+	it.raise(Red, it.Task+" 不是主人交代的（單子不是主人開的、沒有主人給的驗收條件，也沒有掛在主人確認過、還在進行的目標底下；期間目標不算）")
 }

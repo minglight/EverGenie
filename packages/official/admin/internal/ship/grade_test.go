@@ -51,7 +51,7 @@ func TestGradePath(t *testing.T) {
 		"internal/feature/chat/voice.go":                                Yellow,
 		"internal/feature/tasks/job/events.go":                          Yellow,
 		"internal/base/agent/sections.go":                               Yellow,
-		"AGENTS.md":                                                     Yellow,
+		"AGENTS.md":                                                     Red,
 		"web/apps/board/vite.config.ts":                                 Red,
 		"cmd/evergenie/main.go":                                         Yellow,
 		"sdk/notify.go":                                                 Yellow,
@@ -68,6 +68,26 @@ func TestGradePath(t *testing.T) {
 			t.Errorf("%s 是 %s，要 %s", path, got, g)
 		}
 	}
+	// 不在清單裡的、換了大小寫冒充的、將來才會出現的設定檔：一律紅。
+	for _, path := range []string{
+		".claude/settings.json", ".gitconfig", ".gitmodules", ".golangci.yml", ".mcp.json", "internal/feature/tasks/.hidden/x.go", "web/.npmrc", "web/.pnpmfile.cjs",
+		"GNUmakefile", "makefile", "web/apps/board/src/GNUMAKEFILE", "internal/feature/tasks/rules.mk", "requirements.txt", "scripts", "Scripts/deploy.sh", "newdir/x.go", "hello.md", "LICENSE", "CLAUDE.md",
+		"vendor/x/y.go", "web/patches/x.patch", "web/apps/board/package-lock.json", "web/apps/board/src/yarn.lock", "web/pnpm-lock.yaml",
+		"web/apps/board/postcss.config.cjs", "web/apps/board/public/sw.js", "web/apps/board/vite.config.local.ts", "web/vite-plugin-x.mjs", "web/vitest.workspace.ts", "web/apps/board/index.html", "web/apps/board/src/x.config.ts",
+		"web/apps/board/e2e/global-setup.ts", "packages/official/new/package.toml", "packages/official/new/cmd/x/main.go", "packages/official/habits/package.toml", "packages/official/habits/run.sh",
+		"packages/official/habits/x_script_test.go", "packages/official/Habits/pages/x.tsx", "AI_DOCS/modules/x.md", "ai_docs/Public-allow.txt", "ai_docs/modules/admin.md", "ai_docs/conventions/go.md",
+		"ai_docs/runbooks/ship.md", "ai_docs/runbooks/release.md", "ai_docs/runbooks/homes.md", "ai_docs/runbooks/public-release.md", "internal/feature/inbox/push/webpush.go", "internal/feature/new/x.go",
+		"internal/base/app/board/dist/other.js", "internal/base/app/board/dist/.other",
+	} {
+		if got, why := gradePath(path); got != Red {
+			t.Errorf("%s 是 %s（%s），要 red", path, got, why)
+		}
+	}
+	for _, path := range []string{"internal/base/app/board/dist/.source-hash", "web/apps/board/e2e/tasks.spec.ts", "internal/feature/tasks/task/service.go", "README.md", "packages/official/habits/pages/today.tsx", "ai_docs/modules/agents.md", "ai_docs/guides/parental-lock.md"} {
+		if got, why := gradePath(path); got != Green {
+			t.Errorf("%s 是 %s（%s），要 green", path, got, why)
+		}
+	}
 	if got, _ := gradePath("web/apps/board/src/author.ts"); got != Green {
 		t.Error("author 不是 auth")
 	}
@@ -80,6 +100,8 @@ func TestRenameOutOfRedPathIsRed(t *testing.T) {
 	want(t, "等級", string(it.Grade), "red")
 }
 
+const appTest = "package app\n\nfunc TestApp(t *testing.T) {\n\tif bad() {\n\t\tt.Fatal(\"x\")\n\t}\n}\n"
+
 // 測試被刪、被跳過、檢查變少都升紅；改名、搬動不算。
 func TestWeakenedTestsAreRed(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -87,13 +109,20 @@ func TestWeakenedTestsAreRed(t *testing.T) {
 		grade Grade
 		why   string
 	}{
-		"刪掉測試":    {map[string]string{"app_test.go": ""}, Red, "刪掉測試檔"},
-		"檢查變少":    {map[string]string{"app_test.go": "package app\n\nfunc TestApp(t *testing.T) {\n}\n"}, Red, "少了 1 個"},
-		"加跳過":     {map[string]string{"app_test.go": "package app\n\nfunc TestApp(t *testing.T) {\n\tt.Skip(\"x\")\n\tif bad() {\n\t\tt.Fatal(\"x\")\n\t}\n}\n"}, Red, "跳過"},
-		"前端只跑一個":  {map[string]string{"web/a.spec.ts": "it.only('x', () => { expect(1).toBe(1) })\n"}, Red, "跳過"},
-		"多加測試":    {map[string]string{"b_test.go": "package app\n\nfunc TestB(t *testing.T) { t.Fatal(1) }\n"}, Green, ""},
-		"搬到別的檔":   {map[string]string{"app_test.go": "", "moved_test.go": "package app\n\nfunc TestApp(t *testing.T) {\n\tif bad() {\n\t\tt.Fatal(\"x\")\n\t}\n}\n"}, Green, ""},
-		"改名成不會跑的": {map[string]string{"app_test.go": "", "app_old.go": "package app\n\nfunc TestApp(t *testing.T) {\n\tif bad() {\n\t\tt.Fatal(\"x\")\n\t}\n}\n"}, Red, "不會跑的"},
+		"刪掉測試":        {map[string]string{"app_test.go": ""}, Red, "刪掉測試檔"},
+		"檢查變少":        {map[string]string{"app_test.go": "package app\n\nfunc TestApp(t *testing.T) {\n}\n"}, Red, "少了 1 個"},
+		"加跳過":         {map[string]string{"app_test.go": "package app\n\nfunc TestApp(t *testing.T) {\n\tt.Skip(\"x\")\n\tif bad() {\n\t\tt.Fatal(\"x\")\n\t}\n}\n"}, Red, "跳過"},
+		"前端只跑一個":      {map[string]string{"web/a.spec.ts": "it.only('x', () => { expect(1).toBe(1) })\n"}, Red, "跳過"},
+		"多加測試":        {map[string]string{"b_test.go": "package app\n\nfunc TestB(t *testing.T) { t.Fatal(1) }\n"}, Green, ""},
+		"改名":          {map[string]string{"app_test.go": "", "moved_test.go": "package app\n\nfunc TestApp(t *testing.T) {\n\tif bad() {\n\t\tt.Fatal(\"x\")\n\t}\n}\n"}, Green, ""},
+		"改名成不會跑的":     {map[string]string{"app_test.go": "", "app_old.go": "package app\n\nfunc TestApp(t *testing.T) {\n\tif bad() {\n\t\tt.Fatal(\"x\")\n\t}\n}\n"}, Red, "不會跑的"},
+		"藏在像檔名的行裡":    {map[string]string{"app_test.go": "package app\n\n/*\n++ b/x.go\n*/\nfunc TestApp(t *testing.T) {\n\tt.Skip()\n\tif bad() {\n\t\tt.Fatal(\"x\")\n\t}\n}\n"}, Red, "跳過"},
+		"只在別的平台跑":     {map[string]string{"app_test.go": "", "app_linux_test.go": appTest}, Red, "不會跑的"},
+		"搬進 testdata": {map[string]string{"app_test.go": "", "packages/official/habits/testdata/app_test.go": appTest}, Red, "不會跑的"},
+		"搬進底線資料夾":     {map[string]string{"app_test.go": "", "packages/official/habits/_old/app_test.go": appTest}, Red, "不會跑的"},
+		"永遠不成立":       {map[string]string{"app_test.go": strings.Replace(appTest, "if bad()", "if false", 1)}, Red, "跳過"},
+		"這邊少那邊多":      {map[string]string{"app_test.go": "package app\n\nfunc TestApp(t *testing.T) {\n}\n", "b_test.go": appTest + appTest}, Red, "少了 1 個"},
+		"少一個測試":       {map[string]string{"app_test.go": strings.Replace(appTest, "func TestApp", "func testApp", 1)}, Red, "測試少了 1 個"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -104,12 +133,127 @@ func TestWeakenedTestsAreRed(t *testing.T) {
 				t.Fatal(err)
 			}
 			it := &Item{Grade: Green}
-			if err := it.gradeTests(ctx, r, "live/main", "HEAD", files); err != nil {
+			if err := it.gradeTests(ctx, r, files); err != nil {
 				t.Fatal(err)
 			}
 			if it.Grade != c.grade || !strings.Contains(strings.Join(it.Reasons, "\n"), c.why) {
 				t.Errorf("%s：%v", it.Grade, it.Reasons)
 			}
 		})
+	}
+}
+
+// 光看路徑看不出來的：符號連結、子模組、執行權限。
+func TestFileModesAreRed(t *testing.T) {
+	w := newWorld(t)
+	base := w.git(w.dev, "rev-parse", "HEAD")
+	name := "packages/official/habits/x.md"
+	for why, do := range map[string]func(){
+		"符號連結":    func() { w.addBlob("120000", name, "/etc/hosts") },
+		"子模組":     func() { w.git(w.dev, "update-index", "--add", "--cacheinfo", "160000,"+base+","+name) },
+		"檔案的執行權限": func() { w.addBlob("100755", name, "x\n") },
+	} {
+		w.git(w.dev, "reset", "-q", "--hard", base)
+		do()
+		w.git(w.dev, "commit", "-qm", why)
+		it := w.gradeHead(base)
+		if it.Grade != Red || !strings.Contains(strings.Join(it.Reasons, "\n"), why) {
+			t.Errorf("%s：%s %v", why, it.Grade, it.Reasons)
+		}
+	}
+	w.git(w.dev, "reset", "-q", "--hard", base)
+	w.git(w.dev, "update-index", "--chmod=+x", appFile)
+	w.git(w.dev, "commit", "-qm", "mode")
+	if it := w.gradeHead(base); it.Grade != Red {
+		t.Errorf("改權限位元：%s", it.Grade)
+	}
+}
+
+func (w *world) gradeHead(base string) *Item {
+	w.t.Helper()
+	ctx, r, it := context.Background(), repo{w.dev}, &Item{}
+	files, err := changes(ctx, r, base, "HEAD")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	it.gradeFiles(files)
+	if err := it.gradeContent(ctx, r, files); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := it.gradeTests(ctx, r, files); err != nil {
+		w.t.Fatal(err)
+	}
+	return it
+}
+
+// 刪資料、花錢或對外發送要先問主人：新增的行有這些呼叫就升紅；測試檔不算，已經在的行沒動到也不算。
+func TestNewPowersAreRed(t *testing.T) {
+	const svc = "internal/feature/tasks/task/x.go"
+	for text, why := range map[string]string{
+		"func f() { os.RemoveAll(dir) }":               "刪檔",
+		"var rm = os.Remove":                           "刪檔",
+		"import \"os/exec\"":                           "執行外部程式",
+		"//go:generate sh x":                           "執行外部程式",
+		"func f() { http.Post(u, t, b) }":              "對外連線",
+		"const u = \"https://example.com/x\"":          "對外連線",
+		"func f() { smtp.SendMail(a, b, c, d, e) }":    "寄信或推播",
+		"func f() { m.notify.Send(ctx, n) }":           "寄信或推播",
+		"++ b/app.txt\nfunc f() { os.RemoveAll(dir) }": "刪檔",
+	} {
+		t.Run(why, func(t *testing.T) {
+			w := newWorld(t)
+			base := w.git(w.dev, "rev-parse", "HEAD")
+			w.commit("a", map[string]string{svc: "package task\n"})
+			mid := w.git(w.dev, "rev-parse", "HEAD")
+			w.commit("b", map[string]string{svc: "package task\n" + text + "\n"})
+			it := w.gradeHead(mid)
+			if it.Grade != Red || !strings.Contains(strings.Join(it.Reasons, "\n"), why) {
+				t.Errorf("改的 %q：%s %v", text, it.Grade, it.Reasons)
+			}
+			if it := w.gradeHead(base); it.Grade != Red {
+				t.Errorf("新檔 %q：%s", text, it.Grade)
+			}
+			w.commit("c", map[string]string{svc: "", "internal/feature/tasks/task/x_test.go": "package task\n" + text + "\n"})
+			if it := w.gradeHead(base); it.Grade != Green {
+				t.Errorf("測試檔 %q：%s %v", text, it.Grade, it.Reasons)
+			}
+		})
+	}
+}
+
+// 只看新增的行：本來就有的沒動到不算。
+func TestUntouchedPowersStayGreen(t *testing.T) {
+	w := newWorld(t)
+	w.commit("a", map[string]string{"web/src/api.ts": "const a = fetch('/api/x')\n"})
+	base := w.git(w.dev, "rev-parse", "HEAD")
+	w.commit("b", map[string]string{"web/src/api.ts": "// 說明\nconst a = fetch('/api/x')\n"})
+	if it := w.gradeHead(base); it.Grade != Green {
+		t.Errorf("本來就有的行沒動到：%v", it.Reasons)
+	}
+	w.commit("c", map[string]string{"web/src/api.ts": "const a = fetch('/api/y')\n"})
+	if it := w.gradeHead(base); it.Grade != Red {
+		t.Errorf("改了連線的那行：%s", it.Grade)
+	}
+}
+
+// 本來就會刪檔或執行外部程式的檔：repo 裡這些現在都要是紅的，改哪一行都要問。
+func TestFilesWithPowerAreRed(t *testing.T) {
+	root, w := repoRoot(t), newWorld(t)
+	for _, p := range []string{
+		"internal/feature/packages/pkg/export.go", "internal/feature/packages/pkg/fork.go", "internal/feature/packages/pkg/gitsrc.go", "internal/feature/packages/pkg/service.go", "internal/feature/packages/pkg/supervise.go",
+		"internal/feature/packages/pkg/toolchain.go", "internal/feature/system/host/runner.go", "internal/feature/system/host/service.go", "internal/feature/system/report/build.go", "internal/feature/system/settings/backupfiles.go",
+		"packages/official/admin/internal/run/release.go", "packages/official/closet-mine/internal/promote/promote.go", "packages/official/closet-mine/internal/store/store.go", "packages/official/closet/internal/pub/reconcile.go",
+	} {
+		text, err := os.ReadFile(filepath.Join(root, p))
+		if err != nil {
+			t.Errorf("%s 不在 repo 裡：這張表要跟著改", p)
+			continue
+		}
+		w.commit("a", map[string]string{p: string(text)})
+		base := w.git(w.dev, "rev-parse", "HEAD")
+		w.commit("b", map[string]string{p: string(text) + "\n// 一行說明\n"})
+		if it := w.gradeHead(base); it.Grade != Red {
+			t.Errorf("%s 是 %s", p, it.Grade)
+		}
 	}
 }

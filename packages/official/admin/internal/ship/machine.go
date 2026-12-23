@@ -377,7 +377,7 @@ func (s *Ship) mergeUndo(ctx context.Context, it *Item) error {
 
 // ---- 檢查與審查 ----
 
-var toolRE = regexp.MustCompile(`^(scripts/|Makefile$|\.github/)`)
+var toolRE = regexp.MustCompile(`(?i)^(scripts|\.github)(/|$)|(^|/)(gnu)?makefile$|\.mk$`)
 
 func (s *Ship) checking(ctx context.Context, it *Item) error {
 	r := s.checkout()
@@ -417,7 +417,10 @@ func (s *Ship) checking(ctx context.Context, it *Item) error {
 			return s.enter(it, StateGraded, "退完跟那一件上線前一模一樣，不用重測")
 		}
 	} else {
-		if err := it.gradeTests(ctx, r, it.Base, it.Merge, files); err != nil {
+		if err := it.gradeContent(ctx, r, files); err != nil {
+			return err
+		}
+		if err := it.gradeTests(ctx, r, files); err != nil {
 			return err
 		}
 		it.gradeTask(ctx, s.Tasks)
@@ -612,6 +615,10 @@ func (s *Ship) jobResult(name, what string, rc int, err error) (why string, _ er
 func (s *Ship) withOldTools(ctx context.Context, it *Item) error {
 	r := s.checkout()
 	if err := r.clean(ctx, it.Merge); err != nil {
+		return err
+	}
+	// make 先找 GNUmakefile、makefile 這兩個名字，留著就會蓋過換回來的 Makefile
+	if _, err := r.run(ctx, "rm", "-q", "--ignore-unmatch", "--", ":(icase,glob)makefile", ":(icase,glob)**/GNUmakefile"); err != nil {
 		return err
 	}
 	for _, p := range []string{"scripts", "Makefile", ".github"} {

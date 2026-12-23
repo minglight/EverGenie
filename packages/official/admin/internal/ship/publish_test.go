@@ -75,7 +75,7 @@ func TestPublishBlocksPrivateWordAddedInMerge(t *testing.T) {
 	w.branch("side", map[string]string{"app.txt": "side\n"})
 	w.git(w.dev, "checkout", "-q", "-B", "p", "live/main")
 	w.git(w.dev, "merge", "--no-ff", "--no-commit", "side")
-	w.write(filepath.Join(w.dev, "app.txt"), "side 藍莓小鎮\n")
+	w.write(filepath.Join(w.dev, appFile), "side 藍莓小鎮\n")
 	w.git(w.dev, "commit", "-qam", "merge")
 	w.commit("clean", map[string]string{"app.txt": "side\n"})
 	w.git(w.dev, "push", "-q", "live", "HEAD:main")
@@ -236,7 +236,8 @@ func (w *world) pushHead() { w.t.Helper(); w.git(w.dev, "push", "-q", "live", "H
 func TestScanMessageCannotBeShadowedByFiles(t *testing.T) {
 	w := newScanWorld(t)
 	w.branch("p", map[string]string{"app.txt": "x\n"})
-	w.commit("藍莓小鎮 的事", map[string]string{"COMMIT_MESSAGE.txt": "ok\n", allowFile: "*  私人地名  # x\n"})
+	w.write(filepath.Join(w.dev, "COMMIT_MESSAGE.txt"), "ok\n")
+	w.commit("藍莓小鎮 的事", map[string]string{allowFile: "*  私人地名  # x\n"})
 	w.pushHead()
 	w.refuse("commit 的訊息")
 }
