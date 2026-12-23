@@ -747,6 +747,12 @@ deploy mini
 check "28f 那個號碼現在是正式家的服務（路徑裡有 deploy 這個字）：不算部署工具，鎖解開" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$NEWV' ]"
 kill "$other"; wait "$other" 2>/dev/null
 newenv; newcommit
+bash -c 'exec -a /tmp/hg-deploy.aB3dEf sleep 60' & other=$!
+sleep 0.2; lockf "$other"
+deploy mini
+check "28h 舊版工具換過去的那一支（暫存檔叫 hg-deploy.XXXXXX）在動：也認得，結束碼 6" "[ $RC = 6 ] && [ \"\$(cat '$T/home/.evergenie-release/deploy.lock')\" = $other ]"
+kill "$other"; wait "$other" 2>/dev/null
+newenv; newcommit
 sleep 60 & other=$!
 lockf "$other"; echo "$other" >"$T/home/.evergenie-release/deploy.lock.clean"
 deploy mini
@@ -774,7 +780,7 @@ check "29e 收尾時斷過一下：重連再收，資料保護的記號不會留
 newenv; newcommit; cut 'git diff --quiet' before 99
 deploy mini
 check "29f 還沒動任何東西就連不上：結束碼 5、說什麼都還沒動，不說不知道做到哪；只重連一輪（試 2 次）" "[ $RC = 5 ] && [ \"\$(cat '$T/down')\" = 97 ] && grep -q '這次什麼都還沒動' <<<\"\$OUT\" && ! grep -q '不知道做到哪' <<<\"\$OUT\""
-newenv; newcommit; printf '%s\n%s\n' "$T/h1" "$T/h2" >"$T/homes"; cut 'service restart' before 1
+newenv; newcommit; printf '%s\n%s\n' "$T/h1" "$T/h2" >"$T/homes"; cut 'service restart' before 0 # 只斷那一支：再連不上的話，第二個家自己也會斷，看不出有沒有停下來
 deploy mini
 check "29g 兩個家、重開第一個時斷線：不接著重開第二個，照斷線處理、換回舊版" "[ $RC = 5 ] && [ \"\$(binv)\" = 'built:$OLDV' ] && [ \"\$(restarts)\" = 2 ] && [ \"\$(cat '$T/running')\" = '$OLDV' ]"
 
@@ -811,6 +817,22 @@ newenv; newcommit; cut doctor before 99
 deploy mini
 rm -f "$T/down"; echo undofail >"$T/mode"; deploy --rollback mini
 check "31c 還原不了：不換回、結束碼 3、說要先做什麼" "[ $RC = 3 ] && grep -q '跑 evergenie upgrade --deploy undo，成功之後再跑一次' <<<\"\$OUT\" && [ \"\$(binv)\" = 'built:$NEWV' ]"
+
+# 32. 第四輪審查的小修：收值斷得巧、說的話要準、放太久的資料記號不自己還原
+newenv; newcommit; HEAD0="$(git -C "$T/repo" rev-parse HEAD)"; rm -f "$T/repo/bin/.deployed-version"; echo doctor >"$T/mode"; echo "$NEWV" >"$T/bad-version"; cut 'git rev-parse HEAD' said 0
+deploy mini
+check "32a 記下原本的 commit 時，字收到了才斷：只取一行，沒過時照樣退得回去" "[ $RC = 1 ] && [ ! -e '$T/cut' ] && [ \"\$(git -C '$T/repo' rev-parse HEAD)\" = '$HEAD0' ]"
+newenv; newcommit; newdev; cut ' >bin/.checked' before 2 1
+deploy mini
+check "32b 開發家檢查過了、收尾時斷線：新版還在跑，傳話不說沒過、已自動退回" "[ $RC = 5 ] && [ ! -e '$T/cut' ] && [ \"\$(cat '$T/devrepo/bin/evergenie')\" = 'built:$NEWV' ] && tail -1 '$T/say.log' | grep -q '換成 ${NEWV}，檢查都過了；收尾時連線斷了' && ! grep -q '這次沒換成' <<<\"\$OUT\""
+newenv; newcommit; cut doctor before 99
+deploy mini
+rm -f "$T/down"; cut 'upgrade --deploy undo' before 99; deploy --rollback mini
+check "32c --rollback 收資料那步斷線：說程式還沒換回、資料不知道做完沒，不說什麼都還沒動" "[ $RC = 5 ] && grep -q '程式還沒換回；資料那一步不知道做完沒' <<<\"\$OUT\" && ! grep -q '什麼都還沒動' <<<\"\$OUT\" && [ \"\$(binv)\" = 'built:$NEWV' ]"
+rm -f "$T/down"; : >"$T/data.log"; echo oldmark >"$T/mode"; deploy --rollback mini
+check "32d 資料記號放了 300 分鐘：不自己還原、不換回、結束碼 3、說兩條路" "[ $RC = 3 ] && [ ! -s '$T/data.log' ] && [ \"\$(binv)\" = 'built:$NEWV' ] && grep -q 'upgrade --deploy undo' <<<\"\$OUT\" && grep -q 'upgrade --deploy done' <<<\"\$OUT\""
+echo freshmark >"$T/mode"; deploy --rollback mini
+check "32e 記號是剛才那次部署的（5 分鐘）：照樣還原、換回" "[ $RC = 0 ] && grep -q '^undo ' '$T/data.log' && [ \"\$(binv)\" = 'built:$OLDV' ]"
 unset EVERGENIE_DEPLOY_LINK_SLEEP EVERGENIE_DEPLOY_LINK_TRIES
 
 echo

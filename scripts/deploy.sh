@@ -195,7 +195,7 @@ esac
 
 # ---- 同一台電腦上同時只有一支部署工具在動（人手打的跟上線程式的都經過這裡）--------------------------------------
 # 兩支同時換同一個家，後面那支會把前一支留的 bin.prev/ 蓋掉，唯一的退路就沒了。拿不到鎖就什麼都不做、結束碼 6。
-# shlock 發現持有的行程不在會自己接手；重開機後同一個號碼可能是別的程式，所以再看一眼它是不是這支（指令裡有 deploy.sh；
+# shlock 發現持有的行程不在會自己接手；重開機後同一個號碼可能是別的程式，所以再看一眼它是不是這支（指令裡有 deploy.sh，或舊版工具換過去的暫存檔 hg-deploy.XXXXXX；
 # 只比 deploy 這個字不行，正式家的服務就跑在 evergenie-deploy 這個資料夾裡）。看跟刪要一起做、一次一支（$LOCK.clean）：
 # 不然兩支同時看到舊的，慢的那支會把快的那支剛拿到的鎖刪掉。
 LOCK="$HOME/.evergenie-release/deploy.lock"
@@ -205,7 +205,7 @@ if [ "$DRY$CHECKBACK$CHECKGUARD" = 000 ]; then
   mkdir -p "$(dirname "$LOCK")" || { say "建不了放鎖的資料夾 $(dirname "$LOCK")：先不部署"; exit 2; }
   if ! shlock -f "$LOCK" -p $$ 2>/dev/null; then
     if shlock -f "$LOCK.clean" -p $$ 2>/dev/null; then
-      case "$(ps -o command= -p "$(cat "$LOCK" 2>/dev/null || echo 0)" 2>/dev/null)" in *deploy.sh*) ;; *) rm -f "$LOCK" ;; esac
+      case "$(ps -o command= -p "$(cat "$LOCK" 2>/dev/null || echo 0)" 2>/dev/null)" in *deploy.sh* | *hg-deploy.*) ;; *) rm -f "$LOCK" ;; esac
       rm -f "$LOCK.clean"
     fi
     if ! shlock -f "$LOCK" -p $$ 2>/dev/null; then
@@ -505,7 +505,7 @@ not_back() {
   SWAP_FAILED=1
 }
 
-# broke <原因> <要收拾到哪：none 沒動過｜content 只動了 repo 的內容｜bin 動了 bin/｜run 重開過服務>：一步沒做成。
+# broke <原因> <要收拾到哪：none 沒動過｜data 換回之前正在收資料、程式還沒換｜content 只動了 repo 的內容｜bin 動了 bin/｜run 重開過服務>：一步沒做成。
 # 是連線斷了就不說那一步失敗（不知道它做完沒），先重連、等那台上一支指令結束，再照要收拾的範圍回到原本那一版。
 broke() {
   if link_lost; then
@@ -516,6 +516,7 @@ broke() {
         say "✗ 連不回去。這次什麼都還沒動，等連得到再跑一次就好。"
         return 1
       fi
+      if [ "$2" = data ]; then data_cut; return 1; fi
       LOST_TRACK=1
       say "✗ 連不回去（或那台上一支指令還沒結束）：不知道做到哪。先不要重跑部署（會蓋掉 bin.prev/），連得到之後先看那台跑哪一版，要回上一版用 scripts/deploy.sh --rollback $(target_word)。"
       return 1
@@ -523,9 +524,10 @@ broke() {
   else
     fail_msg "$1"
   fi
-  case "$2" in none) [ "$LINK_BROKEN" = 0 ] || say "  什麼都還沒動，等一下再跑一次就好。" ;; content) content_undo ;; bin) swap_back no ;; run) swap_back yes ;; esac
+  case "$2" in none) [ "$LINK_BROKEN" = 0 ] || say "  什麼都還沒動，等一下再跑一次就好。" ;; data) [ "$LINK_BROKEN" = 0 ] || data_cut ;; content) content_undo ;; bin) swap_back no ;; run) swap_back yes ;; esac
   return 0
 }
+data_cut() { say "✗ 程式還沒換回；資料那一步不知道做完沒，做到一半再做一次沒關係。連得到之後再跑一次 scripts/deploy.sh --rollback $(target_word)。"; }
 fail_msg() { LAST_FAIL="$1"; say ""; say "✗ $MACHINE 部署沒過：$1"; }
 
 # ---- 守住別人的服務（D-53）---------------------------------------------------------------------------
@@ -821,19 +823,19 @@ deploy_one() {
     broke "連不上 ${MACHINE}、找不到 repo，或 repo 有沒提交的改動；沒動任何東西" none
     return 1
   fi
-  old="$(again rxo "記下現在的 commit" 'git rev-parse --short HEAD')" || { broke "讀不到 repo 的 commit" none; return 1; }
+  old="$(again rxo "記下現在的 commit" 'git rev-parse --short HEAD' | tail -1)" || { broke "讀不到 repo 的 commit" none; return 1; }
   # 讀不到就不往下：少了它，沒過時 repo 的內容會退不回去、還以為退好了
-  OLD_COMMIT="$(again rxo "記下現在的 commit（完整）" 'git rev-parse HEAD')" || { broke "讀不到 repo 的 commit" none; return 1; }
+  OLD_COMMIT="$(again rxo "記下現在的 commit（完整）" 'git rev-parse HEAD' | tail -1)" || { broke "讀不到 repo 的 commit" none; return 1; }
   again load_homes || { broke "讀不到這台的家清單（${HOMES_FILE_EXPR}）" none; return 1; }
   if ! rx "抓最新的 main，只接受快轉（不會產生合併 commit）" "$(pull_cmd)"; then
     broke "git fetch／merge --ff-only 失敗（那台的 main 跟 origin 分岔了、連不上 origin，或 origin/main 不是要部署的那個 commit）；沒動 bin/" content
     return 1
   fi
   # mini 開發家要換成同一個 commit（mini_and_dev）
-  DEPLOYED_COMMIT="$(again rxo "這次要部署的 commit（完整）" 'git rev-parse HEAD')"
-  new="$(again rxo "這次要部署的版本（make build 用同一支 scripts/version.sh 當版本）" 'scripts/version.sh')" || { broke "讀不到版本；沒動 bin/" content; return 1; }
+  DEPLOYED_COMMIT="$(again rxo "這次要部署的 commit（完整）" 'git rev-parse HEAD' | tail -1)"
+  new="$(again rxo "這次要部署的版本（make build 用同一支 scripts/version.sh 當版本）" 'scripts/version.sh' | tail -1)" || { broke "讀不到版本；沒動 bin/" content; return 1; }
   # 讀不到不能當成「不知道」往下做：其實已經是這一版的話，重做會拿它蓋掉 bin.prev/
-  deployed="$(again rxo "上次成功部署的版本" 'cat bin/.deployed-version 2>/dev/null || true')" || { broke "讀不到上次部署的版本；沒動 bin/" content; return 1; }
+  deployed="$(again rxo "上次成功部署的版本" 'cat bin/.deployed-version 2>/dev/null || true' | tail -1)" || { broke "讀不到上次部署的版本；沒動 bin/" content; return 1; }
   if [ "$DRY" = 0 ] && [ "$FORCE" = 0 ] && [ -n "$new" ] && [ "$new" = "$deployed" ]; then
     say "已經是最新版（${new}）：不重做，bin.prev/ 保持是上一版。要照做請加 --force。"
     return 0
@@ -845,7 +847,9 @@ deploy_one() {
 # build_restart_check <新版本> <舊版本> <stamp|nostamp>：留 bin.prev/ → make build → 每個家重開 → 檢查；沒過就換回。
 # stamp：成功後寫 bin/.deployed-version（部署 checkout 用）；nostamp：不寫（開發家的 repo 也是開發用的資料夾，
 # 別人 make build 不會更新這個檔，留著反而讓「換回後該有的版本」對錯），bin.prev/ 裡的舊記號也拿掉。
+KEPT_NEW=0 # 1：新版檢查過了、還在跑，只是收尾時斷線（不是換回去了）
 build_restart_check() {
+  KEPT_NEW=0
   local new="$1" deployed="$2" stamp="$3" keep='t="$(git rev-parse --git-dir)/bin.prev.tmp"; rm -rf "$t" && cp -R bin "$t"'
   # 先在 .git 裡備好整份、最後才改名成 bin.prev/：斷在一半時不會留下半份的退路
   [ "$stamp" = stamp ] || keep="$keep && rm -f \"\$t/.deployed-version\""
@@ -885,7 +889,7 @@ build_restart_check() {
   fi
   # 先記下「這一版檢查過了」再收尾：收尾沒做成的話，之後 --rollback 才知道資料保護的記號是沒收掉的，不是做到一半（data_settle）
   if ! again rx "記下檢查過了" ': >bin/.checked' >/dev/null && link_lost; then
-    LINK_BROKEN=1
+    LINK_BROKEN=1 KEPT_NEW=1
     say "✗ ${MACHINE} 已經換成新版、檢查也過了，但收尾時連線斷了。不用重做，下次部署會先替它收尾；在那之前如果要換回，整理過的資料會一起回到部署前。"
     return 1
   fi
@@ -970,7 +974,7 @@ devhome_one() {
     fi
   fi
   load_homes
-  running="$(again rxo "${DEV_NAME}現在跑的版本（doctor 的核心版本）" "$(home_env "$FIXED_HOME")"'evergenie doctor 2>&1 | sed -n "s/.*核心版本：//p" | head -1 | sed "s/[[:space:]]*\$//"')" || { if link_lost; then broke "看${DEV_NAME}現在跑的版本" none; return 1; fi; }
+  running="$(again rxo "${DEV_NAME}現在跑的版本（doctor 的核心版本）" "$(home_env "$FIXED_HOME")"'evergenie doctor 2>&1 | sed -n "s/.*核心版本：//p" | head -1 | sed "s/[[:space:]]*\$//"' | tail -1)" || { if link_lost; then broke "看${DEV_NAME}現在跑的版本" none; return 1; fi; }
   clean='n='"$(shq "$DEV_NAME")"'; b="$(git rev-parse --abbrev-ref HEAD)"; [ "$b" = main ] || { echo "${n}的 repo 現在在分支 ${b}，不是 main：別人可能正在用，先不動"; exit 1; }; '
   if [ "$DEV_FOLLOWS" = 1 ]; then
     clean+='s="$(git status --porcelain)"; [ -z "$s" ] || { echo "${n}的 repo 有 $(printf "%s\n" "$s" | wc -l | tr -d " ") 個檔沒 commit（含沒追蹤的新檔，可能是別人做到一半的）："; printf "%s\n" "$s" | head -10; exit 1; }'
@@ -983,7 +987,7 @@ devhome_one() {
     dev_stop "${DEV_NAME}的 repo 現在不能動（上面寫了原因）" "${why%：}" "$running"
     return 1
   fi
-  OLD_COMMIT="$(again rxo "記下現在的 commit（完整）" 'git rev-parse HEAD')" || { broke "讀不到${DEV_NAME}的 repo 的 commit" none; return 1; }
+  OLD_COMMIT="$(again rxo "記下現在的 commit（完整）" 'git rev-parse HEAD' | tail -1)" || { broke "讀不到${DEV_NAME}的 repo 的 commit" none; return 1; }
   if [ "$DEV_FOLLOWS" = 1 ]; then
     t="${DEV_TARGET:-origin/main}"
     if [ "$DRY" = 1 ] && [ -z "$DEV_TARGET" ] && [ "$TARGET" != mini-dev ]; then
@@ -1010,7 +1014,7 @@ else echo "${n}的 repo 的 main 上有 origin 沒有的 commit（有人直接�
     broke "git fetch／merge --ff-only 失敗（${DEV_NAME}的 repo 的 main 跟 origin 分岔了、連不上 origin，或 origin/main 不是要部署的那個 commit）；沒動 bin/" content
     return 1
   fi
-  new="$(again rxo "這次的版本" 'scripts/version.sh')" || { if link_lost; then broke "讀這次的版本；沒動 bin/" content; else dev_stop "讀不到這次的版本（scripts/version.sh）；沒動 bin/" "讀不到這次的版本" "$running"; content_undo; fi; return 1; }
+  new="$(again rxo "這次的版本" 'scripts/version.sh' | tail -1)" || { if link_lost; then broke "讀這次的版本；沒動 bin/" content; else dev_stop "讀不到這次的版本（scripts/version.sh）；沒動 bin/" "讀不到這次的版本" "$running"; content_undo; fi; return 1; }
   if [ "$DRY" = 0 ] && [ "$FORCE" = 0 ] && [ -n "$new" ] && [ "$new" = "$running" ]; then
     say "${DEV_NAME}已經跑著這一版（${new}）：不重開。要照做請加 --force。"
     return 0
@@ -1023,6 +1027,8 @@ else echo "${n}的 repo 的 main 上有 origin 沒有的 commit（有人直接�
     dev_notify "${DEV_NAME}已從 ${running:-原本的版本} 換成 ${new:-新版}，檢查都過了。（沒過時改說沒過的原因、退回了哪一版）"
   elif [ "$rc" = 0 ]; then
     dev_notify "${DEV_NAME}已從 ${running:-原本的版本} 換成 ${new}，檢查都過了。"
+  elif [ "$KEPT_NEW" = 1 ]; then
+    dev_notify "${DEV_NAME}已從 ${running:-原本的版本} 換成 ${new}，檢查都過了；收尾時連線斷了，下次部署會補做，不用處理。"
   elif [ "$SWAP_FAILED$LOST_TRACK" != 00 ]; then
     dev_notify "${DEV_NAME}換成 ${new} 沒過（${LAST_FAIL%%（上面*}），而且退不回 ${running:-原本的版本}，要人處理；部署工具的輸出有細節。"
   else
@@ -1061,7 +1067,7 @@ check_rollback() {
   if [ -n "$FIXED_HOME" ] && [ "$DEV_FOLLOWS" = 1 ]; then
     here="$(again exec_on "$(dev_here_cmd)" 2>&1 | sed -n 's/^HGDEV //p' | tail -1)"
     case "$here" in "SKIP "*) say "${DEV_NAME}不會換（${here#SKIP }），不用退"; return 0 ;; esac
-    if [ "$(again rxo "看在哪個分支" 'git rev-parse --abbrev-ref HEAD')" != main ] && ! link_lost; then say "${DEV_NAME}不會換（它的 repo 不在 main），不用退"; return 0; fi
+    if [ "$(again rxo "看在哪個分支" 'git rev-parse --abbrev-ref HEAD' | tail -1)" != main ] && ! link_lost; then say "${DEV_NAME}不會換（它的 repo 不在 main），不用退"; return 0; fi
   fi
   if ! again rx "看退路" 'b="$(git rev-parse --abbrev-ref HEAD)"; [ "$b" = main ] || { echo "repo 在 ${b}，不是 main：換上去之後 repo 的內容退不回來"; exit 1; }; git merge-base --is-ancestor HEAD origin/main 2>/dev/null || { echo "repo 的 main 上有 origin/main 沒有的 commit（或還沒抓過 origin）：換上去之後 repo 的內容退不回來"; exit 1; }; [ -d bin ] || { echo "還沒有 bin/：沒有可以留成上一版的執行檔"; exit 1; }'; then
     broke "換上去之後退不回來（上面寫了原因）；什麼都沒動" none
@@ -1075,15 +1081,31 @@ check_rollback() {
 # data_settle：只換回程式之前，先把那次部署的資料保護收好。看 bin/.checked：檢查過了的是收尾沒做成（done），
 # 沒檢查過的是部署斷在一半，資料可能已經整理成新格式，要先還原（undo；沒整理過的話它什麼都不做）。用現在這一版的程式跑
 # （跑不起來就用上一版的），所以在換 bin/ 之前；bin.prev/ 已經不在＝上次換回時做過了。
+# 還原會把部署之後寫的資料一起拿掉：記號放了超過 UNDO_MINUTES（家已經用新版跑了一陣子，多半不是剛才那次部署）就不自己還原，請人決定。
+# 新版的核心才回報放了多久；沒回報＝沒有記號或核心還沒這個欄位，照舊做。
+UNDO_MINUTES=60
 data_settle() {
-  local how what h
-  how="$(again rxo "看那次部署有沒有檢查過（bin/.checked）" 'if [ ! -d bin.prev ]; then echo swapped; elif [ -f bin/.checked ]; then echo done; else echo undo; fi')" || return 1
+  local how what h age
+  how="$(again rxo "看那次部署有沒有檢查過（bin/.checked）" 'if [ ! -d bin.prev ]; then echo swapped; elif [ -f bin/.checked ]; then echo done; else echo undo; fi' | tail -1)" || return 1
   if [ "$DRY" = 1 ]; then how=undo; fi
   case "$how" in
     swapped) return 0 ;;
     done) what="部署收尾" ;;
     *) how=undo what="整理過資料的話還原到部署前" ;;
   esac
+  if [ "$how$DRY" = undo0 ]; then
+    for h in "${HOMES[@]}"; do
+      age="$(again rxo "看部署留下的資料記號放了多久$(home_name "$h")" "$(home_env "$h"){ evergenie upgrade --status --json 2>/dev/null || ./bin.prev/evergenie upgrade --status --json 2>/dev/null; } | sed -n 's/.*\"deploy_age_minutes\":\([0-9]*\).*/\1/p'" | tail -1)"
+      link_lost && return 1
+      if [ "${age:-0}" -gt "$UNDO_MINUTES" ]; then
+        say "先不換回：$(home_name "$h")有一份 ${age} 分鐘前的部署留下的資料記號。自動還原的話，那之後寫的資料會一起不見，所以要人決定；什麼都還沒動。在 ${MACHINE} 上選一個："
+        say "  那之後的資料不要了：evergenie upgrade --deploy undo（資料回到那次部署前）"
+        say "  那之後的資料要留著：evergenie upgrade --deploy done（那次整理過資料格式的話，接著用 evergenie upgrade --rollback，不要用這支換回）"
+        say "  做完再跑一次 scripts/deploy.sh --rollback $(target_word)。"
+        return 1
+      fi
+    done
+  fi
   for h in "${HOMES[@]}"; do
     again rx "${what}$(home_name "$h")" "$(home_env "$h")evergenie upgrade --deploy $how || ./bin.prev/evergenie upgrade --deploy $how" && continue
     link_lost || say "先把資料收好才能換回：在 ${MACHINE} 上$(home_name "$h")跑 evergenie upgrade --deploy ${how}，成功之後再跑一次 scripts/deploy.sh --rollback $(target_word)。程式還沒換回。"
@@ -1100,7 +1122,7 @@ rollback_one() {
   fi
   again load_homes || { broke "讀不到這台的家清單（${HOMES_FILE_EXPR}）" none; return 1; }
   if ! data_settle; then
-    if link_lost; then broke "換回之前先把資料收好" none; return 1; fi
+    if link_lost; then broke "換回之前先把資料收好" data; return 1; fi
     fail_msg "換回之前要先把資料收好，沒做成（上面寫了原因）"
     SWAP_FAILED=1
     return 1
@@ -1119,7 +1141,7 @@ rollback_one() {
     say "  [dry-run] 檢查：看板首頁、evergenie doctor（核心版本對照 bin/.deployed-version）、packages list"
     return 0
   fi
-  want="$(again rxo "換回後該有的版本" 'cat bin/.deployed-version 2>/dev/null || true')"
+  want="$(again rxo "換回後該有的版本" 'cat bin/.deployed-version 2>/dev/null || true' | tail -1)"
   if ! again check_all "$want"; then
     [ "$CONTENT_KEPT" = 0 ] || say "  （上一版沒有記 commit、repo 的內容還在新版：看板檔對不上可能只是這個原因）"
     fail_msg "換回上一版之後檢查也沒過（上面標 FAIL 的），要人處理"
@@ -1303,6 +1325,7 @@ mini_and_dev() {
   DEV_RC=$?
   if [ "$DEV_RC" != 0 ]; then
     say ""
+    if [ "$KEPT_NEW" = 1 ]; then say "mini 正式家已經部署好了；mini 開發家也換好了，只是收尾時連線斷了（見上面）。"; return 0; fi
     say "mini 正式家已經部署好了；mini 開發家這次沒換成（原因在上面），不影響其他家。"
   fi
   return 0

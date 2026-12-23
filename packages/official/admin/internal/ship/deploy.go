@@ -66,6 +66,19 @@ func (s *Ship) stageNeed(it *Item, homes []Home, soak time.Duration) time.Durati
 	return time.Duration(n)*time.Duration(s.Cfg.Check.DeployMinutes)*time.Minute + soak + rollBuffer
 }
 
+// left 是其他家裡還沒開始換的。
+func (s *Ship) left(it *Item) []Home {
+	var out []Home
+	for _, h := range s.stage(1) {
+		run := it.Homes[h.Target]
+		if run != nil && (run.Changed || run.Skipped != "") || h.Target == it.Target && s.jobs.started(deployJob(it)) {
+			continue
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
 // batch 是 target 所在的那一批，與那一批上完要觀察多久。
 func (s *Ship) batch(it *Item, target string) ([]Home, time.Duration) {
 	if list := s.stage(0); target == list[0].Target {
@@ -720,6 +733,17 @@ func (s *Ship) watch(ctx context.Context, it *Item, skip ...Home) (moved, ok boo
 		s.stop(ctx, it, "觀察到一半看不到狀況了，不知道好不好（"+lost+"）")
 		return true, false, nil
 	}
+	if left := s.left(it); it.Rise != "" && len(left) > 0 { // 可能是這一版寫壞的：不自己往下一個家上，等人說繼續或退
+		var names []string
+		for _, h := range left {
+			names = append(names, h.Name)
+		}
+		why := it.Rise + "\n" + roseWhy + "所以沒有自動退回。\n還沒上其他家（" + strings.Join(names, "、") + "），在等你：請負責的秘書看是哪一筆。不是這一版寫的，就叫它繼續（evergenie-ship resume）；" +
+			fmt.Sprintf("是的話跟秘書說「退掉第 %d 件」", it.ID)
+		it.Rise = ""
+		s.stop(ctx, it, why)
+		return true, false, nil
+	}
 	return false, it.Bad == 0 && it.Lost == 0 && loud == "", s.Store.Save(it)
 }
 
@@ -749,7 +773,9 @@ func (s *Ship) judge(ctx context.Context, it *Item, h Home, p Probe) (bad, unsur
 }
 
 // rose：上線前沒有、上線後才冒出來的「資料寫壞」「排程」紅字。這支分不出是不是這一版寫壞的，資料也可能已經寫了、退程式不一定對：
-// 不自動退，馬上請人看（每個家每一種說一次），並且多觀察一段，讓人有時間決定。
+// 不自動退，每個家每一種請人看一次，並且多觀察一段。還有家沒上的話記在 it.Rise，watch 會停下來等人決定。
+const roseWhy = "可能是這一版寫壞的，也可能剛好碰上。資料可能已經寫進去了，只退程式不一定會好，"
+
 func (s *Ship) rose(it *Item, h Home, ids []string) {
 	run := it.Homes[h.Target]
 	for _, id := range ids {
@@ -764,12 +790,18 @@ func (s *Ship) rose(it *Item, h Home, ids []string) {
 			it.SoakUntil = until
 		}
 		s.logf("%s %s：%s", it.title(), h.Name, what)
-		then := fmt.Sprintf("所以沒有自動退回；先多觀察 %d 分鐘再往下走。", s.Cfg.Soak.Other)
+		if it.State != StateRolling {
+			it.Rise = strings.TrimPrefix(it.Rise+"\n"+h.Name+what, "\n")
+			if len(s.left(it)) > 0 {
+				continue
+			}
+		}
+		then := fmt.Sprintf("所以沒有自動退回；先多觀察 %d 分鐘。", s.Cfg.Soak.Other)
 		if it.State == StateRolling {
 			then = "這一件本來就在退回了，退完請再看一次好了沒。"
 		}
 		s.post(Message{Key: fmt.Sprintf("ship-%d-rose-%s-%s", it.ID, h.Target, id), Kind: sdk.CategoryApprove, Urgent: true, Task: it.Task, Title: it.title() + "上線後，" + h.Name + strings.TrimPrefix(what, "上線後"),
-			Body: "可能是這一版寫壞的，也可能剛好碰上。資料可能已經寫進去了，只退程式不一定會好，" + then,
+			Body: roseWhy + then,
 			Todo: fmt.Sprintf("請負責的秘書看是哪一筆、是不是這一版寫的；是的話跟秘書說「退掉第 %d 件」", it.ID), Options: []string{optSeen}})
 	}
 }

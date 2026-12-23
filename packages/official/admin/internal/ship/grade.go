@@ -219,15 +219,14 @@ func gradeMode(c change) string {
 }
 
 // mildReds 是退件時可以降成黃級的紅，寫法是原因去掉「紅：」與括號裡的檔名。只列這幾種，其他的（以後新加的也算）退件一樣要主人點頭：
-// 退掉一個補好的權限檢查就是把洞打開、資料已經照新格式存了舊版會讀不懂、檢查與部署的工具退了別的件就測不準。
+// 退掉一個補好的權限檢查就是把洞打開、資料已經照新格式存了舊版會讀不懂、退掉「拿掉誤刪」就是把刪檔放回來、檢查與部署的工具退了別的件就測不準。
 var mildReds = map[string]bool{
-	"改到" + outsideWhy:    true,
-	"有" + blindWhy:       true,
-	"有" + opaqueWhy:      true,
-	"改到" + ownWhy:        true,
-	"新增的程式會" + deleteWhy: true,
-	"新增的程式會" + execWhy:   true,
-	"新增的程式會" + evalWhy:   true,
+	"改到" + outsideWhy:  true,
+	"有" + blindWhy:     true,
+	"有" + opaqueWhy:    true,
+	"改到" + ownWhy:      true,
+	"新增的程式會" + execWhy: true,
+	"新增的程式會" + evalWhy: true,
 }
 
 // easeUndo：退掉一件是回到以前上過的內容，不是新東西，只有一般的紅（mildReds）時照黃級走。

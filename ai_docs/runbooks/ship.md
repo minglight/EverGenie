@@ -84,7 +84,7 @@ Status: DRAFT — 2026-12-23（DEV-190），pending author review.
 
 **不停、只在「上線了」的通知裡提醒的**：某個家上線前就有資料寫壞、排程要處理，或有一個對話卡住。跟這一版無關，照 `evergenie doctor` 說的修就好。
 
-**通知說「上線後才有資料寫壞／排程要處理」**：上線前沒有、換版後才冒出來，可能是這一版寫壞的。它不會自己退（資料可能已經寫了，只退程式不一定會好），只是多觀察一段。看 `evergenie doctor` 說的是哪一筆、什麼時候寫的：是這一版寫的就先 `undo`，再把那一筆改回來；不是就照平常修。
+**通知說「上線後才有資料寫壞／排程要處理」**：上線前沒有、換版後才冒出來，可能是這一版寫壞的。它不會自己退（資料可能已經寫了，只退程式不一定會好）。還有家沒上的話停下來等人（通知寫「還沒上其他家，在等你」）：沒事就 `resume`，已經上的家看滿時間後接著上；要退就 `undo`。沒有別的家要上（只上開發家的模式）就只推播、多觀察一段、照樣走完。看 `evergenie doctor` 說的是哪一筆、什麼時候寫的：是這一版寫的就先 `undo`，再把那一筆改回來；不是就照平常修。
 
 **部署那支超過時限，確定卡死了要停掉**：
 ```
@@ -112,6 +112,8 @@ make build
 bin/evergenie-ship install --root <暫存資料夾>   # 先試跑：只放檔案，不開服務
 bin/evergenie-ship install                       # 放到 ~/.evergenie-release/ship/bin/，開 launchd 服務 com.evergenie.ship
 ```
+在部署用的 repo 裡跑（要用 repo 裡剛編好的那支，寫完整路徑也可以：`~/Workspace/<登入名>/evergenie-deploy/bin/evergenie-ship install`）。它順便在 `~/.local/bin/evergenie-ship` 放入口，之後直接打 `evergenie-ship`；那裡本來就有別的同名檔就不動，會告訴你要打的完整路徑。
+
 第一次會寫一份 `~/.evergenie-release/ship.json`，模式是只檢查、不上線。跑的是複本，repo 換版不影響它；這支自己改了要再 `install` 一次。服務的 PATH 是安裝當下的，要找得到 `git`、`go`、`node`、`claude`。
 
 設定的欄位見 `packages/official/admin/internal/ship/config.go` → `Config`，沒寫的用預設。要填的：
@@ -156,13 +158,22 @@ fi
 每一步都好了才做下一步；第 6 步之前隨時可以停在那裡，照舊人手部署。
 
 「切換後的規則文件」是分支最後兩個 commit，標題都以 `DEV-190 docs for the switch-over` 開頭（`git log --oneline --grep='docs for the switch-over' origin/main..<分支>` 要剛好列出兩個，而且在最上面）。它們寫的是切換之後的做法，太早併進去，大家會照還不存在的流程做。
+
+開始之前要先有：每個開發家自己的 checkout（只拉、只編，不在裡面開發；見 [release.md](release.md) 工坊那段）、`~/.evergenie-release/deploy.env` 寫好 mini 的 ssh 名稱與這幾個位置。
 1. 四個家都查 `evergenie upgrade --status`（用那個家的 `EVERGENIE_HOME`）：上次更新有沒確認的先請主人確認。
-2. 把上線程式併進 main，不含上面那兩個 commit（併它們前面那一個：`git merge --no-ff <分支>~2`），照舊推到公開 main。**部署之前**先各跑一次 `scripts/deploy.sh --check-rollback <目標>`（合併前還沒有這個指令），四個都說退得回來，才照舊流程人手部署四個家：之後的部署工具與每個家的看家程式才是新的。做完確認每個家：`evergenie doctor` 的核心版本是新的；它部署用的 repo 裡有 `bin.prev/.commit`（沒有的話，壞了只換得回執行檔，退不了內容）。
-3. 建私人正本與另一台的複本（bare repo，都放上面的 `update` hook），**把公開 main 現在那個 commit 原樣推進兩邊**：`EVERGENIE_SHIP_LAND=1 git push <正本> origin/main:refs/heads/main`；另一台的用 `git push --receive-pack="EVERGENIE_SHIP_LAND=1 git-receive-pack" <複本> origin/main:refs/heads/main`。再確認公開 main、正本 main、複本 main（`git ls-remote <網址> refs/heads/main`）與四個家的部署 repo（`git rev-parse HEAD`）都是**同一個 commit**。少推一個、多一個、或用匯出的樹重新做一個 commit 都不行：之後兩邊的歷史會分岔，家快轉不到正本、公開的那份也接不上，只能強推，而強推是不准的。
+2. 把上線程式併進 main，不含上面那兩個 commit（併它們前面那一個：`git merge --no-ff <分支>~2`），照舊推到公開 main。**部署之前**先在併好的 main 那個資料夾裡各跑一次 `scripts/deploy.sh --check-rollback <目標>`（別的 checkout 還是舊的，沒有這個指令），四個都說退得回來，才照舊流程人手部署四個家：之後的部署工具與每個家的看家程式才是新的。做完確認每個家：`evergenie doctor` 的核心版本是新的；它部署用的 repo 裡有 `bin.prev/.commit`（沒有的話，壞了只換得回執行檔，退不了內容）。
+3. 建私人正本與另一台的複本（bare repo，都放上面的 `update` hook），**把公開 main 現在那個 commit 原樣推進兩邊**：`EVERGENIE_SHIP_LAND=1 git push <正本> origin/main:refs/heads/main`；另一台的用 `git push --receive-pack="EVERGENIE_SHIP_LAND=1 git-receive-pack" <複本> origin/main:refs/heads/main`。再確認公開 main、正本 main、複本 main（`git ls-remote <網址> refs/heads/main`）與四個家的部署 repo（`git rev-parse HEAD`）都是**同一個 commit**。少推一個、多一個、或用匯出的樹重新做一個 commit 都不行：之後兩邊的歷史會分岔，家快轉不到正本、公開的那份也接不上，只能強推，而強推是不准的。這一步之後、第 7 步之前，如果又有人手把新的 commit 上到公開 main，這一步的推送與確認要整個重做一次再往下。
 4. clone 一份 `checkout`。**先寫好 `ship.json`**（`check-only`、四個家、`public` 留空），再 `evergenie-ship install`；`status` 要看得到心跳、沒有警告。
 5. 交一件小的：要走到「檢查過了」就停，正本與每個家都沒動。
 6. `evergenie-ship pause --reason "切換"`，把五個 checkout 的 `origin` 改指私人正本：這台的部署用、開發家用、上線程式用三份，另一台的部署用、開發家用兩份（那兩份指複本）。各跑 `git fetch` 確認 `origin/main` 一樣。開發用的主資料夾不改，另外加 remote `live`。
-7. 併「切換後的規則文件」那兩個 commit（正本與複本都推；它們只有文件，不用部署）；從這裡開始大家改用交件。
+7. 併「切換後的規則文件」那兩個 commit，正本與複本都推（只有文件，不用部署）。在開發用的主資料夾：
+   ```
+   git fetch live && git checkout main && git merge --ff-only live/main
+   git merge --no-ff <分支> && scripts/public-check.sh --require-blocklist
+   EVERGENIE_SHIP_LAND=1 git push <正本> main:refs/heads/main
+   git push --receive-pack="EVERGENIE_SHIP_LAND=1 git-receive-pack" <複本> main:refs/heads/main
+   ```
+   從這裡開始大家改用交件。
 8. `mode` 改成 `workshop`，`resume`。交一件綠級的看它走完，再交一件、在觀察時 `undo`，確認開發家與正本都回到原樣。
 9. 連續幾件都沒事，問過主人再改成 `all`。要開始每週公開推送的話，這時才填 `public`，重跑 `install`，先用 `evergenie-ship publish --dry-run` 看一次。
 

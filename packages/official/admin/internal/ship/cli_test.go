@@ -259,6 +259,21 @@ func TestInstallDryRoot(t *testing.T) {
 	if c, _ := LoadConfig(conf); c.Mode != ModeWorkshop {
 		t.Error("設定被蓋掉了")
 	}
+	link := filepath.Join(root, ".local", "bin", "evergenie-ship")
+	if to, err := os.Readlink(link); err != nil || to != filepath.Join(base, "ship", "bin", "evergenie-ship") {
+		t.Errorf("入口指到 %q：%v", to, err)
+	}
+	_ = os.Remove(link)
+	if err := os.WriteFile(link, []byte("別人的"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(link); string(data) != "別人的" {
+		t.Errorf("別人的同名檔被蓋掉了：%q", data)
+	}
+	has(t, "說明", out.String(), "本來就有別的東西，沒有動它")
 	if err := os.WriteFile(filepath.Join(src, "evergenie-engine-two"), nil, 0o755); err != nil {
 		t.Fatal(err)
 	}

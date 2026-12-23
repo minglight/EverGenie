@@ -108,6 +108,7 @@ type Item struct {
 	Cut       int                 `json:"cut,omitempty"`   // 部署到一半連線斷了，連續幾次
 	Busy      time.Time           `json:"busy,omitzero"`   // 從什麼時候開始等另一支部署工具做完
 	Guard     *GuardLook          `json:"guard,omitempty"` // 部署或換回時斷線、沒看成要守的服務：看到之前不能當成沒事
+	Rise      string              `json:"rise,omitempty"`  // 上線後才冒出來的紅字，還沒請人決定要不要上其他家
 	Broke     string              `json:"broke,omitempty"` // 換上去沒過、也換不回去：有人處理好之後走退回，不再部署同一版
 
 	Failure string `json:"failure,omitempty"` // 為什麼退

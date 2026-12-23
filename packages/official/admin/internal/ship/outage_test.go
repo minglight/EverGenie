@@ -33,31 +33,31 @@ func (w *world) lines(name string) []string {
 }
 
 // R1、U2：主人的資料寫壞、排程寫錯：不退、不停隊伍，寫進完成通知。上線前就有的說跟這一版無關；上線後才冒出來的不能這樣說，
-// 馬上請人看（每一種只說一次），並且多觀察一段。
+// 不往別的家上，停下來等人說繼續或退（V1，每一種只說一次）；說了繼續才上，不會再問同一件事。
 func TestUnrelatedRedsOnlyRemind(t *testing.T) {
 	w := newWorld(t)
 	w.sick["office"] = "data.invalid"
 	w.one(map[string]string{"app.txt": "x\n"})
 	w.reach(1, StateSoak)
 	w.sick["workshop"] = "新版:data.invalid,schedule.jobs"
-	from := w.now
-	w.until("開發家觀察完", func() bool { return w.item(1).Target != "workshop" })
-	if took := w.now.Sub(from); took < 30*time.Minute {
-		t.Errorf("上線後才冒出來的要多觀察一段，只看了 %s", took)
+	why := w.stuck(1).Reason
+	for _, part := range []string{"開發家上線後才有資料寫壞（data.invalid），上線前沒有", "開發家上線後才有排程要處理（schedule.jobs），上線前沒有", "還沒上其他家（迷你、辦公室），在等你", "退掉第 1 件"} {
+		has(t, "原因", why, part)
 	}
-	for _, part := range []string{"開發家才有資料寫壞（data.invalid），上線前沒有", "開發家才有排程要處理（schedule.jobs），上線前沒有"} {
-		if m := w.mustTell(part); !m.Urgent || m.Kind != sdk.CategoryApprove || !strings.Contains(m.Todo, "退掉第 1 件") {
-			t.Errorf("要會推的那種：%+v", m)
-		}
+	if m := w.mustTell("還沒上其他家"); !m.Urgent || m.Kind != sdk.CategoryApprove {
+		t.Errorf("要會推的那種：%+v", m)
 	}
+	w.spin(120)
+	want(t, "沒人說話就不往別的家上", w.deploys(), "workshop")
+	w.cli("resume")
 	w.reach(1, StateDone)
 	n := 0
 	for _, m := range w.sent {
-		if strings.Contains(m.Title, "上線前沒有") {
+		if strings.Contains(m.Body, "在等你") {
 			n++
 		}
 	}
-	want(t, "同一種只說一次", fmt.Sprint(n), "2")
+	want(t, "只問一次", fmt.Sprint(n), "1")
 	want(t, "不退", w.deploys(), "workshop、mini、office")
 	m := w.mustTell("上線了")
 	for _, part := range []string{"開發家：上線後才有資料寫壞（data.invalid），上線前沒有", "開發家：上線後才有排程要處理（schedule.jobs）", "辦公室：有資料寫壞（data.invalid），上線前就有，跟這一版無關"} {
@@ -108,6 +108,47 @@ func TestOneBurstOfErrorsIsNotCountedAgain(t *testing.T) {
 	}
 	w.reach(1, StateDone)
 	want(t, "不退", w.deploys(), "workshop、mini、office")
+}
+
+// V1：等的時候主人說退，就只退已經上的那個家。只上開發家的模式沒有下一個家：推播請人看、多觀察一段、照樣走完；
+// 看到一半改成全部都上，也要先問過。
+func TestRisenRedBeforeOtherHomes(t *testing.T) {
+	start := func(t *testing.T, mode string) *world {
+		w := newWorld(t)
+		w.mode(mode)
+		w.one(map[string]string{"app.txt": "x\n"})
+		w.reach(1, StateSoak)
+		w.sick["workshop"] = "新版:data.invalid"
+		return w
+	}
+	t.Run("說退", func(t *testing.T) {
+		w := start(t, "all")
+		w.stuck(1)
+		if code, out := w.cli("undo", "1", "--reason", "寫壞資料"); code != 0 {
+			t.Fatal(out)
+		}
+		w.until("退好了", func() bool { return w.item(1).State.final() })
+		want(t, "只退開發家", w.deploys(), "workshop、--rollback workshop")
+	})
+	t.Run("只上開發家", func(t *testing.T) {
+		w := start(t, "workshop")
+		from := w.now
+		w.reach(1, StateDone)
+		if took := w.now.Sub(from); took < 30*time.Minute {
+			t.Errorf("要多觀察一段，只看了 %s", took)
+		}
+		if m := w.mustTell("開發家才有資料寫壞（data.invalid），上線前沒有"); !m.Urgent || m.Kind != sdk.CategoryApprove || !strings.Contains(m.Todo, "退掉第 1 件") {
+			t.Errorf("要會推的那種：%+v", m)
+		}
+		want(t, "怎麼做的", w.deploys(), "workshop")
+	})
+	t.Run("看到一半改成全部都上", func(t *testing.T) {
+		w := start(t, "workshop")
+		w.until("說了", func() bool { return w.told("上線前沒有") != nil })
+		w.mode("all")
+		has(t, "原因", w.stuck(1).Reason, "還沒上其他家")
+		want(t, "還沒上", w.deploys(), "workshop")
+	})
 }
 
 // U3：重開當下分三次噴的、之後零星的幾筆，都不能湊成「一直在噴」：基準不是幾乎永遠為 0 的一分鐘。

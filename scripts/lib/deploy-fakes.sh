@@ -16,7 +16,7 @@ echo "$opts" >>"$EVERGENIE_FAKE/ssh-opts.log"
 echo "ssh $*" >>"$EVERGENIE_FAKE/ssh.log"
 host="$1"; shift
 [ "$host" = test-mini ] || { echo "假 ssh：不認得的主機 $host" >&2; exit 255; }
-# 斷線：cut 檔第一行是哪一支指令（字串）、第二行怎麼斷（before＝沒送到；after＝做完了才斷；background＝那台還在做、這邊先斷）、
+# 斷線：cut 檔第一行是哪一支指令（字串）、第二行怎麼斷（before＝沒送到；after＝做完了才斷；said＝做完、印的字也收到了才斷；background＝那台還在做、這邊先斷）、
 # 第三行之後連不上幾次（down 檔）、第四行先放過幾次才斷（空＝第一次就斷）。只斷一次。
 if [ "$(cat "$EVERGENIE_FAKE/down" 2>/dev/null || echo 0)" -gt 0 ]; then echo $(($(cat "$EVERGENIE_FAKE/down") - 1)) >"$EVERGENIE_FAKE/down"; exit 255; fi
 what="$(sed -n 1p "$EVERGENIE_FAKE/cut" 2>/dev/null)"
@@ -27,6 +27,7 @@ if [ -n "$what" ]; then
     how="$(sed -n 2p "$EVERGENIE_FAKE/cut")"; sed -n 3p "$EVERGENIE_FAKE/cut" >"$EVERGENIE_FAKE/down"; rm -f "$EVERGENIE_FAKE/cut"
     case "$how" in
       after) (eval "$*") >/dev/null 2>&1 ;;
+      said) (eval "$*") ;;
       background) (eval "$*") >/dev/null 2>&1 & sleep 0.3 ;;
     esac
     echo "假 ssh：斷線" >&2; exit 255 ;;
@@ -140,6 +141,8 @@ case "$1 $2" in
     echo "report ${EVERGENIE_HOME:-}" >>"$EVERGENIE_FAKE/data.log"; echo "主人自己的套件都正常，沒有要交給秘書的" ;;
   "upgrade --status")
     if [ "$mode" = nostatus ]; then echo "當掉了" >&2; exit 1; fi
+    # oldmark／freshmark：上次部署的資料記號還在，放了 300／5 分鐘
+    case "$mode" in oldmark) echo "{\"current\":\"$running\",\"deploy_age_minutes\":300}"; exit 0 ;; freshmark) echo "{\"current\":\"$running\",\"deploy_age_minutes\":5}"; exit 0 ;; esac
     # migrated：現在這一版整理過資料；migrated-before：整理資料的是更早的版本；migrated-odd：看不出是哪一版
     case "$mode" in
       migrated) to="$running" ;; migrated-before) to=更早的版本 ;; migrated-odd) to="" ;;

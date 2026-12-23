@@ -191,18 +191,19 @@ func (w *world) oneRed(path string) *Item {
 // 登入、權限、「誰可以做什麼」的件退掉它一樣要主人點頭：退掉一個補好的權限檢查，就是把洞打開。沒給原因時不說是主人要退的。
 func TestUndoOfAccessNeedsOwner(t *testing.T) {
 	for name, c := range map[string]struct{ path, was, now, why string }{
-		"登入":      {"internal/base/app/board/login.go", "", "package board\n", accessWhy},
-		"誰可以做什麼":  {"internal/feature/system/settings/x.go", "", "package settings\n", whoWhy},
-		"套件的權限":   {"packages/official/habits/package.toml", "", "x = 1\n", packWhy},
-		"權限判斷":    {"internal/feature/tasks/task/x.go", "package task\n", "package task\n\nfunc f() { _ = ownerOnly(by) }\n", guardWhy},
-		"遮私人字的程式": {"internal/feature/system/report/redact.go", "", "package report\n", redactWhy},
-		"部署的工具":   {"scripts/extra.sh", "", "echo 1\n", toolWhy},
-		"測試的設定":   {"web/vitest.config.ts", "", "export default {}\n", "測試與建置的設定"},
-		"公開前的清單":  {"ai_docs/public-allow.txt", "", "x\n", "公開前檢查的清單"},
-		"上線程式自己":  {"packages/official/admin/internal/ship/x.go", "", "package ship\n", "上線程式自己"},
-		"一次性提問":   {"packages/official/engine-claude/internal/claude/ask.go", "", "package claude\n", "審查用的一次性提問"},
-		"相依套件":    {"web/package.json", "", "{}\n", "相依套件"},
-		"還原備份":    {"internal/feature/system/homebackup/x.go", "", "package homebackup\n", "更新、備份與還原"},
+		"登入":       {"internal/base/app/board/login.go", "", "package board\n", accessWhy},
+		"誰可以做什麼":   {"internal/feature/system/settings/x.go", "", "package settings\n", whoWhy},
+		"套件的權限":    {"packages/official/habits/package.toml", "", "x = 1\n", packWhy},
+		"權限判斷":     {"internal/feature/tasks/task/x.go", "package task\n", "package task\n\nfunc f() { _ = ownerOnly(by) }\n", guardWhy},
+		"遮私人字的程式":  {"internal/feature/system/report/redact.go", "", "package report\n", redactWhy},
+		"部署的工具":    {"scripts/extra.sh", "", "echo 1\n", toolWhy},
+		"測試的設定":    {"web/vitest.config.ts", "", "export default {}\n", "測試與建置的設定"},
+		"公開前的清單":   {"ai_docs/public-allow.txt", "", "x\n", "公開前檢查的清單"},
+		"上線程式自己":   {"packages/official/admin/internal/ship/x.go", "", "package ship\n", "上線程式自己"},
+		"一次性提問":    {"packages/official/engine-claude/internal/claude/ask.go", "", "package claude\n", "審查用的一次性提問"},
+		"相依套件":     {"web/package.json", "", "{}\n", "相依套件"},
+		"拿掉的刪檔放回來": {"internal/feature/tasks/task/x.go", "package task\n\nfunc f() { _ = os.RemoveAll(dir) }\n", "package task\n\nfunc f() {}\n", "新增的程式會刪檔"},
+		"還原備份":     {"internal/feature/system/homebackup/x.go", "", "package homebackup\n", "更新、備份與還原"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)

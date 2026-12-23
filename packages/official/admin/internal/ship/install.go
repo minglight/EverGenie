@@ -84,6 +84,9 @@ func (in Install) Run() error {
 		return err
 	}
 	fmt.Fprintf(in.Out, "裝好了：%s\n服務設定：%s\n", bin, plist)
+	if err := in.link(home, filepath.Join(bin, shipName)); err != nil {
+		return err
+	}
 	if in.Root != "" {
 		fmt.Fprintln(in.Out, "試跑：沒有叫 launchctl")
 		return nil
@@ -92,6 +95,26 @@ func (in Install) Run() error {
 		return fmt.Errorf("檔案都放好了，但設定還不能用，先不開服務：%w", err)
 	}
 	return in.reload(plist)
+}
+
+// link 在 ~/.local/bin 放入口（跟主程式的入口一樣是連結）。那裡已經有別的同名的就不動，只說要打完整路徑。
+func (in Install) link(home, bin string) error {
+	link := filepath.Join(home, ".local", "bin", shipName)
+	if _, err := os.Lstat(link); err == nil {
+		if to, _ := os.Readlink(link); to != bin {
+			fmt.Fprintf(in.Out, "%s 本來就有別的東西，沒有動它；要用這支請打 %s\n", link, bin)
+			return nil
+		}
+	} else {
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			return fmt.Errorf("建不了 %s：%w", tilde(filepath.Dir(link)), err)
+		}
+		if err := os.Symlink(bin, link); err != nil {
+			return fmt.Errorf("放不了入口 %s：%w", tilde(link), err)
+		}
+	}
+	fmt.Fprintf(in.Out, "入口：%s\n", link)
+	return nil
 }
 
 // reload 重開服務。做到一半的部署在自己的行程群組裡，不會跟著被關掉（AbandonProcessGroup）。
