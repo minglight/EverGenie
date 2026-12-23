@@ -52,14 +52,42 @@ func TestGradePath(t *testing.T) {
 		"internal/feature/tasks/job/events.go":                          Yellow,
 		"internal/base/agent/sections.go":                               Yellow,
 		"AGENTS.md":                                                     Red,
-		"web/apps/board/vite.config.ts":                                 Red,
-		"cmd/evergenie/main.go":                                         Yellow,
-		"sdk/notify.go":                                                 Yellow,
-		"packages/official/habits/internal/run/service.go":              Green,
-		"internal/feature/tasks/reminder/events.go":                     Green,
-		"ai_docs/modules/session.md":                                    Green,
-		"packages/official/admin/internal/run/config.go":                Green,
-		"web/apps/board/src/main.tsx":                                   Green,
+		// 管「誰可以做什麼」、但檔名看不出來的
+		"internal/feature/system/settings/sites.go":                 Red,
+		"internal/feature/system/settings/phone.go":                 Red,
+		"internal/feature/system/settings/config.go":                Red,
+		"internal/feature/system/settings/backups.go":               Red,
+		"internal/feature/system/settings/cli_web.go":               Red,
+		"internal/feature/system/charter/service.go":                Red,
+		"internal/feature/packages/data/http.go":                    Red,
+		"internal/feature/packages/pkg/claim.go":                    Red,
+		"internal/feature/packages/pkg/manifest.go":                 Red,
+		"cmd/evergenie/packageclaim.go":                             Red,
+		"sdk/pkgclaim.go":                                           Red,
+		"packages/official/closet-mine/internal/rules/rules.go":     Red,
+		"packages/official/closet/internal/rules/rules.go":          Red,
+		"internal/feature/system/host/tailscale.go":                 Red,
+		"internal/feature/system/host/phone.go":                     Red,
+		"packages/official/engine-claude/internal/claude/engine.go": Red,
+		"internal/base/platform/web.go":                             Red,
+		"internal/base/platform/httperr.go":                         Red,
+		"internal/base/platform/home.go":                            Red,
+		"internal/base/platform/download_url.go":                    Red,
+		"internal/base/app/board/module.go":                         Red,
+		"internal/base/app/board/pkgfiles.go":                       Red,
+		"internal/base/app/cmdline/cmdline.go":                      Red,
+		"internal/base/session/origin.go":                           Red,
+		"internal/feature/inbox/notify/pushkeys.go":                 Red,
+		"internal/feature/tasks/task/transitions.go":                Red,
+		"internal/feature/agents/roster/manage.go":                  Red,
+		"web/apps/board/vite.config.ts":                             Red,
+		"cmd/evergenie/main.go":                                     Yellow,
+		"sdk/notify.go":                                             Yellow,
+		"packages/official/habits/internal/run/service.go":          Green,
+		"internal/feature/tasks/reminder/events.go":                 Green,
+		"ai_docs/modules/session.md":                                Green,
+		"packages/official/admin/internal/run/config.go":            Green,
+		"web/apps/board/src/main.tsx":                               Green,
 	} {
 		if _, err := os.Stat(filepath.Join(root, path)); err != nil {
 			t.Errorf("%s 不在 repo 裡：規則要跟著改", path)
@@ -216,6 +244,54 @@ func TestNewPowersAreRed(t *testing.T) {
 			w.commit("c", map[string]string{svc: "", "internal/feature/tasks/task/x_test.go": "package task\n" + text + "\n"})
 			if it := w.gradeHead(base); it.Grade != Green {
 				t.Errorf("測試檔 %q：%s %v", text, it.Grade, it.Reasons)
+			}
+		})
+	}
+}
+
+// 「是不是主人、誰做的、權限模式」的判斷：加上、改寫、拿掉都要先問主人，連整個檔刪掉、改名成測試檔也算；測試檔裡的不算。
+func TestOwnerGuardsAreRed(t *testing.T) {
+	const svc = "internal/feature/tasks/task/x.go"
+	for _, guard := range []string{
+		"func f() { if _, err := ownerOnly(by, \"x\"); err != nil { return } }",
+		"func f() { if !platform.IsOwner(by) { return } }",
+		"func f() { if !strings.HasPrefix(by, \"owner(\") { return } }",
+		"func f() { by, err := platform.ActorName(req.By) }",
+		"func f() { argv = append(argv, \"--permission-mode\", mode) }",
+		"func f() { req.PermissionMode = mode }",
+		"func f() { if err := requireOwner(by); err != nil { return } }",
+		"func f() { return platform.Forbidden(\"只有主人\") }",
+		"func f() { by := &sdk.Actor{Name: name} }",
+		"func f() { by := sdk.Getenv(\"EVERGENIE_AGENT\") }",
+		"func f() { argv = append(argv, \"--disallowedTools\", x) }",
+	} {
+		t.Run(guard, func(t *testing.T) {
+			w := newWorld(t)
+			head := func() string { return w.git(w.dev, "rev-parse", "HEAD") }
+			red := func(what, base string) {
+				t.Helper()
+				if it := w.gradeHead(base); it.Grade != Red || !strings.Contains(strings.Join(it.Reasons, "\n"), guardWhy) {
+					t.Errorf("%s：%s %v", what, it.Grade, it.Reasons)
+				}
+			}
+			plain := "package task\n\nfunc g() {\n\ta()\n\tb()\n\tc()\n}\n"
+			w.commit("a", map[string]string{svc: plain})
+			a := head()
+			w.commit("b", map[string]string{svc: plain + guard + "\n"})
+			b := head()
+			red("加上", a)
+			w.commit("c", map[string]string{svc: plain})
+			red("拿掉", b)
+			w.git(w.dev, "reset", "-q", "--hard", b)
+			w.commit("d", map[string]string{svc: ""})
+			red("整個檔刪掉", b)
+			w.git(w.dev, "reset", "-q", "--hard", b)
+			w.commit("e", map[string]string{svc: "", "internal/feature/tasks/task/x_test.go": plain + guard + "\n"})
+			red("改名成測試檔", b)
+			w.git(w.dev, "reset", "-q", "--hard", a)
+			w.commit("f", map[string]string{"internal/feature/tasks/task/y_test.go": plain + guard + "\n"})
+			if it := w.gradeHead(a); it.Grade != Green {
+				t.Errorf("測試檔裡的：%s %v", it.Grade, it.Reasons)
 			}
 		})
 	}

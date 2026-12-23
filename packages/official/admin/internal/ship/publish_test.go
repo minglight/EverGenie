@@ -203,14 +203,13 @@ func TestWeeklyPublish(t *testing.T) {
 func TestCheckOnlyModeNeverPublishes(t *testing.T) {
 	w := newScanWorld(t)
 	w.land("p", map[string]string{"app.txt": "public\n"})
-	w.cfg.Mode = ModeCheckOnly
+	w.mode(ModeCheckOnly)
+	w.s.look(context.Background())
 	if w.s.publishDue(w.now.AddDate(0, 1, 0)) {
 		t.Error("只檢查模式不能推")
 	}
 	w.refuse("只檢查模式")
 	before := w.main(w.public)
-	data, _ := os.ReadFile(w.cfg.path)
-	w.write(w.cfg.path, strings.Replace(string(data), `"mode":"all"`, `"mode":"check-only"`, 1))
 	if code, out := w.cli("publish"); code == 0 {
 		t.Errorf("指令也要擋：%s", out)
 	}

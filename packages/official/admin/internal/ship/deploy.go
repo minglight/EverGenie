@@ -127,6 +127,14 @@ func (s *Ship) deploying(ctx context.Context, it *Item, held *Pause) (bool, erro
 	}
 	if held != nil {
 		hold = "暫停中"
+	} else if !s.allowed(it.Target) {
+		for _, run := range it.Homes {
+			if run.Changed { // 模式改小了：看完已經上的就收，不再上其他家
+				it.SoakUntil, it.LastProbe, it.Bad, it.Lost = s.Now().Add(time.Duration(s.Cfg.Soak.Final)*time.Minute), time.Time{}, 0, 0
+				return true, s.enter(it, StateSoak, "模式改成 "+s.Cfg.Mode+"，不再上其他家")
+			}
+		}
+		hold = "模式改成 " + s.Cfg.Mode + "，先不部署（已經寫進正本了；要接著上就把模式改回去，不要了就 undo 它）"
 	} else if until, ok := s.Cfg.room(s.Now(), s.stageNeed(it, list, soak)); !ok { // 每個家開始前都重算：上一個家可能拖很久，也可能停了很久才繼續
 		hold = "離不重開家的時段太近，等到 " + until.Format("01-02 15:04")
 	}
@@ -287,6 +295,9 @@ func (s *Ship) deployOne(ctx context.Context, it *Item) (busy bool, err error) {
 		if run := it.Homes[h.Target]; run.Changed || runs(run.Before, it.Merge) {
 			return true, s.deployed(ctx, it, h)
 		}
+		if ok, err := s.clear(ctx, it, h); !ok || err != nil {
+			return false, err
+		}
 	}
 	script, err := s.deployScript(ctx, it.Base)
 	if err != nil {
@@ -335,6 +346,12 @@ func (s *Ship) deployOne(ctx context.Context, it *Item) (busy bool, err error) {
 		return false, s.redoLater(it, name)
 	}
 	return false, nil
+}
+
+// clear：開始換一個家之前的最後一眼（前面看各家的狀況、試對話可能花了好幾分鐘）：沒有人叫停，模式還准換它。
+// 不行就先不開始，下一步 deploying 會照新的情況處理。
+func (s *Ship) clear(ctx context.Context, it *Item, h Home) (bool, error) {
+	return s.look(ctx) && s.paused() == nil && s.allowed(h.Target), ctx.Err()
 }
 
 // redoLater：有人處理好、叫它繼續時要重做這次部署。停下來的事真的記住了才能這樣（記不住的話，留著結束碼，重開後會照它再停一次）。
@@ -566,7 +583,7 @@ func (s *Ship) fail(ctx context.Context, it *Item, why string, byOwner bool) err
 	case quiet:
 		s.post(Message{Key: fmt.Sprintf("ship-%d-late", it.ID), Kind: sdk.CategoryApprove, Urgent: true, Task: it.Task, Title: it.title() + "上線後有問題，早上才會退回",
 			Body: it.Failure + "\n現在是不重開任何家的時段，" + until.Format("15:04") + " 會自動退回。", Todo: "急著要好的話，請秘書現在就退", Options: []string{optSeen}})
-	case s.Store.Paused().stuck():
+	case s.paused().stuck():
 		s.post(Message{Key: fmt.Sprintf("ship-%d-worse", it.ID), Kind: sdk.CategoryApprove, Urgent: true, Task: it.Task, Title: it.title() + "停著的時候又變差了，正在退回",
 			Body: it.Failure + "\n連得到的家會自己退回上線前的版本；之前停下來的原因還沒解除，仍然要看。", Todo: "請秘書看一下", Options: []string{optSeen}})
 	}
@@ -648,10 +665,10 @@ func (s *Ship) rolling(ctx context.Context, it *Item, held *Pause) (bool, error)
 		return false, nil
 	}
 	if ok, err := s.dropFromLive(ctx, it); err != nil || !ok {
-		return err == nil && !s.resting(it) && !s.Store.Paused().stuck(), err
+		return err == nil && !s.resting(it) && !s.paused().stuck(), err
 	}
 	m := s.Store.Memo()
-	to, title := StateUndone, "照你說的退掉了"
+	to, title := StateUndone, "退掉了"
 	if !it.ByOwner {
 		to, title = StateRolled, "上線後有問題，已經自動退回"
 		m.Streak = 0
@@ -806,7 +823,11 @@ func (s *Ship) dropFromLive(ctx context.Context, it *Item) (ok bool, err error) 
 		if err := r.clean(ctx, live); err != nil {
 			return false, err
 		}
-		rev, err := r.revert(ctx, it.Merge, fmt.Sprintf("撤掉第 %d 件：%s\n\n%s\n\nThis reverts commit %s.", it.ID, it.Summary, "上線後有問題或主人要退，由上線程式撤掉。", it.Merge))
+		why := "上線後有問題，由上線程式自動撤掉。"
+		if it.ByOwner {
+			why = "有人要求退掉，由上線程式撤掉。"
+		}
+		rev, err := r.revert(ctx, it.Merge, fmt.Sprintf("撤掉第 %d 件：%s\n\n%s\n\nThis reverts commit %s.", it.ID, it.Summary, why, it.Merge))
 		if err != nil {
 			it.Asked = true
 			s.stop(ctx, it, "家都換回了，但正本撤不乾淨："+err.Error())
@@ -882,7 +903,7 @@ func (s *Ship) requests(ctx context.Context, items []*Item) (bool, error) {
 			}
 			return true, s.giveBack(ctx, u, why)
 		case victim.State.shipped():
-			if err := s.fail(ctx, victim, "主人要退："+u.Summary, true); err != nil {
+			if err := s.fail(ctx, victim, u.Summary, true); err != nil {
 				return true, err
 			}
 		default:

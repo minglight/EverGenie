@@ -169,10 +169,8 @@ func (s *Ship) Step(ctx context.Context) (busy bool, err error) {
 	if s.halted != nil && s.Store.SetPause(*s.halted) == nil {
 		s.halted = nil
 	}
-	pause := s.Store.Paused()
-	if s.halted != nil {
-		pause = s.halted
-	}
+	s.look(ctx)
+	pause := s.paused()
 	items, err := s.Store.List()
 	if err != nil {
 		if pause.stuck() {
@@ -258,6 +256,47 @@ func (s *Ship) Step(ctx context.Context) (busy bool, err error) {
 	return false, fmt.Errorf("第 %d 件的狀態「%s」不認得", active.ID, active.State)
 }
 
+// paused 是現在為什麼停著；停下來的記號寫不進硬碟時看記憶體裡的。
+func (s *Ship) paused() *Pause {
+	if s.halted != nil {
+		return s.halted
+	}
+	return s.Store.Paused()
+}
+
+// look 從設定檔重讀現在的模式：改了馬上算數，不用重開服務（其他欄位要重開才算）。每一步開始、寫進正本之前、
+// 開始部署每個家之前都看一次。設定檔壞了就停下來找人，不沿用舊的模式；已經換過的家照樣看著、壞了照樣退。
+func (s *Ship) look(ctx context.Context) bool {
+	c, err := LoadConfig(s.Cfg.path)
+	if err != nil && pause(ctx, s.jobs.poll) { // 可能剛好有人正在存檔，隔一下再讀一次
+		c, err = LoadConfig(s.Cfg.path)
+	}
+	if err != nil {
+		s.Cfg.Mode = ""
+		why := tilde("設定檔有問題，不知道現在是哪個模式，先不往下做：" + err.Error())
+		if now := s.paused(); !now.stuck() || !strings.Contains(now.Reason, why) {
+			s.stop(ctx, nil, why)
+		}
+		return false
+	}
+	if s.Cfg.Mode != c.Mode {
+		s.logf("模式是 %s", c.Mode)
+		s.Cfg.Mode = c.Mode
+	}
+	return true
+}
+
+// allowed：現在的模式准不准換這個家。
+func (s *Ship) allowed(target string) bool {
+	switch s.Cfg.Mode {
+	case ModeAll:
+		return true
+	case ModeWorkshop:
+		return target == s.Cfg.Homes[0].Target
+	}
+	return false
+}
+
 // rank：同時有好幾件在做時先做哪個。已經動到正本或家的先做完（後來才點頭的紅級不能插隊），再來是主人要退的。
 func (it *Item) rank() int {
 	switch {
@@ -272,7 +311,7 @@ func (it *Item) rank() int {
 // yield 讓還沒動到家的這一件先停，checkout 讓給要退的那一件；之後從合併重來。
 func (s *Ship) yield(it *Item) error {
 	s.dropChecks(it)
-	return s.enter(it, StateMerging, "主人要退別件，先讓那一件做")
+	return s.enter(it, StateMerging, "要先退別件，這一件之後重來")
 }
 
 // dropChecks 關掉這一件還在跑的檢查。
@@ -329,10 +368,7 @@ func (s *Ship) stop(ctx context.Context, it *Item, why string) bool {
 		title += "：" + it.title()
 	}
 	known := false
-	now := s.Store.Paused()
-	if s.halted != nil {
-		now = s.halted
-	}
+	now := s.paused()
 	if now.stuck() {
 		if known = strings.Contains(now.Reason, why); known {
 			p = *now
@@ -540,6 +576,9 @@ func (s *Ship) checking(ctx context.Context, it *Item) error {
 		it.raise(Red, "有程式與審查都看不到內容的檔（"+strings.Join(firstFew(it.Opaque, 3), "、")+"），公開前也要人看過")
 	}
 	if it.Kind == KindUndo {
+		if err := it.gradeContent(ctx, r, files); err != nil {
+			return err
+		}
 		it.easeUndo()
 		if it.SameTree {
 			it.Checked = true
@@ -648,7 +687,7 @@ func (s *Ship) checking(ctx context.Context, it *Item) error {
 	return s.enter(it, StateGraded, "等級 "+gradeWords[it.Grade])
 }
 
-var errYield = errors.New("主人要退別件")
+var errYield = errors.New("要先退別件")
 
 // watchUndo：隊伍裡有要退的（退已經走完的、或取消正在檢查的這一件）就叫停檢查。
 func (s *Ship) watchUndo(ctx context.Context, self int, stop context.CancelCauseFunc) {
@@ -896,9 +935,7 @@ func (s *Ship) gradeRounds(it *Item) error {
 
 func (s *Ship) graded(ctx context.Context, it *Item) (bool, error) {
 	if s.Cfg.Mode == ModeCheckOnly {
-		s.post(Message{Key: fmt.Sprintf("ship-%d-checked", it.ID), ToAgent: true, Task: it.Task, Title: it.title() + "檢查過了，沒有上線（只檢查模式）",
-			Body: "等級 " + gradeWords[it.Grade] + "\n" + strings.Join(it.Reasons, "\n")})
-		return true, s.enter(it, StateChecked, "等級 "+gradeWords[it.Grade])
+		return true, s.onlyChecked(it)
 	}
 	if it.Grade == Red && it.Approved != it.subject() {
 		return true, s.askOwner(ctx, it)
@@ -914,6 +951,13 @@ func (s *Ship) graded(ctx context.Context, it *Item) (bool, error) {
 		return true, s.enter(it, StateMerging, "正本有新的東西，重新合併再測")
 	}
 	return true, s.enter(it, StateLanding, "")
+}
+
+// onlyChecked 是只檢查模式的終點：說結果，不寫進正本。
+func (s *Ship) onlyChecked(it *Item) error {
+	s.post(Message{Key: fmt.Sprintf("ship-%d-checked", it.ID), ToAgent: true, Task: it.Task, Title: it.title() + "檢查過了，沒有上線（只檢查模式）",
+		Body: "等級 " + gradeWords[it.Grade] + "\n" + strings.Join(it.Reasons, "\n")})
+	return s.enter(it, StateChecked, "等級 "+gradeWords[it.Grade])
 }
 
 // subject 是主人點頭的對象：交件的 commit（重新合併還是算數，內容沒變），或要退掉哪一件。
@@ -987,6 +1031,12 @@ func (s *Ship) landing(ctx context.Context, it *Item) (bool, error) {
 	live, err := r.live(ctx)
 	if err != nil {
 		return false, err
+	}
+	if !s.look(ctx) { // 抓正本可能花了幾分鐘，寫之前再看一次模式
+		return false, nil
+	}
+	if s.Cfg.Mode == ModeCheckOnly && live == it.Base {
+		return true, s.onlyChecked(it)
 	}
 	switch live {
 	case it.Merge: // 上次推完還沒記下就被關掉

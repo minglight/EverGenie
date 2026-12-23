@@ -66,21 +66,32 @@ var redPaths = []pathRule{
 	rule(Red, "檢查與部署的工具", `^(scripts|\.github|internal/tools)(/|$)|(^|/)(gnu)?makefile$|\.mk$`),
 	rule(Red, "測試與建置的設定", `(^|/)(biome\.jsonc?|[jt]sconfig[^/]*\.json|[^/]*\.config(\.[^/]+)?\.[a-z]+|vite-plugin[^/]*|vitest\.[^/]*|(global[-.]?)?(setup|teardown)\.[cm]?[jt]s)$|_script_test\.go$`),
 	rule(Red, "公開前檢查的清單", `^ai_docs/public-(allow|exclude)\.txt$`),
-	rule(Red, "誰可以做什麼的規則", `(^|/)(agents|claude)\.md$|^ai_docs/conventions/|^ai_docs/runbooks/(ship|release|public-release|homes)\.md$|^ai_docs/modules/admin\.md$`),
+	rule(Red, whoWhy, `(^|/)(agents|claude)\.md$|^ai_docs/conventions/|^ai_docs/runbooks/(ship|release|public-release|homes)\.md$|^ai_docs/modules/admin\.md$`),
 	rule(Red, "上線程式自己", `^packages/official/admin/(cmd/evergenie-ship|internal/ship)/`),
 	rule(Red, "審查用的一次性提問", `^packages/official/engine-claude/(cmd/|internal/claude/ask\.go$)`),
 	rule(Red, "相依套件", `(^|/)(go\.mod|go\.sum|go\.work|go\.work\.sum|package\.json|pnpm-workspace\.yaml|requirements[^/]*\.txt|npm-shrinkwrap\.json|[^/]*[-.]lock(b|file)?(\.(json|ya?ml|toml|hcl))?|\.npmrc|\.pnpmfile\.[a-z]+)$|(^|/)(vendor|patches|node_modules)/`),
-	rule(Red, "套件的宣告與權限", `^packages/.*/package\.toml$`),
-	rule(Red, "登入、信任、權限、家長鎖或密鑰", `^internal/(base/app/(httpserver|parental)|base/app/board/(login|cors|server|host|thismac|voiceshortcut|upload)|base/platform/(owner|identity|parental)|base/engine/policy|feature/trust/|feature/system/accounts/)`),
-	rule(Red, "登入、信任、權限、家長鎖或密鑰", `^packages/official/engine-claude/internal/claude/(lock|settings|account|hook)[^/]*$`), // 秘書能做什麼由這幾支決定
-	rule(Red, "登入、信任、權限、家長鎖或密鑰", `^(cmd|internal|sdk|web|packages)/.*(login|auth([^o/]|$)|trust|parental|permission|polic(y|ies)|secret|credential|passw|whois|keychain|vapid)[^/]*$`),
-	rule(Red, "登入、信任、權限、家長鎖或密鑰", `^(cmd|internal|sdk|web|packages)/.*(policy|permission|parental|trust|login)[^/]*/`),
+	rule(Red, packWhy, `^packages/.*/package\.toml$|^internal/feature/packages/pkg/manifest\.go$`),
+	// 名字看不出來、但裡面在決定「誰可以做什麼」的檔：主人限定的設定、身分怎麼認、哪些網址與檔案可以給誰看。
+	rule(Red, whoWhy, `^internal/feature/system/(settings/|charter/service\.go$|host/(tailscale|phone)\.go$)|^internal/feature/packages/(data/http|pkg/claim)\.go$|^internal/feature/tasks/task/transitions\.go$|^internal/feature/agents/roster/manage\.go$|^internal/feature/inbox/notify/pushkeys\.go$`),
+	rule(Red, whoWhy, `^internal/base/(platform/(web|httperr|home|download_url)|app/board/(module|pkgfiles)|app/cmdline/cmdline|session/origin)\.go$|^cmd/evergenie/packageclaim\.go$|^sdk/pkgclaim\.go$`),
+	rule(Red, whoWhy, `^packages/official/(closet(-mine)?/internal/rules/rules|engine-claude/internal/claude/engine)\.go$`),
+	rule(Red, accessWhy, `^internal/(base/app/(httpserver|parental)|base/app/board/(login|cors|server|host|thismac|voiceshortcut|upload)|base/platform/(owner|identity|parental)|base/engine/policy|feature/trust/|feature/system/accounts/)`),
+	rule(Red, accessWhy, `^packages/official/engine-claude/internal/claude/(lock|settings|account|hook)[^/]*$`), // 秘書能做什麼由這幾支決定
+	rule(Red, accessWhy, `^(cmd|internal|sdk|web|packages)/.*(login|auth([^o/]|$)|trust|parental|permission|polic(y|ies)|secret|credential|passw|whois|keychain|vapid)[^/]*$`),
+	rule(Red, accessWhy, `^(cmd|internal|sdk|web|packages)/.*(policy|permission|parental|trust|login)[^/]*/`),
 	rule(Red, dataWhy, `^(cmd|internal|sdk|web|packages)/.*migrat|^ai_docs/schemas/|(^|/)schemas/|(^|/)schema[^/]*\.go$|^internal/base/(vault|platform/(layout|install_layout|move|pointer))`),
 	rule(Red, "更新、備份與還原", `^internal/feature/system/(update|homebackup|gitbackup|backupsweep)/|^internal/base/(app/board|platform)/home_backup|^install\.md$`),
 	rule(Red, "把東西送出去", `^internal/feature/inbox/push/`),
 }
 
-const dataWhy = "資料格式與遷移"
+// 這幾種原因的件，退掉它也一樣要主人點頭（easeUndo）。
+const (
+	dataWhy   = "資料格式與遷移"
+	accessWhy = "登入、信任、權限、家長鎖或密鑰"
+	whoWhy    = "誰可以做什麼的規則"
+	packWhy   = "套件的宣告與權限"
+	guardWhy  = "「是不是主人、誰做的、權限模式」的判斷"
+)
 
 const outsideWhy = "不在可以自動上線的清單裡的地方"
 
@@ -132,6 +143,10 @@ var dangers = []pathRule{
 	rule(Red, "寄信或推播", `(?i)\bsmtp\.|web-?push\.|\bnotif(y|ier|ications?)\w*\.(send|push|create)\w*\(|\bNewNotifyClient\(`),
 	rule(Red, "把字串當程式或網頁執行", `\beval\(|\bnew Function\(|dangerouslySetInnerHTML|\binnerHTML\s*=`),
 }
+
+// guards 是判斷「是不是主人、誰做的、權限模式」的寫法。新增跟刪掉的行都看：拿掉檢查比加上更危險。
+var guards = regexp.MustCompile(`(?i)\b(owner_?only|require_?owner|is_?owner(_?or_?system)?|(trusted|phone)_?actor|actor_?name|criteria_?owner|owner_?criteria|permission[-_]?mode|bypass_?permissions|(dis)?allowed_?tools|constant_?time_?compare|is_?loopback|remote_?addr|whois|forbidden\()` +
+	`|sdk\.Actor\{|"owner\(|\bDefaultBy\b|EVERGENIE_AGENT\b|(?i:tailscale-user|x-forwarded-)`)
 
 // ownPower：檔案裡本來就會刪檔或執行外部程式，改它的哪一行都可能改到「刪什麼、執行什麼」。
 var ownPower = regexp.MustCompile(`\bos\.(Remove|RemoveAll)\(|\bexec\.Command`)
@@ -189,10 +204,16 @@ func gradeMode(c change) string {
 }
 
 // gradeFiles 照路徑與檔案種類分級；同一個原因只寫一次，附前幾個檔名。
-// easeUndo：退掉一件是回到以前上過的內容，不是新東西；主人說要退就退得掉，不因為那一件本來是紅級又卡住等點頭，照黃級走。
-// 例外是資料格式：資料已經照新格式存了，只退程式的話舊版會讀不懂，仍然要人手處理。
+// easeUndo：退掉一件是回到以前上過的內容，不是新東西，不因為那一件本來是紅級又卡住等點頭，照黃級走。
+// 例外：資料格式（資料已經照新格式存了，只退程式的話舊版會讀不懂），以及誰可以做什麼（退掉一個補好的權限檢查，就是把洞打開）。
 func (it *Item) easeUndo() {
-	if it.Grade != Red || strings.Contains(strings.Join(it.Reasons, "\n"), dataWhy) {
+	why := strings.Join(it.Reasons, "\n")
+	for _, w := range []string{dataWhy, accessWhy, whoWhy, packWhy, guardWhy} {
+		if strings.Contains(why, w) {
+			return
+		}
+	}
+	if it.Grade != Red {
 		return
 	}
 	it.Grade = Yellow
@@ -272,33 +293,40 @@ func (c change) unreadable(ctx context.Context, r repo) (bool, error) {
 	return false, nil
 }
 
-// added 是一個檔新增的行。直接比兩份內容，不靠解析整份差異裡的檔名：內容自己可以寫得像檔名那一行。
-func added(ctx context.Context, r repo, c change) (string, error) {
-	if c.OldSHA == noBlob {
-		return r.blob(ctx, c.NewSHA)
-	}
-	if c.NewSHA == noBlob || c.NewSHA == c.OldSHA {
-		return "", nil
+// touched 是一個檔新增與刪掉的行。直接比兩份內容，不靠解析整份差異裡的檔名：內容自己可以寫得像檔名那一行。
+func touched(ctx context.Context, r repo, c change) (added, removed string, err error) {
+	switch {
+	case c.NewSHA == c.OldSHA:
+		return "", "", nil
+	case c.OldSHA == noBlob:
+		added, err = r.blob(ctx, c.NewSHA)
+		return added, "", err
+	case c.NewSHA == noBlob:
+		removed, err = r.blob(ctx, c.OldSHA)
+		return "", removed, err
 	}
 	rows, err := r.lines(ctx, "diff", "-U0", "--text", "--no-ext-diff", "--no-textconv", "--no-color", c.OldSHA, c.NewSHA)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	var out []string
+	var plus, minus []string
 	in := false
 	for _, l := range rows {
-		if strings.HasPrefix(l, "@@") { // 內容的行一定以 + - 或空格開頭，不會跟這行混在一起
+		switch { // 內容的行一定以 + - 或空格開頭，不會跟 @@ 那行混在一起
+		case strings.HasPrefix(l, "@@"):
 			in = true
-		} else if in && strings.HasPrefix(l, "+") {
-			out = append(out, l[1:])
+		case in && strings.HasPrefix(l, "+"):
+			plus = append(plus, l[1:])
+		case in && strings.HasPrefix(l, "-"):
+			minus = append(minus, l[1:])
 		}
 	}
-	return strings.Join(out, "\n"), nil
+	return strings.Join(plus, "\n"), strings.Join(minus, "\n"), nil
 }
 
-// gradeContent：新增的行會刪檔、執行程式、對外連線、寄東西就升紅；平常算綠的檔本來就會刪檔或執行程式的，改到也升紅。
+// gradeContent：新增的行會刪檔、執行程式、對外連線、寄東西就升紅；動到「是不是主人」這類判斷的（刪掉的行也算）升紅；平常算綠的檔本來就會刪檔或執行程式的，改到也升紅。
 func (it *Item) gradeContent(ctx context.Context, r repo, files []change) error {
-	why, own, blind := reasons{}, reasons{}, reasons{}
+	why, who, own, blind := reasons{}, reasons{}, reasons{}, reasons{}
 	for _, c := range files {
 		if c.Status != 'D' && c.NewSHA != c.OldSHA && !strings.HasPrefix(c.Path, distDir) {
 			hidden, err := c.unreadable(ctx, r)
@@ -309,12 +337,19 @@ func (it *Item) gradeContent(ctx context.Context, r repo, files []change) error 
 				blind.add(Red, "審查看不到內容的檔", c.Path)
 			}
 		}
-		if c.NewMode == "160000" || !codeRE.MatchString(c.Path) && !codeRE.MatchString(c.From) || strings.HasPrefix(c.Path, distDir) || c.Status == 'D' && isTest(c.Path) || c.Status != 'D' && isTest(c.Path) {
+		prog := func(p string) bool { return codeRE.MatchString(p) && !strings.HasPrefix(p, distDir) && !isTest(p) }
+		if c.NewMode == "160000" || !prog(c.Path) && !prog(c.From) {
 			continue
 		}
-		text, err := added(ctx, r, c)
+		if c.Status == 'R' && !prog(c.Path) { // 改名成測試檔或不是程式的檔，等於整個刪掉
+			c.NewSHA = noBlob
+		}
+		text, gone, err := touched(ctx, r, c)
 		if err != nil {
 			return err
+		}
+		if guards.MatchString(text) || guards.MatchString(gone) {
+			who.add(Red, guardWhy, c.Path)
 		}
 		for _, d := range dangers {
 			if d.re.MatchString(text) {
@@ -333,6 +368,7 @@ func (it *Item) gradeContent(ctx context.Context, r repo, files []change) error 
 		}
 	}
 	why.raise(it, "新增的程式會")
+	who.raise(it, "動到")
 	own.raise(it, "改到")
 	blind.raise(it, "有")
 	return nil

@@ -212,7 +212,7 @@ func request(s *Ship, kind, arg, reason string, out io.Writer) error {
 		return err
 	}
 	if reason = strings.TrimSpace(reason); reason == "" {
-		if reason = "主人要退"; kind == KindKeep {
+		if reason = fmt.Sprintf("退掉第 %d 件", id); kind == KindKeep { // 沒說是誰、為什麼就照實寫：這句會進公開的 commit 訊息
 			reason = "人手接著處理"
 		}
 	}

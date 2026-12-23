@@ -136,7 +136,7 @@ func TestFailedCheckOnMovedLiveIsRetested(t *testing.T) {
 
 // H10：紅級由人手上線收掉時，記下正本裡是哪個 commit 帶進它的；之後說要退，退得掉，只退它。
 func TestUndoHandLandedItem(t *testing.T) {
-	const red = "internal/base/app/board/login.go"
+	const red = "scripts/extra.sh"
 	for name, land := range map[string]func(w *world, sha string){
 		"快轉": func(w *world, sha string) { w.git(w.dev, "push", "-q", "live", sha+":refs/heads/main") },
 		"合併": func(w *world, sha string) {
@@ -148,8 +148,8 @@ func TestUndoHandLandedItem(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
-			w.branch("b1", map[string]string{red: "package board\n"})
-			w.commit("second", map[string]string{red: "package board // 2\n", "app.txt": "x\n"}) // 分支有兩個 commit
+			w.branch("b1", map[string]string{red: "echo 1\n"})
+			w.commit("second", map[string]string{red: "echo 2\n", "app.txt": "x\n"}) // 分支有兩個 commit
 			it := w.submit("b1")
 			w.reach(1, StateWaiting)
 			land(w, it.SHA)
@@ -182,6 +182,51 @@ func (w *world) oneRed(path string) *Item {
 	it := w.one(map[string]string{path: "package x\n"})
 	w.reach(1, StateWaiting)
 	return it
+}
+
+// 登入、權限、「誰可以做什麼」的件退掉它一樣要主人點頭：退掉一個補好的權限檢查，就是把洞打開。沒給原因時不說是主人要退的。
+func TestUndoOfAccessNeedsOwner(t *testing.T) {
+	for name, c := range map[string]struct{ path, was, now, why string }{
+		"登入":     {"internal/base/app/board/login.go", "", "package board\n", accessWhy},
+		"誰可以做什麼": {"internal/feature/system/settings/x.go", "", "package settings\n", whoWhy},
+		"套件的權限":  {"packages/official/habits/package.toml", "", "x = 1\n", packWhy},
+		"權限判斷":   {"internal/feature/tasks/task/x.go", "package task\n", "package task\n\nfunc f() { _ = ownerOnly(by) }\n", guardWhy},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			if c.was != "" {
+				w.branch("setup", map[string]string{c.path: c.was})
+				w.git(w.dev, "push", "-q", "live", "setup:refs/heads/main")
+			}
+			w.branch("b1", map[string]string{c.path: c.now})
+			it := w.submit("b1")
+			w.reach(1, StateWaiting)
+			w.git(w.dev, "push", "-q", "live", it.SHA+":refs/heads/main")
+			w.reach(1, StateDone)
+			w.cli("undo", "1")
+			undo := w.reach(2, StateWaiting)
+			has(t, "原因", strings.Join(undo.Reasons, ""), c.why)
+			want(t, "沒說原因就照實寫", undo.Summary, "退掉第 1 件")
+			want(t, "不動家", w.deploys(), "")
+		})
+	}
+}
+
+// 正本裡撤掉的那個 commit 會公開：沒給原因就不能說是主人要退的。
+func TestUndoMessageSaysOnlyWhatIsKnown(t *testing.T) {
+	w := newWorld(t)
+	w.one(map[string]string{"app.txt": "x\n"})
+	w.reach(1, StateSoak)
+	w.cli("undo", "1")
+	w.reach(1, StateUndone)
+	w.branch("b2", map[string]string{"app.txt": "y\n"})
+	w.submit("b2")
+	w.reach(3, StateDone)
+	w.cli("undo", "3")
+	w.reach(4, StateDone)
+	if log := w.git(w.live, "log", "--format=%B", "main"); strings.Contains(log, "主人") || strings.Count(log, "This reverts commit") != 2 {
+		t.Errorf("公開的 commit 訊息：%s", log)
+	}
 }
 
 // H10：找不到是哪個 commit 帶進去的（改寫過再放進正本）：老實說要人手退，不假裝退掉了。

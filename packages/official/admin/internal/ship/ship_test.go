@@ -41,6 +41,7 @@ type world struct {
 	noModel           bool                   // 模型服務斷線：上線後誰都不回
 	errs              map[string][]time.Time // 家 → 錯誤紀錄的時間
 	notifySick        map[string]bool        // 收不到通知的家
+	onTalk            func(key string)       // 試對話時順便做的事
 }
 
 const updateHook = `#!/bin/sh
@@ -245,6 +246,18 @@ func makeWorld(t *testing.T, real bool) *world {
 	return w
 }
 
+var modeRE = regexp.MustCompile(`"mode":"[^"]*"`)
+
+// mode 像人一樣改設定檔裡的模式。
+func (w *world) mode(m string) {
+	w.t.Helper()
+	data, err := os.ReadFile(w.cfg.path)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.write(w.cfg.path, modeRE.ReplaceAllString(string(data), `"mode":"`+m+`"`))
+}
+
 // restart 換一支新的（記憶體全沒了，只剩硬碟上的）。
 func (w *world) restart() {
 	w.s = &Ship{Cfg: w.cfg, Store: Store{w.cfg.Root()}, Homes: w, Asker: w, Notify: w, Tasks: w, Owner: noProof{}, Log: &w.log,
@@ -295,6 +308,9 @@ func (w *world) Probe(_ context.Context, h Home, since time.Time) (Probe, error)
 }
 
 func (w *world) Talk(_ context.Context, h Home, key string) error {
+	if w.onTalk != nil {
+		w.onTalk(key)
+	}
 	if w.talkFails[h.Target] && strings.Contains(key, "after") || w.noModel && !strings.Contains(key, "before") {
 		return errors.New("等了 6 分鐘，測試對話沒有回")
 	}

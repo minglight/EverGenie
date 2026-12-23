@@ -485,7 +485,7 @@ func TestThirdRoundNeedsOwner(t *testing.T) {
 // 只檢查模式：檢查完就停，不推、不部署。
 func TestCheckOnlyModeStopsAfterChecks(t *testing.T) {
 	w := newWorld(t)
-	w.cfg.Mode = ModeCheckOnly
+	w.mode(ModeCheckOnly)
 	before := w.main(w.live)
 	w.branch("b1", map[string]string{"app.txt": "x\n"})
 	w.submit("b1")
@@ -497,11 +497,122 @@ func TestCheckOnlyModeStopsAfterChecks(t *testing.T) {
 // 只上開發家的模式：不碰其他家。
 func TestWorkshopModeOnlyTouchesFirstHome(t *testing.T) {
 	w := newWorld(t)
-	w.cfg.Mode = ModeWorkshop
+	w.mode(ModeWorkshop)
 	w.branch("b1", map[string]string{"app.txt": "x\n"})
 	w.submit("b1")
 	w.reach(1, StateDone)
 	want(t, "部署", w.deploys(), "workshop")
+}
+
+// 模式改了馬上算數，不用重開服務：寫進正本之前、開始換每個家之前都再看一次；已經換過的家照樣看著、壞了照樣退。
+func TestModeChangeTakesEffect(t *testing.T) {
+	start := func(t *testing.T) *world {
+		w := newWorld(t)
+		w.one(map[string]string{"app.txt": "x\n"})
+		return w
+	}
+	atMini := func(w *world) {
+		w.until("輪到 mini", func() bool { it := w.item(1); return it.State == StateDeploy && it.Target == "mini" })
+	}
+	t.Run("還沒寫進正本", func(t *testing.T) {
+		w := start(t)
+		before := w.main(w.live)
+		w.reach(1, StateLanding)
+		w.mode(ModeCheckOnly)
+		w.reach(1, StateChecked)
+		want(t, "正本", w.main(w.live), before)
+		want(t, "部署", w.deploys(), "")
+	})
+	t.Run("抓正本的時候才改", func(t *testing.T) {
+		w := start(t)
+		before := w.main(w.live)
+		w.reach(1, StateLanding)
+		slow := filepath.Join(w.dir, "slow-fetch")
+		w.write(slow, "#!/bin/sh\nsed -i.bak 's/\"mode\":\"all\"/\"mode\":\"check-only\"/' '"+w.cfg.path+"'\nexec git-upload-pack \"$@\"\n")
+		w.git(w.cfg.Checkout, "config", "remote.origin.uploadpack", slow)
+		w.reach(1, StateChecked)
+		want(t, "正本", w.main(w.live), before)
+	})
+	t.Run("寫進正本、還沒部署", func(t *testing.T) {
+		w := start(t)
+		w.reach(1, StateDeploy)
+		w.mode(ModeCheckOnly)
+		w.idleFor(30)
+		want(t, "部署", w.deploys(), "")
+		has(t, "在等什麼", w.item(1).Waited, ModeCheckOnly)
+		w.mode(ModeAll)
+		w.reach(1, StateDone)
+	})
+	t.Run("只剩開發家", func(t *testing.T) {
+		w := start(t)
+		atMini(w)
+		w.mode(ModeWorkshop)
+		w.reach(1, StateDone)
+		want(t, "部署", w.deploys(), "workshop")
+	})
+	t.Run("試對話的時候才改", func(t *testing.T) {
+		w := start(t)
+		w.onTalk = func(key string) {
+			if strings.Contains(key, "before-mini-") {
+				w.mode(ModeWorkshop)
+			}
+		}
+		w.reach(1, StateDone)
+		want(t, "部署", w.deploys(), "workshop")
+	})
+	t.Run("試對話的時候叫停", func(t *testing.T) {
+		w := start(t)
+		w.onTalk = func(key string) {
+			if strings.Contains(key, "before-mini-") {
+				w.cli("pause")
+			}
+		}
+		atMini(w)
+		w.idleFor(5)
+		want(t, "部署", w.deploys(), "workshop")
+	})
+	t.Run("換過的照樣退", func(t *testing.T) {
+		w := start(t)
+		w.until("mini 換好、輪到 office", func() bool { it := w.item(1); return it.State == StateDeploy && it.Target == "office" })
+		w.mode(ModeCheckOnly)
+		w.sick["mini"] = "新版:app.broken"
+		w.reach(1, StateRolled)
+		want(t, "順序", w.deploys(), "workshop、mini、--rollback mini-dev、--rollback mini、--rollback workshop")
+	})
+}
+
+// 設定檔壞了：停下來找人，不沿用舊的模式；已經換過的家照樣看著、壞了照樣退；修好、叫它繼續才往下。
+func TestBrokenConfigStops(t *testing.T) {
+	w := newWorld(t)
+	w.one(map[string]string{"app.txt": "x\n"})
+	w.branch("b2", map[string]string{"other.txt": "y\n"})
+	w.submit("b2")
+	w.reach(1, StateSoak)
+	good, err := os.ReadFile(w.cfg.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.write(w.cfg.path, `{"mode":"al`)
+	has(t, "原因", w.stuck(0).Reason, "設定檔有問題")
+	w.idleFor(60)
+	want(t, "不再換別的家", w.deploys(), "workshop")
+	n := 0
+	for _, m := range w.sent {
+		if strings.Contains(m.Body, "設定檔有問題") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("同一件事說了 %d 次", n)
+	}
+	w.cli("resume") // 還沒修就叫它繼續：設定檔讀不懂，指令自己也會擋
+	w.write(w.cfg.path, string(good))
+	w.sick["workshop"] = "新版:app.broken"
+	w.until("停著也退", func() bool { return w.item(1).State == StateRolled })
+	want(t, "後面的不動", string(w.item(2).State), "queued")
+	delete(w.sick, "workshop")
+	w.cli("resume")
+	w.reach(2, StateDone)
 }
 
 // 通知的那個家剛好在重開：留著，之後再送，不掉。
