@@ -79,6 +79,23 @@ func TestPublishReviewsEverythingThatGoesOut(t *testing.T) {
 	}
 }
 
+// T4：每個 commit 的作者與提交者也會公開，要到審查的人手上；以前公開過的那幾個標出來。
+func TestPrivacyReviewSeesAuthors(t *testing.T) {
+	w := newWorld(t)
+	w.land("p", map[string]string{"app.txt": "x\n"})
+	w.git(w.dev, "-c", "user.name=住巷口的人", "-c", "user.email=lane@example.com", "commit", "-q", "--allow-empty", "-m", "空的", "--author", "寫的人 <writer@example.com>")
+	w.git(w.dev, "push", "-q", "live", "HEAD:main")
+	a := w.record(nil)
+	if _, err := w.s.Publish(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	rules, body, _ := a.take()
+	has(t, "規則", rules, "每個 commit 的作者與訊息")
+	for _, part := range []string{"author 寫的人 <writer@example.com>\n", "committer 住巷口的人 <lane@example.com>\n", "（以前公開過的，不用再看）"} {
+		has(t, "審查收到的", body, part)
+	}
+}
+
 // S4：有疑慮、格式不對、問不到、看不完：都不推、找人；沒過的結論不會被記成過。
 func TestPublishStopsWhenReviewIsNotClean(t *testing.T) {
 	bad := func(change func(r *Review)) func(*world) {

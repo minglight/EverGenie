@@ -17,11 +17,13 @@ echo "ssh $*" >>"$EVERGENIE_FAKE/ssh.log"
 host="$1"; shift
 [ "$host" = test-mini ] || { echo "假 ssh：不認得的主機 $host" >&2; exit 255; }
 # 斷線：cut 檔第一行是哪一支指令（字串）、第二行怎麼斷（before＝沒送到；after＝做完了才斷；background＝那台還在做、這邊先斷）、
-# 第三行之後連不上幾次（down 檔）。只斷一次。
+# 第三行之後連不上幾次（down 檔）、第四行先放過幾次才斷（空＝第一次就斷）。只斷一次。
 if [ "$(cat "$EVERGENIE_FAKE/down" 2>/dev/null || echo 0)" -gt 0 ]; then echo $(($(cat "$EVERGENIE_FAKE/down") - 1)) >"$EVERGENIE_FAKE/down"; exit 255; fi
 what="$(sed -n 1p "$EVERGENIE_FAKE/cut" 2>/dev/null)"
 if [ -n "$what" ]; then
   case "$*" in *"$what"*)
+    skip="$(sed -n 4p "$EVERGENIE_FAKE/cut")"
+    if [ "${skip:-0}" -gt 0 ]; then sed -i '' "4s/.*/$((skip - 1))/" "$EVERGENIE_FAKE/cut"; eval "$*"; exit; fi
     how="$(sed -n 2p "$EVERGENIE_FAKE/cut")"; sed -n 3p "$EVERGENIE_FAKE/cut" >"$EVERGENIE_FAKE/down"; rm -f "$EVERGENIE_FAKE/cut"
     case "$how" in
       after) (eval "$*") >/dev/null 2>&1 ;;
@@ -132,6 +134,7 @@ case "$1 $2" in
     # 部署的資料保護（begin／undo／done）：記下順序與當時 bin/ 是哪一版（undo 要在換回 bin/ 之前，用新版跑）
     echo "$3 ${EVERGENIE_HOME:-} $(cat bin/evergenie)" >>"$EVERGENIE_FAKE/data.log"
     if [ "$mode" = backup ] && [ "$3" = begin ]; then echo "備份失敗，還沒有動任何東西" >&2; exit 1; fi
+    if [ "$mode" = undofail ] && [ "$3" = undo ]; then echo "資料還原失敗（備份還在）" >&2; exit 1; fi
     echo "ok $3" ;;
   "upgrade --report")
     echo "report ${EVERGENIE_HOME:-}" >>"$EVERGENIE_FAKE/data.log"; echo "主人自己的套件都正常，沒有要交給秘書的" ;;

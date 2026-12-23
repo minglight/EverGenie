@@ -63,7 +63,7 @@ type Service struct {
 
 	beatSeen time.Time // 停住的那個心跳
 	beatFrom time.Time // 什麼時候第一次看到它停住
-	beatTold bool
+	beatTold string    // 說過的是哪一個
 }
 
 // NewService 組一個 Service；log 寫到 w（核心把行程的 stderr 收進 out.log）。

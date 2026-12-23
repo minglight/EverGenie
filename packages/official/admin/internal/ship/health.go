@@ -52,7 +52,8 @@ type Homes interface {
 
 var errUnreachable = errors.New("連不到那台電腦")
 
-// 健康檢查裡跟跑哪一版無關的紅字：主人某一筆資料寫壞、某個排程寫錯。退回去也不會好，所以只提醒。
+// 健康檢查裡退回去也不會好的紅字：主人某一筆資料寫壞、某個排程寫錯。上線前就有的跟這一版無關，只提醒；
+// 上線後才冒出來的可能就是這一版寫壞的，但資料已經寫了，退程式不一定對，所以不自動退、請人來看（rise）。
 var notOurs = map[string]string{"data.invalid": "有資料寫壞（data.invalid）", "schedule.jobs": "有排程要處理（schedule.jobs）"}
 
 // stuckCheck：有對話卡住；每個卡住的對話一條。一個可能只是剛好（問題很大、模型慢），要別的證據才算這一版的錯。
@@ -84,7 +85,8 @@ func (p Probe) count(id string) (n int) {
 type compared struct {
 	bad   string   // 變差了（空＝沒有）
 	stuck bool     // 上線前沒有、現在有一個對話卡住：測試對話也不通才算壞
-	notes []string // 跟這一版無關，只提醒
+	notes []string // 上線前就有的，跟這一版無關，只提醒
+	rise  []string // notOurs 裡上線後才有、或變多的：要請人看
 }
 
 // compare 拿現在跟上線前比。上線前就有的問題不怪這一件；錯誤紀錄另外看（louder）。
@@ -105,8 +107,11 @@ func (p Probe) compare(before Probe) (c compared) {
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(notOurs)) {
-		if p.count(id) > 0 {
-			c.notes = append(c.notes, notOurs[id]+"，跟這一版無關，請負責的秘書處理")
+		switch n := p.count(id); {
+		case n > before.count(id):
+			c.rise = append(c.rise, id)
+		case n > 0:
+			c.notes = append(c.notes, notOurs[id]+"，上線前就有，跟這一版無關，請負責的秘書處理")
 		}
 	}
 	if n := p.count(stuckCheck); before.count(stuckCheck) == 0 && n >= stuckMany {
@@ -142,27 +147,48 @@ func (p Probe) louder(before Probe) string {
 	return ""
 }
 
-const calmAfter = 5 * time.Minute // 這麼久沒有再增加，就不算一直在噴
+const (
+	settle    = 3 * time.Minute // 重開後這麼久以內噴的錯誤紀錄不算：關掉重開本來就會多幾筆
+	calmAfter = 5 * time.Minute // 這麼久沒有再增加，就不算一直在噴
+)
 
-// hear 記下這次看到的錯誤紀錄；比上線前多、而且從上次看之後又增加了，才多算一次（run.Noise）。
-// 重開時噴的那一批會一直留在要看的時間裡，不能讓同一批每看一次就算一次。
+// expected 是照上線前那段時間的平均，span 這麼久大概會有幾筆。
+func (p Probe) expected(span time.Duration) float64 {
+	if whole := p.At.Sub(p.Since); whole > 0 {
+		return float64(len(p.Logs)) * float64(span) / float64(whole)
+	}
+	return 0
+}
+
+// hear 看錯誤紀錄是不是一直在噴，回原因（空＝沒有）；run.Noise 是分開看到幾次。要算一次，兩件都要成立：
+// 總數比上線前多（louder）；從上次算過之後（run.Looked）新增的，比照上線前的平均該有的多出不只一筆。
+// 上次算過之後一直累積著比，不是只看剛過去的一分鐘：一分鐘的平均幾乎都是 0，那樣零星一筆就會算一次。
+// 重開後頭幾分鐘的不算，所以重開那一批湊不出次數。
 func (run *HomeRun) hear(p Probe) (why string) {
-	why, seen := p.louder(run.Baseline), run.Looked
-	run.Looked = p.At
-	if why == "" {
-		run.Noise = 0
+	if from := run.At.Add(settle); p.Since.Before(from) {
+		p.Since, p.Logs = from, slices.DeleteFunc(slices.Clone(p.Logs), func(at time.Time) bool { return !at.After(from) })
+	}
+	if !p.At.After(p.Since) {
+		return ""
+	}
+	if run.Looked.Before(run.At.Add(settle)) {
+		run.Looked = run.At.Add(settle)
+	}
+	if why = p.louder(run.Baseline); why == "" {
+		run.Noise, run.Looked = 0, p.At
 		return ""
 	}
 	fresh := 0
 	for _, at := range p.Logs {
-		if at.After(seen) {
+		if at.After(run.Looked) {
 			fresh++
 		}
 	}
-	if fresh > run.Baseline.usual(p.At.Sub(seen)) || seen.IsZero() {
-		run.Noise, run.Grew = run.Noise+1, p.At
-	} else if p.At.Sub(run.Grew) >= calmAfter {
-		run.Noise = 0
+	switch {
+	case float64(fresh) > run.Baseline.expected(p.At.Sub(run.Looked))+1:
+		run.Noise, run.Looked = run.Noise+1, p.At
+	case p.At.Sub(run.Looked) >= calmAfter:
+		run.Noise, run.Looked = 0, p.At
 	}
 	if run.Noise == 0 {
 		return ""

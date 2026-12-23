@@ -19,6 +19,7 @@ const (
 	saidKeptPrev    = "已留下 bin.prev/" // 之後 bin/ 就可能是新的了
 	saidNoPrev      = "沒有可以換回的上一版"    // 已經換回過，或還沒動
 	saidStuckSwap   = "換不回去"          // 換上去沒過，換回也沒做完
+	saidGuardUnseen = "這次沒看成要守的服務"    // 部署有結果了（結束碼 4，或斷線的 5），但不知道要守的服務還在不在
 )
 
 // stage 是第幾批要自己部署的家：0＝先上去觀察的那一個，1＝其他的（只有 all 模式才有）。
@@ -85,8 +86,9 @@ func deployEnv(sha string) []string {
 
 // 部署工具的結束碼裡，不是「這一件好不好」的那兩種。
 const (
-	rcLink = 5 // 跟那台的連線斷了
-	rcBusy = 6 // 有另一支部署工具在動，這次什麼都沒做
+	rcGuard = 4 // 要守的服務少了，或沒看成（saidGuardUnseen）
+	rcLink  = 5 // 跟那台的連線斷了
+	rcBusy  = 6 // 有另一支部署工具在動，這次什麼都沒做
 )
 
 const cutLimit = 3 // 部署時連線連續斷這麼多次就找人
@@ -185,6 +187,12 @@ func (s *Ship) deploying(ctx context.Context, it *Item, held *Pause) (bool, erro
 			}
 		}
 		hold = "模式改成 " + s.Cfg.Mode + "，先不部署（已經寫進正本了；要接著上就把模式改回去，不要了就 undo 它）"
+	} else if seen, err := s.guardSeen(ctx, it); err != nil {
+		return false, err
+	} else if !seen {
+		if hold = guardHold; s.paused().stuck() {
+			return false, nil
+		}
 	} else if until, ok := s.Cfg.room(s.Now(), s.stageNeed(it, list, soak)); !ok { // 每個家開始前都重算：上一個家可能拖很久，也可能停了很久才繼續
 		hold = "離不重開家的時段太近，等到 " + until.Format("01-02 15:04")
 	}
@@ -270,6 +278,8 @@ func (s *Ship) before(ctx context.Context, it *Item, m Home) (ok bool, err error
 	switch {
 	case ctx.Err() != nil:
 		return false, ctx.Err()
+	case errors.Is(err, errInUse):
+		return false, s.inUse(ctx, it)
 	case isLater(err):
 		_, err = s.lost(ctx, it, err.Error())
 		return false, err
@@ -378,6 +388,7 @@ func (s *Ship) deployOne(ctx context.Context, it *Item) (busy bool, err error) {
 		return false, s.inUse(ctx, it)
 	}
 	it.Busy = time.Time{}
+	unseen := it.noteGuard(h.Target, log)
 	if err := s.seen(ctx, it, h, log); err != nil {
 		if stopped, err := s.lost(ctx, it, "部署之後"+err.Error()); !stopped || err != nil {
 			return false, err
@@ -386,6 +397,11 @@ func (s *Ship) deployOne(ctx context.Context, it *Item) (busy bool, err error) {
 		return false, s.redoLater(it, name)
 	}
 	main := it.Homes[h.Target]
+	if rc == rcGuard && unseen { // 部署本身有結果了，只是沒看成：照結果走，補看的事記在 it.Guard
+		if rc = 1; main.Changed {
+			rc = 0
+		}
+	}
 	switch {
 	case rc == 0 && main.Changed:
 		it.Cut = 0
@@ -399,7 +415,7 @@ func (s *Ship) deployOne(ctx context.Context, it *Item) (busy bool, err error) {
 	}
 	s.markHalf(it, h, log)
 	what := map[int]string{0: "部署工具說好了，但" + h.Name + "跑的不是這一版", 1: h.Name + "還沒動就停了（不是這一件的錯）", 2: h.Name + "的部署用法或設定不對",
-		3: h.Name + "換上新版沒過，而且換不回去", 4: h.Name + "那台上要守著的服務少了"}[rc]
+		3: h.Name + "換上新版沒過，而且換不回去", rcGuard: h.Name + "那台上要守著的服務少了"}[rc]
 	if what == "" {
 		what = fmt.Sprintf("%s的部署工具回了不認得的結束碼 %d", h.Name, rc)
 	}
@@ -424,6 +440,58 @@ func (s *Ship) cut(ctx context.Context, it *Item, h Home, name, log string) erro
 		return err
 	}
 	return s.redoLater(it, name)
+}
+
+const guardHold = "先補看那台上要守的服務（部署時斷線沒看成）"
+
+// noteGuard：部署工具說沒看成要守的服務就記下來，之後補看。回這次有沒有這樣說。
+func (it *Item) noteGuard(target, log string) bool {
+	if !strings.Contains(log, saidGuardUnseen) {
+		return false
+	}
+	it.Guard = &GuardLook{Target: target}
+	return true
+}
+
+// guardSeen：補看上次沒看成的要守的服務。seen＝都在（或沒有要補看的）；少了、或一直看不到就停下來找人。
+// 看不到時一分鐘試一次；停著時不看，繼續之後再看。
+func (s *Ship) guardSeen(ctx context.Context, it *Item) (seen bool, err error) {
+	g := it.Guard
+	if g == nil {
+		return true, nil
+	}
+	if s.paused().stuck() || g.Tries > 0 && s.since(g.At) < probeEvery {
+		return false, nil
+	}
+	script, err := s.deployScript(ctx, it.Base)
+	if err != nil {
+		return false, err
+	}
+	h, _ := s.Cfg.home(g.Target)
+	name := fmt.Sprintf("%04d-guard-%s", it.ID, g.Target)
+	s.jobs.forget(name)
+	rc, err := s.jobs.run(ctx, Job{Name: name, Dir: s.toolDir(), Env: deployEnv(it.Merge), Argv: []string{script, "--check-guard", g.Target}, Max: s.deployMax(), Kill: true})
+	switch log := s.jobs.log(name); {
+	case ctx.Err() != nil:
+		return false, ctx.Err()
+	case err == nil && rc == 0:
+		it.Guard = nil
+		return true, s.Store.Save(it)
+	case err == nil && rc == rcGuard: // 說過就算交給人了，繼續之後不再擋
+		it.Guard = nil
+		s.stop(ctx, it, h.Name+"那台上要守著的服務少了：\n"+tail(log, 12))
+		return false, nil
+	case err == nil && rc != rcLink && rc != rcBusy:
+		s.stop(ctx, it, fmt.Sprintf("要補看%s那台上要守著的服務還在不在，但看不了（結束碼 %d）：\n%s", h.Name, rc, tail(log, 12)))
+		return false, nil
+	}
+	if g.At, g.Tries = s.Now(), g.Tries+1; g.Tries >= lostLimit {
+		g.Tries = 0
+		s.stop(ctx, it, "部署"+h.Name+"時斷線，之後一直看不到那台上要守著的服務還在不在")
+		return false, nil
+	}
+	it.Waited = guardHold
+	return false, s.Store.Save(it) // 試過幾次一定要存
 }
 
 // clear：開始換一個家（連同跟著它換的）之前的最後一眼。先確定換上去之後退得回來、正本還是檢查過的那一個，最後看模式
@@ -570,7 +638,10 @@ func (s *Ship) deployed(ctx context.Context, it *Item, h Home) (busy bool, err e
 			return true, s.enter(it, StateDeploy, list[i+1].Name)
 		}
 	}
-	it.SoakUntil, it.LastProbe, it.Bad, it.Lost = s.Now().Add(soak), time.Time{}, 0, 0
+	if until := s.Now().Add(soak); it.SoakUntil.Before(until) { // 換別的家的時候發現要多看一陣子的（rose），不能縮短
+		it.SoakUntil = until
+	}
+	it.LastProbe, it.Bad, it.Lost = time.Time{}, 0, 0
 	return true, s.enter(it, StateSoak, "看到 "+it.SoakUntil.In(s.Cfg.loc).Format("15:04"))
 }
 
@@ -660,6 +731,7 @@ func (s *Ship) judge(ctx context.Context, it *Item, h Home, p Probe) (bad, unsur
 	for _, note := range c.notes {
 		run.remind(note)
 	}
+	s.rose(it, h, c.rise)
 	if c.bad != "" || !c.stuck {
 		return c.bad, "", nil
 	}
@@ -673,6 +745,32 @@ func (s *Ship) judge(ctx context.Context, it *Item, h Home, p Probe) (bad, unsur
 	}
 	run.remind("上線後有一個對話卡住（" + stuckCheck + "），看起來不是這一版的錯，請負責的秘書看一下")
 	return "", "", nil
+}
+
+// rose：上線前沒有、上線後才冒出來的「資料寫壞」「排程」紅字。這支分不出是不是這一版寫壞的，資料也可能已經寫了、退程式不一定對：
+// 不自動退，馬上請人看（每個家每一種說一次），並且多觀察一段，讓人有時間決定。
+func (s *Ship) rose(it *Item, h Home, ids []string) {
+	run := it.Homes[h.Target]
+	for _, id := range ids {
+		if slices.Contains(run.Rose, id) {
+			continue
+		}
+		run.Rose = append(run.Rose, id)
+		what := "上線後才" + notOurs[id] + "，上線前沒有"
+		run.remind(what + "；當時已經請你看過")
+		until := s.Now().Add(time.Duration(s.Cfg.Soak.Other) * time.Minute)
+		if it.SoakUntil.Before(until) {
+			it.SoakUntil = until
+		}
+		s.logf("%s %s：%s", it.title(), h.Name, what)
+		then := fmt.Sprintf("所以沒有自動退回；先多觀察 %d 分鐘再往下走。", s.Cfg.Soak.Other)
+		if it.State == StateRolling {
+			then = "這一件本來就在退回了，退完請再看一次好了沒。"
+		}
+		s.post(Message{Key: fmt.Sprintf("ship-%d-rose-%s-%s", it.ID, h.Target, id), Kind: sdk.CategoryApprove, Urgent: true, Task: it.Task, Title: it.title() + "上線後，" + h.Name + strings.TrimPrefix(what, "上線後"),
+			Body: "可能是這一版寫壞的，也可能剛好碰上。資料可能已經寫進去了，只退程式不一定會好，" + then,
+			Todo: fmt.Sprintf("請負責的秘書看是哪一筆、是不是這一版寫的；是的話跟秘書說「退掉第 %d 件」", it.ID), Options: []string{optSeen}})
+	}
 }
 
 // tryTalk 跟剛換過的家試一句話。沒回的話，再找一個對照的家（還沒換的，或換過而且回過的）試：它有回＝是這個家的問題（why）；
@@ -729,12 +827,15 @@ func (s *Ship) soaking(ctx context.Context, it *Item, held *Pause) (bool, error)
 	if s.since(it.LastProbe) < probeEvery {
 		return false, nil
 	}
-	if most := max(s.soakFor(it), time.Duration(s.Cfg.Soak.Final)*time.Minute); it.SoakUntil.Sub(now) > most { // 時鐘往回跳過
+	if most := max(s.soakFor(it), time.Duration(max(s.Cfg.Soak.Final, s.Cfg.Soak.Other))*time.Minute); it.SoakUntil.Sub(now) > most { // 時鐘往回跳過
 		it.SoakUntil = now.Add(most)
 	}
 	moved, ok, err := s.watch(ctx, it)
 	if moved || err != nil {
 		return moved, err
+	}
+	if seen, err := s.guardSeen(ctx, it); err != nil || !seen { // 沒看到之前照樣觀察，只是不走完、也不上別的家
+		return false, err
 	}
 	if !ok || now.Before(it.SoakUntil) || held.stuck() {
 		return false, nil
@@ -869,6 +970,9 @@ func (s *Ship) rolling(ctx context.Context, it *Item, held *Pause) (bool, error)
 		s.stop(ctx, it, "要退回，但有的家退不好。\n已經退好的："+strings.Join(good, "、")+"\n還沒退好的：\n"+strings.Join(left, "\n")+"\n正本還沒撤，等這幾個家處理好再繼續。")
 		return false, nil
 	}
+	if seen, err := s.guardSeen(ctx, it); err != nil || !seen {
+		return false, err
+	}
 	if ok, err := s.dropFromLive(ctx, it); err != nil || !ok {
 		return err == nil && !s.resting(it) && !s.paused().stuck(), err
 	}
@@ -992,6 +1096,9 @@ func (s *Ship) swapBack(ctx context.Context, it *Item, h Home) (why string, err 
 	log := s.jobs.log(name)
 	if !errors.Is(err, errJobTimeout) {
 		s.jobs.forget(name)
+	}
+	if it.noteGuard(h.Target, log) && rc == rcGuard { // 換回做完了，只是沒看成要守的服務；有沒有真的換回，呼叫的人會看
+		rc = 0
 	}
 	switch {
 	case errors.Is(err, errJobLost):

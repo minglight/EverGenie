@@ -439,7 +439,7 @@ func TestUndoInFlightAndQueued(t *testing.T) {
 // 部署工具的這幾句話是判斷依據：它改了說法，這裡要先紅，不能默默判錯。
 func TestDeployScriptStillSaysTheseWords(t *testing.T) {
 	for file, words := range map[string][]string{
-		"deploy.sh":     {saidSwappedBack, saidKeptPrev, saidNoPrev, saidStuckSwap, "EVERGENIE_DEPLOY_SELF_UPDATE", "  scripts/deploy.sh --rollback [--dry-run] <mini|office|workshop|mini-dev>"},
+		"deploy.sh":     {saidSwappedBack, saidKeptPrev, saidNoPrev, saidStuckSwap, saidGuardUnseen, "scripts/deploy.sh --check-guard <mini|office|workshop|mini-dev>", "EVERGENIE_DEPLOY_SELF_UPDATE", "  scripts/deploy.sh --rollback [--dry-run] <mini|office|workshop|mini-dev>"},
 		"heavy-lock.sh": {saidLockWaiting, saidLockGaveUp, "EVERGENIE_HEAVY_WAIT"},
 	} {
 		data, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", file))

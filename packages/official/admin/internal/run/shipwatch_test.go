@@ -50,6 +50,15 @@ func TestShipSilenceIsReported(t *testing.T) {
 	round(6*time.Minute, 0, "第一次看到停了")
 	round(5*time.Minute, 1, "再看還是停著")
 	round(time.Hour, 1, "同一次只說一次")
+	again := NewService(newMemVault(), home, nil, io.Discard) // 家重開：記憶體沒了
+	again.Now, again.Notify = s.Now, s.Notify
+	s = again
+	round(time.Minute, 1, "重開後第一次看到")
+	round(time.Hour, 1, "重開也不再說同一次")
+	if err := os.Rename(filepath.Join(state, "ship", ShipBeatName), filepath.Join(state, "ship", "moved")); err != nil {
+		t.Fatal(err)
+	}
+	round(time.Hour, 1, "停掉時把心跳檔搬走了：不看")
 	if m := sent[0]; m.Category != sdk.CategoryApprove || !m.Urgent || !strings.Contains(m.Title, "上線程式沒有在動") {
 		t.Errorf("要會推的那種：%+v", m)
 	}

@@ -62,6 +62,12 @@ if [ "$1" = --check-rollback ]; then
   rc="$(cat "$d/behave-return-$2" 2>/dev/null)"; [ -z "$rc" ] || { echo "以前的更新整理過資料格式，但比不出是不是現在這一版"; exit "$rc"; }
   exit 0
 fi
+if [ "$1" = --check-guard ]; then # behave-guard-<家> 一行一個結束碼，照順序用；用完了就是都在
+  echo "$2" >>"$d/guards"
+  f="$d/behave-guard-$2"; rc="$(head -n 1 "$f" 2>/dev/null)"; [ -z "$rc" ] || { sed 1d "$f" >"$f.new"; mv "$f.new" "$f"; }
+  [ "${rc:-0}" != 4 ] || echo "✗ 不見了的服務：com.example.family"
+  exit "${rc:-0}"
+fi
 # busy＝有另一支部署工具在動，什麼都沒做；檔裡寫還要忙幾次
 n="$(cat "$d/busy" 2>/dev/null || echo 0)"
 if [ "$n" -gt 0 ]; then echo $((n-1)) >"$d/busy"; echo "這台電腦上已經有另一支部署工具在動"; exit 6; fi
@@ -72,11 +78,12 @@ back() { git -C "$d/repos/$1" reset -q --keep "$(sed 's/.*-g//' "$d/bins/$1")" &
 if [ "$1" = --rollback ]; then
   how="$(cat "$d/behave-rollback-$2" 2>/dev/null)"
   if [ "$how" = cut ]; then rm -f "$d/behave-rollback-$2"; echo "✗ 部署沒過：跟那台的連線斷了"; exit 5; fi
-  case "$how" in ""|content|oldtool) ;; *) echo "✗ 換不回去"; exit "$how" ;; esac
+  case "$how" in ""|content|oldtool|unseen) ;; *) echo "✗ 換不回去"; exit "$how" ;; esac
   [ -f "$d/bins/$2.prev" ] || { echo "✗ 部署沒過：沒有可以換回的上一版"; exit 1; }
   mv "$d/bins/$2.prev" "$d/bins/$2"; cp "$d/bins/$2" "$d/homes/$2"
   [ "$how" != content ] || { echo "✗ 換不回去：執行檔已換回，repo 的內容還在新版"; exit 3; }
   [ "$how" = oldtool ] || back "$2"
+  [ "$how" != unseen ] || { echo "✗ 連不上，這次沒看成要守的服務還在不在"; exit 4; }
   exit 0
 fi
 pull() { git -C "$d/repos/$1" pull -q --ff-only origin main || exit 1; main="$(git -C "$d/repos/$1" rev-parse --short=8 HEAD)"; }
@@ -95,6 +102,8 @@ case "$how" in
   stuck) pull "$1"; keep "$1"; echo "✗ 換不回去"; exit 3 ;;
   half) pull "$1"; keep "$1"; exit 77 ;;
   guard) put "$1"; echo "!!! 要守的服務少了"; exit 4 ;;
+  unseen) put "$1"; echo "✗ 連不上，這次沒看成要守的服務還在不在"; exit 4 ;;
+  unseenswap) swap "$1"; echo "✗ 連不上，這次沒看成要守的服務還在不在"; exit 4 ;;
   odd) exit 77 ;;
   liar) exit 0 ;;
   devdirty) put "$1"; echo "mini 正式家已經部署好了；mini 開發家這次沒換成"; exit 1 ;;

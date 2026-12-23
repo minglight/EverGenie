@@ -2,6 +2,7 @@ package ship
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/minglight/evergenie/packages/official/admin/internal/run"
+	"github.com/minglight/evergenie/sdk"
 )
 
 // 不該怪這一件的事：跟版本無關的紅字、連線斷掉、別人在用部署工具、電腦睡著、時鐘跳回去、設定寫錯。
@@ -30,17 +32,35 @@ func (w *world) lines(name string) []string {
 	return strings.Fields(string(data))
 }
 
-// R1：主人的資料寫壞、排程寫錯：不退、不停隊伍（部署前就有的也一樣），寫進完成通知。
+// R1、U2：主人的資料寫壞、排程寫錯：不退、不停隊伍，寫進完成通知。上線前就有的說跟這一版無關；上線後才冒出來的不能這樣說，
+// 馬上請人看（每一種只說一次），並且多觀察一段。
 func TestUnrelatedRedsOnlyRemind(t *testing.T) {
 	w := newWorld(t)
 	w.sick["office"] = "data.invalid"
 	w.one(map[string]string{"app.txt": "x\n"})
 	w.reach(1, StateSoak)
 	w.sick["workshop"] = "新版:data.invalid,schedule.jobs"
+	from := w.now
+	w.until("開發家觀察完", func() bool { return w.item(1).Target != "workshop" })
+	if took := w.now.Sub(from); took < 30*time.Minute {
+		t.Errorf("上線後才冒出來的要多觀察一段，只看了 %s", took)
+	}
+	for _, part := range []string{"開發家才有資料寫壞（data.invalid），上線前沒有", "開發家才有排程要處理（schedule.jobs），上線前沒有"} {
+		if m := w.mustTell(part); !m.Urgent || m.Kind != sdk.CategoryApprove || !strings.Contains(m.Todo, "退掉第 1 件") {
+			t.Errorf("要會推的那種：%+v", m)
+		}
+	}
 	w.reach(1, StateDone)
+	n := 0
+	for _, m := range w.sent {
+		if strings.Contains(m.Title, "上線前沒有") {
+			n++
+		}
+	}
+	want(t, "同一種只說一次", fmt.Sprint(n), "2")
 	want(t, "不退", w.deploys(), "workshop、mini、office")
 	m := w.mustTell("上線了")
-	for _, part := range []string{"開發家：有資料寫壞（data.invalid），跟這一版無關", "開發家：有排程要處理（schedule.jobs）", "辦公室：有資料寫壞"} {
+	for _, part := range []string{"開發家：上線後才有資料寫壞（data.invalid），上線前沒有", "開發家：上線後才有排程要處理（schedule.jobs）", "辦公室：有資料寫壞（data.invalid），上線前就有，跟這一版無關"} {
 		has(t, "完成通知", m.Body, part)
 	}
 }
@@ -88,6 +108,98 @@ func TestOneBurstOfErrorsIsNotCountedAgain(t *testing.T) {
 	}
 	w.reach(1, StateDone)
 	want(t, "不退", w.deploys(), "workshop、mini、office")
+}
+
+// U3：重開當下分三次噴的、之後零星的幾筆，都不能湊成「一直在噴」：基準不是幾乎永遠為 0 的一分鐘。
+func TestRestartBurstAndStrayErrorsAreNotCounted(t *testing.T) {
+	for name, minutes := range map[string][]float64{
+		"重開當下噴了好幾次": {0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 1.2, 1.3, 1.4, 1.5, 2.2, 2.3, 2.4, 2.5},
+		"重開噴一批再零星冒": {0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 4, 8, 12, 16, 20, 24, 28, 32, 36},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.errs = map[string][]time.Time{}
+			w.one(map[string]string{"app.txt": "x\n"})
+			at := w.reach(1, StateSoak).Homes["workshop"].At
+			for _, m := range minutes {
+				w.errs["workshop"] = append(w.errs["workshop"], at.Add(time.Duration(m*float64(time.Minute))))
+			}
+			w.reach(1, StateDone)
+			want(t, "不退", w.deploys(), "workshop、mini、office")
+		})
+	}
+}
+
+// U1：部署成功但斷線、沒看成要守的服務：不怪這一件、不重做，補看一次；看到了才上別的家。少了、一直看不到、看不了就停下來找人。
+func TestUnseenGuardIsCheckedAgain(t *testing.T) {
+	guards := func(w *world) string { return strings.Join(w.lines("guards"), "、") }
+	t.Run("補看到了", func(t *testing.T) {
+		w := newWorld(t)
+		w.behave("mini", "unseen")
+		w.behave("guard-mini", "5\n5\n0\n")
+		w.one(map[string]string{"app.txt": "x\n"})
+		w.until("還沒看到", func() bool { return len(w.lines("guards")) == 1 })
+		w.advance(time.Minute)
+		if _, err := w.s.Step(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		want(t, "沒看到之前不碰別的家", w.deploys(), "workshop、mini")
+		w.reach(1, StateDone)
+		want(t, "怎麼做的", w.deploys(), "workshop、mini、office")
+		want(t, "補看到有結果為止", guards(w), "mini、mini、mini")
+	})
+	t.Run("少了", func(t *testing.T) {
+		w := newWorld(t)
+		w.behave("mini", "unseen")
+		w.behave("guard-mini", "4\n")
+		w.one(map[string]string{"app.txt": "x\n"})
+		p := w.stuck(1)
+		has(t, "原因", p.Reason, "要守著的服務少了")
+		has(t, "哪一個", p.Reason, "com.example.family")
+		want(t, "不碰別的家", w.deploys(), "workshop、mini")
+		w.cli("resume")
+		w.reach(1, StateDone)
+	})
+	t.Run("一直看不到", func(t *testing.T) {
+		w := newWorld(t)
+		w.behave("office", "unseen") // 最後一個家：沒看成也不能當成做完了
+		w.behave("guard-office", strings.Repeat("5\n", lostLimit))
+		w.one(map[string]string{"app.txt": "x\n"})
+		has(t, "原因", w.stuck(1).Reason, "一直看不到")
+		w.spin(3)
+		want(t, "停著不看", fmt.Sprint(len(w.lines("guards"))), fmt.Sprint(lostLimit))
+		w.cli("resume")
+		w.reach(1, StateDone)
+		want(t, "繼續之後再看一次", fmt.Sprint(len(w.lines("guards"))), fmt.Sprint(lostLimit+1))
+	})
+	t.Run("看不了", func(t *testing.T) {
+		w := newWorld(t)
+		w.behave("workshop", "unseen")
+		w.behave("guard-workshop", "2\n")
+		w.one(map[string]string{"app.txt": "x\n"})
+		has(t, "原因", w.stuck(1).Reason, "看不了（結束碼 2）")
+	})
+	t.Run("換上去沒過", func(t *testing.T) {
+		w := newWorld(t)
+		w.behave("mini", "unseenswap")
+		w.behave("rollback-workshop", "unseen")
+		w.one(map[string]string{"app.txt": "x\n"})
+		w.reach(1, StateRolled)
+		want(t, "照沒過的退", w.deploys(), "workshop、mini、--rollback workshop")
+		has(t, "換回時沒看成的也補看", guards(w), "workshop")
+	})
+}
+
+// U3：斷在一半、要先換回才重做的時候，遇到另一支部署工具在動：用等的，不當成連不到這個家。
+func TestSwapBackBeforeRedoWaitsItsTurn(t *testing.T) {
+	w := newWorld(t)
+	w.behave("mini", "cut")
+	w.one(map[string]string{"app.txt": "x\n"})
+	w.until("斷過了", func() bool { it := w.item(1); return it.Homes["mini"] != nil && it.Homes["mini"].Half })
+	w.write(filepath.Join(w.dir, "busy"), fmt.Sprint(lostLimit+3))
+	w.until("在等", func() bool { return !w.item(1).Busy.IsZero() })
+	w.reach(1, StateDone)
+	want(t, "怎麼做的", w.deploys(), "workshop、mini、--rollback mini、mini、office")
 }
 
 // R1：慢慢一直冒的（每兩分鐘一筆）也看得出來，不會因為有一次剛好沒增加就重新算。

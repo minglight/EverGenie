@@ -156,6 +156,11 @@ func (s *Ship) Publish(ctx context.Context, dry bool) (PublishResult, error) {
 	} else if now != public {
 		return res, fmt.Errorf("審查的時候公開的那份動過了，審過的不是現在要推的這一段；下次重審")
 	}
+	if c, err := LoadConfig(s.Cfg.path); err != nil { // 審查可能花了很久，推之前再看一次設定
+		return res, fmt.Errorf("推之前重讀設定，讀不懂，不推：%w", err)
+	} else if c.Mode == ModeCheckOnly || c.Public != s.Cfg.Public {
+		return res, fmt.Errorf("審查的時候設定改了（改成只檢查模式，或 public 換了、清空了），不推")
+	}
 	if err := r.push(ctx, s.Cfg.Public, live, false); err != nil {
 		return res, err
 	}

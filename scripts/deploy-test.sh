@@ -690,6 +690,11 @@ check "25g --check-rollback mini-dev：那個家不會換，結束碼 0" "[ $RC 
 newenv; newdev; git -C "$T/devrepo" checkout -q -b other; deploy --check-rollback mini-dev
 check "25h --check-rollback mini-dev：它的 repo 有人在別的分支做事：這次不會換它，結束碼 0" "[ $RC = 0 ] && grep -q '不在 main' <<<\"\$OUT\""
 
+newenv; (cd "$T/repo" && echo mine >mine.txt && git add mine.txt && git commit -q -m mine); deploy --check-rollback mini
+check "25i --check-rollback：main 上有 origin/main 沒有的 commit：結束碼 1、講原因" "[ $RC = 1 ] && grep -q 'origin/main 沒有的 commit' <<<\"\$OUT\""
+newenv; echo 999999 >"$T/repo/.git/evergenie-deploy-step"; deploy --check-rollback mini
+check "25j --check-rollback 不動那台的步驟記號檔" "[ $RC = 0 ] && [ \"\$(cat '$T/repo/.git/evergenie-deploy-step')\" = 999999 ]"
+
 # 26. 只部署檢查過的那個 commit
 newenv; newcommit; HEAD0="$(git -C "$T/repo" rev-parse HEAD)"; WANT="$(git -C "$T/dev" rev-parse HEAD)"; newcommit
 EVERGENIE_DEPLOY_EXPECT="$WANT" deploy mini
@@ -734,6 +739,79 @@ lockf "$other"
 deploy mini
 check "28e 那個號碼現在是別的程式：鎖解開、照樣部署" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$NEWV' ]"
 kill "$other"; wait "$other" 2>/dev/null
+
+newenv; newcommit
+bash -c 'exec -a /x/evergenie-deploy/bin/evergenie sleep 60' & other=$!
+sleep 0.2; lockf "$other"
+deploy mini
+check "28f 那個號碼現在是正式家的服務（路徑裡有 deploy 這個字）：不算部署工具，鎖解開" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$NEWV' ]"
+kill "$other"; wait "$other" 2>/dev/null
+newenv; newcommit
+sleep 60 & other=$!
+lockf "$other"; echo "$other" >"$T/home/.evergenie-release/deploy.lock.clean"
+deploy mini
+check "28g 別支正在收舊的鎖：不搶著刪，結束碼 6" "[ $RC = 6 ] && [ \"\$(cat '$T/home/.evergenie-release/deploy.lock')\" = $other ]"
+kill "$other"; wait "$other" 2>/dev/null
+
+# 29. 更早斷過一下、後來好好的：每一步只看自己有沒有斷線；讀不到就不當成「沒有」往下做
+export EVERGENIE_DEPLOY_LINK_SLEEP=0 EVERGENIE_DEPLOY_LINK_TRIES=2
+cut() { printf '%s\n%s\n%s\n%s\n' "$1" "$2" "$3" "${4:-0}" >"$T/cut"; }
+newenv; newcommit; newdev; echo doctor-dev >"$T/mode"; echo "$NEWV" >"$T/bad-version"; cut 'evergenie say' before 0
+deploy mini
+check "29a 傳話時斷過一下、之後新版檢查真的沒過：結束碼 1、不說成連線問題、換回" "[ $RC = 1 ] && [ ! -e '$T/cut' ] && ! grep -q '連線斷了' <<<\"\$OUT\" && [ \"\$(cat '$T/devrepo/bin/evergenie')\" = 'built:$OLDV' ]"
+newenv; newcommit; echo build >"$T/mode"; echo "$NEWV" >"$T/bad-version"; cut 'scripts/version.sh' before 1
+deploy mini
+check "29b 前面斷過一下、之後真的編不過：結束碼 1、說編不過" "[ $RC = 1 ] && [ ! -e '$T/cut' ] && grep -q '編不過' <<<\"\$OUT\" && ! grep -q '連線斷了' <<<\"\$OUT\" && [ \"\$(binv)\" = 'built:$OLDV' ]"
+newenv; newcommit; HEAD0="$(git -C "$T/repo" rev-parse HEAD)"; rm -f "$T/repo/bin/.deployed-version"; echo doctor >"$T/mode"; echo "$NEWV" >"$T/bad-version"; cut 'git rev-parse HEAD' before 1
+deploy mini
+check "29c 記下原本的 commit 時斷過一下：重讀，沒過時 repo 的內容照樣退得回去" "[ $RC = 1 ] && [ ! -e '$T/cut' ] && [ \"\$(git -C '$T/repo' rev-parse HEAD)\" = '$HEAD0' ]"
+newenv; newcommit; deploy mini; : >"$T/make.log"; cut 'cat bin/.deployed-version' before 1
+deploy mini
+check "29d 看上次部署的版本時斷過一下：認得出已經是最新版，不重做、不蓋掉上一版" "[ $RC = 0 ] && [ ! -e '$T/cut' ] && grep -q '已經是最新版' <<<\"\$OUT\" && [ ! -s '$T/make.log' ] && [ \"\$(cat '$T/repo/bin.prev/evergenie')\" = 'built:$OLDV' ]"
+newenv; newcommit; cut 'upgrade --deploy done' before 1
+deploy mini
+check "29e 收尾時斷過一下：重連再收，資料保護的記號不會留著" "[ $RC = 0 ] && [ ! -e '$T/cut' ] && grep -q '^done ' '$T/data.log'"
+newenv; newcommit; cut 'git diff --quiet' before 99
+deploy mini
+check "29f 還沒動任何東西就連不上：結束碼 5、說什麼都還沒動，不說不知道做到哪；只重連一輪（試 2 次）" "[ $RC = 5 ] && [ \"\$(cat '$T/down')\" = 97 ] && grep -q '這次什麼都還沒動' <<<\"\$OUT\" && ! grep -q '不知道做到哪' <<<\"\$OUT\""
+newenv; newcommit; printf '%s\n%s\n' "$T/h1" "$T/h2" >"$T/homes"; cut 'service restart' before 1
+deploy mini
+check "29g 兩個家、重開第一個時斷線：不接著重開第二個，照斷線處理、換回舊版" "[ $RC = 5 ] && [ \"\$(binv)\" = 'built:$OLDV' ] && [ \"\$(restarts)\" = 2 ] && [ \"\$(cat '$T/running')\" = '$OLDV' ]"
+
+# 30. 要守的服務因為斷線沒看成：不能當成沒事。結束碼 4、固定的一行，部署前記的那份留著，之後 --check-guard 或下一次部署接著比
+lose() { grep -v agent.family.board "$T/launchctl" >"$T/l.tmp"; mv "$T/l.tmp" "$T/launchctl"; }
+unseen() { newenv; newcommit; cut 'launchctl list' before 99 1; }
+unseen; newdev
+deploy mini
+check "30a 部署好了但沒看成：結束碼 4、固定的一行、新版留著、mini 開發家不接著動" "[ $RC = 4 ] && grep -q '這次沒看成要守的服務' <<<\"\$OUT\" && [ \"\$(binv)\" = 'built:$NEWV' ] && grep -q 'mini 開發家沒有動' <<<\"\$OUT\" && [ \"\$(cat '$T/devrepo/bin/evergenie')\" = 'built:$OLDV' ]"
+deploy --check-guard mini
+check "30b 補看時還是連不上：結束碼 5" "[ $RC = 5 ] && grep -q '這次沒看成要守的服務' <<<\"\$OUT\""
+rm -f "$T/down"; : >"$T/restarts.log"; deploy --check-guard mini
+check "30c 補看得到、都在：結束碼 0、什麼都沒動" "[ $RC = 0 ] && grep -q 'OK 要守的服務都還在' <<<\"\$OUT\" && [ \"\$(restarts)\" = 0 ]"
+deploy --check-guard mini
+check "30d 補看過就沒有要補看的了" "[ $RC = 0 ] && grep -q '沒有上次沒看成' <<<\"\$OUT\""
+unseen; deploy mini; rm -f "$T/down"; lose; deploy --check-guard mini
+check "30e 補看發現少了：結束碼 4、說不見的是哪個" "[ $RC = 4 ] && grep -q '不見的：agent.family.board' <<<\"\$OUT\""
+unseen; deploy mini; rm -f "$T/down"; lose; newcommit; deploy mini
+check "30f 沒補看就又部署：拿上次部署前記的比，照樣發現少了" "[ $RC = 4 ] && grep -q '不見的：agent.family.board' <<<\"\$OUT\""
+unseen; deploy all
+check "30g all：mini 沒看成就不碰 office、結束碼 4" "[ $RC = 4 ] && grep -q 'office 沒有動' <<<\"\$OUT\" && ! grep -q '== office' <<<\"\$OUT\""
+newenv; newcommit; newdev; cut 'make build' before 1 1
+deploy all
+check "30h all：換 mini 開發家時斷線（結束碼 5）：不碰 office" "[ $RC = 5 ] && [ \"\$(binv)\" = 'built:$NEWV' ] && [ \"\$(cat '$T/devrepo/bin/evergenie')\" = 'built:$OLDV' ] && grep -q 'office 沒有動' <<<\"\$OUT\" && ! grep -q '== office' <<<\"\$OUT\""
+
+# 31. 換上去之後斷線、資料保護的記號還在：--rollback 先用新版還原資料再換 bin/；檢查過了的只收尾，不還原
+newenv; newcommit; cut doctor before 99
+deploy mini
+rm -f "$T/down"; : >"$T/data.log"; deploy --rollback mini
+check "31a 斷在檢查那一步：先還原資料（用新版跑）再換回" "[ $RC = 0 ] && [ \"\$(sed 's/  */ /g' '$T/data.log')\" = 'undo built:$NEWV' ] && [ \"\$(binv)\" = 'built:$OLDV' ]"
+newenv; newcommit; deploy mini; : >"$T/data.log"; deploy --rollback mini
+check "31b 部署過、檢查也過了：不還原資料" "[ $RC = 0 ] && grep -q '^done ' '$T/data.log' && ! grep -q '^undo' '$T/data.log'"
+newenv; newcommit; cut doctor before 99
+deploy mini
+rm -f "$T/down"; echo undofail >"$T/mode"; deploy --rollback mini
+check "31c 還原不了：不換回、結束碼 3、說要先做什麼" "[ $RC = 3 ] && grep -q '跑 evergenie upgrade --deploy undo，成功之後再跑一次' <<<\"\$OUT\" && [ \"\$(binv)\" = 'built:$NEWV' ]"
+unset EVERGENIE_DEPLOY_LINK_SLEEP EVERGENIE_DEPLOY_LINK_TRIES
 
 echo
 echo "通過 ${pass}，失敗 $fail"

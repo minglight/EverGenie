@@ -7,8 +7,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/minglight/evergenie/sdk"
 )
 
 // land 直接把一個分支放進正本（測公開推送用，不走整個流程）。
@@ -28,6 +31,32 @@ func (w *world) refuse(part string) {
 	}
 	has(w.t, "原因", err.Error(), part)
 	want(w.t, "公開的那份不能動", w.main(w.public), before)
+}
+
+// T4：審查跑很久，這段時間主人改成只檢查、清空或換掉 public：推之前再看一次設定，不推。
+func TestPublishStopsWhenSettingsChangeDuringReview(t *testing.T) {
+	for name, change := range map[string]func(w *world, conf string) string{
+		"改成只檢查": func(_ *world, c string) string { return modeRE.ReplaceAllString(c, `"mode":"check-only"`) },
+		"清空": func(w *world, c string) string {
+			return strings.Replace(c, `"public":"`+w.public+`"`, `"public":""`, 1)
+		},
+		"換一個": func(w *world, c string) string { return strings.Replace(c, w.public, w.mirror, 1) },
+		"寫壞了": func(*world, string) string { return "{" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.land("p", map[string]string{"app.txt": "x\n"})
+			var once sync.Once
+			w.asker = func(req *sdk.EngineAskRequest) (string, error) {
+				once.Do(func() {
+					data, _ := os.ReadFile(w.cfg.path)
+					w.write(w.cfg.path, change(w, string(data)))
+				})
+				return passAll(req)
+			}
+			w.refuse("不推")
+		})
+	}
 }
 
 func TestPublishFastForwardsWithoutTags(t *testing.T) {

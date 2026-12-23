@@ -107,6 +107,7 @@ type Item struct {
 	Lost      int                 `json:"lost,omitempty"`  // 連續幾次連不上那台
 	Cut       int                 `json:"cut,omitempty"`   // 部署到一半連線斷了，連續幾次
 	Busy      time.Time           `json:"busy,omitzero"`   // 從什麼時候開始等另一支部署工具做完
+	Guard     *GuardLook          `json:"guard,omitempty"` // 部署或換回時斷線、沒看成要守的服務：看到之前不能當成沒事
 	Broke     string              `json:"broke,omitempty"` // 換上去沒過、也換不回去：有人處理好之後走退回，不再部署同一版
 
 	Failure string `json:"failure,omitempty"` // 為什麼退
@@ -115,6 +116,13 @@ type Item struct {
 	Revert  string `json:"revert,omitempty"` // 撤掉這一件的 commit
 
 	History []Step `json:"history"`
+}
+
+// GuardLook 是還沒看成的那一次（部署工具的 --check-guard 補看）。
+type GuardLook struct {
+	Target string    `json:"target"`
+	Tries  int       `json:"tries,omitempty"`
+	At     time.Time `json:"at,omitzero"` // 上次補看的時間
 }
 
 type Step struct {
@@ -133,10 +141,10 @@ type HomeRun struct {
 	Talked   bool      `json:"talked,omitempty"`
 	Skipped  string    `json:"skipped,omitempty"`
 	TalkAt   time.Time `json:"talk_at,omitzero"` // 上次試對話有回的時間
-	Remind   []string  `json:"remind,omitempty"` // 看到的、跟這一版無關的問題，寫進完成通知
-	Looked   time.Time `json:"looked,omitzero"`  // 上次看錯誤紀錄的時間
+	Remind   []string  `json:"remind,omitempty"` // 看到的、不會因此退回的問題，寫進完成通知
+	Rose     []string  `json:"rose,omitempty"`   // 上線後才冒出來、已經請人看過的紅字代號
+	Looked   time.Time `json:"looked,omitzero"`  // 錯誤紀錄上次算到什麼時候，之後新增的從這裡數
 	Noise    int       `json:"noise,omitempty"`  // 錯誤紀錄比上線前多、而且還在增加，看到過幾次
-	Grew     time.Time `json:"grew,omitzero"`    // 上次看到還在增加的時間
 	Repo     string    `json:"repo,omitempty"`   // 部署前它的程式資料夾停在哪個 commit，退回後也要是它（官方套件直接從那裡讀）
 
 	// 退回的進度
