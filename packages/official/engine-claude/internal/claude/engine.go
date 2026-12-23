@@ -1620,7 +1620,7 @@ func (e *Engine) AnswerApproval(_ context.Context, req *sdk.EngineAnswerApproval
 	if !ok {
 		return &sdk.EngineAnswerApprovalResponse{Reason: sdk.AnswerNone}, nil
 	}
-	if !summaryOnScreen(d.body, req.Pending.Summary) {
+	if !summaryOnScreen(d.body, req.Pending.Summary) && !clippedOnScreen(d.body, askedText(e.d.Home, name, req.Pending.Summary)) {
 		// 畫面上的確認框不是主人在看板看到的那一題：不替他按（ECL-37）。
 		return &sdk.EngineAnswerApprovalResponse{Reason: sdk.AnswerUnsupported}, nil
 	}

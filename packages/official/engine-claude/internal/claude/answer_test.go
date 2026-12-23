@@ -2,6 +2,8 @@ package claude
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -152,5 +154,87 @@ func TestAnswerApprovalRefusesOtherDialog(t *testing.T) {
 	}
 	if got := keysOf(v); len(got) != 0 {
 		t.Fatalf("對不上不能按鍵：%v", got)
+	}
+}
+
+// longAsk：指令比畫面高的那一題——hook 真的跑一次（記下整段指令），回看板拿到的 Pending。
+func longAsk(t *testing.T, v *engEnv, command string) *sdk.Pending {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{
+		"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": map[string]any{"command": command},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &hookEnv{home: v.home, host: &fakeHost{}}
+	if _, code := h.run("PermissionRequest", payload); code != 0 || len(h.host.approvals) != 1 {
+		t.Fatalf("hook 要問核心一次：exit=%d approvals=%d", code, len(h.host.approvals))
+	}
+	return &sdk.Pending{ID: "p1", Kind: sdk.PendingKindPermission, Tool: "Bash", Summary: h.host.approvals[0].Summary}
+}
+
+func longSample(t *testing.T) (screen, command string) {
+	t.Helper()
+	_, screen, _ = strings.Cut(readScreen(t, "permission-dialog-long-356.txt"), "\n") // 第一行是樣本說明，不在畫面上
+	return screen, string(readFixture(t, "permission-dialog-long-356.command.txt"))
+}
+
+// 指令太長、確認框比畫面高：開頭捲掉了，看得到的那一段對得上整段指令就照樣替主人按。
+func TestAnswerApprovalPressesWhenLongCommandIsClipped(t *testing.T) {
+	screen, command := longSample(t)
+	for _, c := range []struct {
+		allow bool
+		want  string
+	}{{true, "1"}, {false, "2"}} {
+		v := newEngEnv(t)
+		v.tmux.setAlive("code", true)
+		v.tmux.setScreen("code", screen)
+		v.tmux.onKey = func(string, string) (string, bool) { return readScreen(t, "remote-control-active.txt"), true }
+		p := longAsk(t, v, command)
+		r, err := v.e.AnswerApproval(context.Background(), &sdk.EngineAnswerApprovalRequest{Session: "code", Pending: p, Decision: &sdk.Decision{Allow: c.allow}})
+		if err != nil || !r.Answered || strings.Join(keysOf(v), ",") != c.want {
+			t.Fatalf("allow=%v：要按 %s：%+v %v %v", c.allow, c.want, r, err, keysOf(v))
+		}
+	}
+}
+
+// 開頭捲掉時只要有一處對不上（別的指令、只差一個字、沒記到整段、記的是別題），就不按任何鍵。
+func TestAnswerApprovalRefusesClippedDialogThatDiffers(t *testing.T) {
+	screen, command := longSample(t)
+	for name, c := range map[string]struct {
+		asked  string
+		screen string
+		mutate func(v *engEnv, p *sdk.Pending)
+	}{
+		"中間差一個字":  {asked: command, screen: strings.Replace(screen, `"step-40"`, `"step-4X"`, 1)},
+		"尾巴不一樣":   {asked: command, screen: strings.Replace(screen, "sort $L/exp.txt", "rm -rf $L", 1)},
+		"沒記到整段":   {asked: command, screen: screen, mutate: func(v *engEnv, _ *sdk.Pending) { _ = os.Remove(askFilePath(v.home, "code")) }},
+		"記的是別題":   {asked: command, screen: screen, mutate: func(_ *engEnv, p *sdk.Pending) { p.Summary = "echo 別的" }},
+		"沒說有捲掉的行": {asked: command, screen: strings.Replace(screen, " more lines", "", 1)},
+	} {
+		v := newEngEnv(t)
+		v.tmux.setAlive("code", true)
+		if c.screen == screen && c.mutate == nil {
+			t.Fatalf("%s：樣本沒改到", name)
+		}
+		v.tmux.setScreen("code", c.screen)
+		p := longAsk(t, v, c.asked)
+		if c.mutate != nil {
+			c.mutate(v, p)
+		}
+		r, err := v.e.AnswerApproval(context.Background(), &sdk.EngineAnswerApprovalRequest{Session: "code", Pending: p, Decision: &sdk.Decision{Allow: true}})
+		if err != nil || r.Answered || r.Reason != sdk.AnswerUnsupported || len(keysOf(v)) != 0 {
+			t.Fatalf("%s：不能按：%+v %v %v", name, r, err, keysOf(v))
+		}
+	}
+}
+
+// 2.1.356 在指令每行前面畫「│」：很短的第一行（開頭 24 字跨行）也要認得。
+func TestSummaryOnScreenIgnoresLineBars(t *testing.T) {
+	if !summaryOnScreen(" Bash command\n │ cd web\n │ pnpm exec playwright test\n", "cd web\npnpm exec playwright test") {
+		t.Fatal("行首的直線不算指令的字")
+	}
+	if summaryOnScreen(" │ cd web\n │ rm -rf dist\n", "cd web\npnpm exec playwright test") {
+		t.Fatal("別的指令不能算同一題")
 	}
 }

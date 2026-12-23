@@ -191,22 +191,63 @@ var optionLine = regexp.MustCompile(`^\s*(` + dialogCursor + `)?\s*(\d+)\.\s+(\S
 // 只看「Do you want to proceed?」之後到「Esc to cancel」那一行之間的編號行（不分大小寫）。
 // summaryOnScreen：看板顯示的摘要（指令或檔名的開頭）出現在確認框裡（去掉空白比，畫面會折行）。沒有摘要就不擋。
 func summaryOnScreen(body, summary string) bool {
-	strip := func(s string) string {
-		return strings.Map(func(r rune) rune {
-			if unicode.IsSpace(r) {
-				return -1
-			}
-			return r
-		}, s)
-	}
-	want := []rune(strip(summary))
+	want := []rune(stripSpace(summary))
 	if len(want) == 0 {
 		return true
 	}
 	if len(want) > 24 {
 		want = want[:24]
 	}
-	return strings.Contains(strip(body), string(want))
+	return strings.Contains(stripSpace(body), string(want)) || strings.Contains(stripSpace(withoutBars(body)), string(want))
+}
+
+func stripSpace(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// withoutBars 拿掉每行最前面的一條「│」（2.1.356 的確認框在指令每行前面畫的直線）；指令自己的「│」留著。
+func withoutBars(body string) string {
+	lines := strings.Split(body, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimPrefix(strings.TrimSpace(l), "│")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// clippedMin：指令開頭被捲掉時，畫面上至少要看得到這麼多字（去空白後）才拿來認是哪一題。
+const clippedMin = 64
+
+// moreLines：確認框比畫面高時平台寫的「↑ 12 more lines」。
+var moreLines = regexp.MustCompile(`(?i)^\s*↑\s*\d+ more lines?\s*$`)
+
+// clippedOnScreen：確認框比畫面高、指令開頭被捲掉（permission-dialog-long-356.txt）時，畫面上看得到的那一段指令
+// 全部都要是 text（這一題的整段指令）裡連續的一段才算同一題（去空白比）。指令上下各有一條「╌」：
+// 開頭被捲掉時只剩下面那條，兩條都在、或框的上緣（─）還看得到，就不是被捲掉，不走這條。
+func clippedOnScreen(body, text string) bool {
+	lines := strings.Split(body, "\n")
+	bottom, dashes := -1, 0
+	for i, l := range lines {
+		if isDashLine(l) {
+			bottom = i
+			dashes++
+		}
+	}
+	if dashes != 1 || isRuleLine(lines[0]) || !slices.ContainsFunc(lines, moreLines.MatchString) {
+		return false
+	}
+	seen := stripSpace(withoutBars(strings.Join(lines[:bottom], "\n")))
+	return utf8.RuneCountInString(seen) >= clippedMin && strings.Contains(stripSpace(text), seen)
+}
+
+// isDashLine：整行都是「╌」（確認框裡指令上下的虛線）。
+func isDashLine(l string) bool {
+	t := strings.TrimSpace(l)
+	return t != "" && strings.Trim(t, "╌") == ""
 }
 
 func parseConfirmDialog(screen string) (confirmDialog, bool) {

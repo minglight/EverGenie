@@ -498,6 +498,7 @@ func (h *hookRun) permissionRequest(ctx context.Context) []byte {
 		req.Kind = sdk.ApprovalKindPermission
 		req.Tool = h.p.ToolName
 		req.Summary = summarizeInput(h.p.ToolInput)
+		h.rememberAsk(req.Summary)
 	}
 	deadline := h.d.now().Add(wait)
 	ctx, cancel := context.WithTimeout(ctx, wait)
@@ -564,14 +565,48 @@ func coreUnreachable(err error) bool {
 	return !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 }
 
-// summarizeInput：command、file_path、url 取第一個有的值，都沒有就用 tool_input 的 JSON，截前 200 字。
-func summarizeInput(raw json.RawMessage) string {
+// askRecord 是這個 session 最近一次權限確認的整段內容：看板只拿得到前 200 字（Summary），指令太長時畫面上的確認框
+// 只剩後半段，代答前要靠整段才認得出是同一題（ECL-74）。
+type askRecord struct {
+	Summary string `json:"summary"`
+	Text    string `json:"text"`
+}
+
+func askFilePath(home, session string) string { return sessionFilePath(home, "asks", session) }
+
+// rememberAsk 寫不進去不影響這一題：代答時認不出來就請主人到她的對話裡按。
+func (h *hookRun) rememberAsk(summary string) {
+	if data, err := marshalNoEscape(askRecord{Summary: summary, Text: inputText(h.p.ToolInput)}); err == nil {
+		_ = writeFileAtomic(askFilePath(h.home, h.session), data, 0o600)
+	}
+}
+
+// askedText：看板那一題（summary）的整段內容；記的不是同一題、或沒有記，回空字串。
+func askedText(home, session, summary string) string {
+	data, err := os.ReadFile(askFilePath(home, session))
+	if err != nil {
+		return ""
+	}
+	var rec askRecord
+	if json.Unmarshal(data, &rec) != nil || rec.Summary != summary {
+		return ""
+	}
+	return rec.Text
+}
+
+// inputText：command、file_path、url 取第一個有的值，都沒有就用 tool_input 的 JSON。
+func inputText(raw json.RawMessage) string {
 	fields := map[string]any{}
 	_ = json.Unmarshal(raw, &fields)
-	text := stringField(fields, "command", "file_path", "url")
-	if text == "" {
-		text = strings.TrimSpace(string(raw))
+	if text := stringField(fields, "command", "file_path", "url"); text != "" {
+		return text
 	}
+	return strings.TrimSpace(string(raw))
+}
+
+// summarizeInput：inputText 截前 200 字。
+func summarizeInput(raw json.RawMessage) string {
+	text := inputText(raw)
 	runes := []rune(text)
 	if len(runes) > summaryLimit {
 		return string(runes[:summaryLimit])

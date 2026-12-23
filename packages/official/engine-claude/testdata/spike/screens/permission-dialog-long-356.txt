@@ -1,0 +1,51 @@
+# recorded 2026-12-23 Claude Code 2.1.356 權限確認框比畫面高（160x50）：開頭（標題、說明、指令前段）捲掉，選項下面多一行「↑ N more lines」；版面照真機，指令換成中性的
+ │   steps.push({ name: "step-20", wait: 1000, note: "第 20 步" });
+ │   steps.push({ name: "step-21", wait: 1050, note: "第 21 步" });
+ │   steps.push({ name: "step-22", wait: 1100, note: "第 22 步" });
+ │   steps.push({ name: "step-23", wait: 1150, note: "第 23 步" });
+ │   steps.push({ name: "step-24", wait: 1200, note: "第 24 步" });
+ │   steps.push({ name: "step-25", wait: 1250, note: "第 25 步" });
+ │   steps.push({ name: "step-26", wait: 1300, note: "第 26 步" });
+ │   steps.push({ name: "step-27", wait: 1350, note: "第 27 步" });
+ │   steps.push({ name: "step-28", wait: 1400, note: "第 28 步" });
+ │   steps.push({ name: "step-29", wait: 1450, note: "第 29 步" });
+ │   steps.push({ name: "step-30", wait: 1500, note: "第 30 步" });
+ │   steps.push({ name: "step-31", wait: 1550, note: "第 31 步" });
+ │   steps.push({ name: "step-32", wait: 1600, note: "第 32 步" });
+ │   steps.push({ name: "step-33", wait: 1650, note: "第 33 步" });
+ │   steps.push({ name: "step-34", wait: 1700, note: "第 34 步" });
+ │   steps.push({ name: "step-35", wait: 1750, note: "第 35 步" });
+ │   steps.push({ name: "step-36", wait: 1800, note: "第 36 步" });
+ │   steps.push({ name: "step-37", wait: 1850, note: "第 37 步" });
+ │   steps.push({ name: "step-38", wait: 1900, note: "第 38 步" });
+ │   steps.push({ name: "step-39", wait: 1950, note: "第 39 步" });
+ │   steps.push({ name: "step-40", wait: 2000, note: "第 40 步" });
+ │   steps.push({ name: "step-41", wait: 2050, note: "第 41 步" });
+ │   steps.push({ name: "step-42", wait: 2100, note: "第 42 步" });
+ │   steps.push({ name: "step-43", wait: 2150, note: "第 43 步" });
+ │   steps.push({ name: "step-44", wait: 2200, note: "第 44 步" });
+ │   steps.push({ name: "step-45", wait: 2250, note: "第 45 步" });
+ │   steps.push({ name: "step-46", wait: 2300, note: "第 46 步" });
+ │   steps.push({ name: "step-47", wait: 2350, note: "第 47 步" });
+ │   steps.push({ name: "step-48", wait: 2400, note: "第 48 步" });
+ │   steps.push({ name: "step-49", wait: 2450, note: "第 49 步" });
+ │   steps.push({ name: "step-50", wait: 2500, note: "第 50 步" });
+ │   steps.push({ name: "step-51", wait: 2550, note: "第 51 步" });
+ │   steps.push({ name: "step-52", wait: 2600, note: "第 52 步" });
+ │   steps.push({ name: "step-53", wait: 2650, note: "第 53 步" });
+ │   steps.push({ name: "step-54", wait: 2700, note: "第 54 步" });
+ │   steps.push({ name: "step-55", wait: 2750, note: "第 55 步" });
+ │ EOF
+ │ L=/tmp/hg-spike/run/out; rm -f $L/exp.txt; TMPOUT=$L/exp.txt node sweep.ts --project=desktop --workers=4 --output=$L/exp --label=long-confirm-dialog-sample 
+ │ 2>&1 | tail -14 | cut -c1-200; sort $L/exp.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ │ Hook PreToolUse:Bash requires confirmation for this command:
+ │ 這個動作要先問主人（一律問你） [settings]
+ settings.json to update hooks
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+ ↑ 25 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
