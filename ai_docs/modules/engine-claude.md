@@ -98,6 +98,7 @@ Status: DRAFT — 設計 2026-10-23（P0-S7）；2026-10-24 依新傳話架構�
 - **ECL-16** — `WriteAgentCards`（`evergenie agents link`）：把名冊寫成 `<config_dir>/agents/<id>.md`（給 Agent 工具點名用）：frontmatter `name: <id>`、`description`（職位 id、一句話職責、現任名字、別名、「當 <使用者> 說…或要做這個職位的事時使用」），內文是官方職責加附加規則，開頭有自動產生的記號。動作 `create`／`update`／`same`／`skip`／`remove`；`DryRun` 不寫檔、不建資料夾；沒有記號的檔與連結一律 `skip`，名冊上已沒有、帶記號的才 `remove`；先寫暫存檔再改名；只動 `agents/`（ECL-N5）。`engine_config.cards = false` 時整個略過、回一行 Note（同一台兩個家共用帳號時，第二個家在 `home.toml [runtime]` 寫 `cards = false`，才不互蓋）。測試 `cards_test.go` → `TestAgentsLinkDryRun`、`TestAgentsLinkKeepsForeignFiles`、`TestAgentCardsDisabledByHomeLeavesAccountUntouched`。
 - **ECL-19** — 套件：有 `package.toml`（`kind = "program"`，`program.entry = "cmd/evergenie-engine-claude"`），`pkg` 照四層規則找到它，但行程仍由 `engine` 依內建清單啟動與握手（`pkg` 只列狀態）。
 - **ECL-20** — 一次性對話 `Ask`（ENG-11）：跑 `claude -p --no-session-persistence [--model <Model>] [--effort <力度>] [--append-system-prompt <Instructions>] --disallowedTools "*"`，訊息走 stdin；`Model` 空、`Effort` 不是 low／medium／high／max、`Instructions` 空都不帶。帳號只靠 `CLAUDE_CONFIG_DIR`：**不寫 settings 檔，不帶** `--settings`、`--allowedTools`、`--resume`、`--name`、`--session-id`。在 `Cwd`（沒有或不存在就家）跑。逾時（`TimeoutSeconds`，0＝600）殺整組行程、回 `unavailable`「回覆逾時」；結束碼非 0 回 `unavailable` 帶 stderr 第一行（路徑換成「（路徑）」）；回覆是 stdout 去頭尾空白，空的也算錯。`Capabilities.features["ask"] = true`。測試 `ask_test.go` → `TestAskArgvNoSessionNoTools`、`TestAskTimeoutKills`、`TestAskNonZeroExitPlainError`、`TestAskCapability`；真機 `cmd/evergenie/ask_integration_test.go` → `TestAskRealClaude`（`-tags integration`）。
+- **ECL-73** — 子指令 `ask`（`cmd/evergenie-engine-claude/main.go` → `ask`；DEV-190）：不靠任何一個家在跑，從 stdin 讀一個 `sdk.EngineAskRequest` 的 JSON、stdout 印一個 `sdk.EngineAskResponse` 的 JSON；做的就是 ECL-20 的 `Ask`，不另寫一份。請求看不懂（不是 JSON、欄位打錯、多於一個）結束碼 2，問不到結束碼 1，兩種都把白話原因寫到 stderr、stdout 不印東西。測試 `TestAskReadsOneRequestAndPrintsOneReply`。
 
 ### 附帶的技能
 - **ECL-34** — 官方技能 `skills/create-feature/SKILL.md`（隨本套件附帶，以外掛載入 ECL-36，不裝進帳號 `skills/`、不改帳號 `settings.json`）：教秘書在主人要加新東西（頁面、資料紀錄、角色、指令）或分享做好的套件時，用 `packages new` 建、加頁面與資料種類、角色放進套件（手寫 `[[contributes.persona]]`）、`packages sync` 預演且主人同意才 `--apply`、選單由使用者在「設定→選單」調、最後提醒主人選角色（ECL-35）；禁止改官方套件、核心、repo、官方角色卡與別人裝的套件。檔頭有 `name`、`description`；寫到的指令與旗標要真的存在於 CLI；資料夾地圖指到 `ai_docs/conventions/user-features.md`。測試 `cmd/evergenie/skills_test.go` → `TestCreateFeatureSkill`。
@@ -113,7 +114,7 @@ Status: DRAFT — 設計 2026-10-23（P0-S7）；2026-10-24 依新傳話架構�
 - **ECL-N7** — `hook check` 放行時不印「允許」：印了會繞過平台自己的權限與分類器。
 
 ## 職責
-- 啟動與關閉、貼上送達、hooks 與權限設定的產生與事件對照、輸入正規化、動作分類、transcript 解析、啟動對話框、用量、本套件自己的程式入口（`serve`、`hook`、`account-defaults`）。
+- 啟動與關閉、貼上送達、hooks 與權限設定的產生與事件對照、輸入正規化、動作分類、transcript 解析、啟動對話框、用量、本套件自己的程式入口（`serve`、`hook`、`account-defaults`、`ask`）。
 
 ## 不負責
 - 什麼時候該送、事件怎麼用、這一輪算誰的、能不能做 → `session`＋`goals`；封包的紀錄 → `bus`；指令內容 → `agent`；核心的命令列不含 `hook`（它是本套件的入口，`cli` 卡）。
@@ -139,7 +140,7 @@ None.（事件由 `session` 發；本套件只被呼叫與回傳。）
 - `Start` 的 `Account` 與 `engine_config.config_dir` 必填；帳號還沒產生過設定檔時先用空政策產生一份；同名 session 還活著回 `Conflict`（`TestStartValidation`）。
 - `Stop` 殺掉 tmux 後自己報一次 `SESSION_ENDED`（`stopped`），被砍的 Claude 不保證觸發 `SessionEnd`；核心對重複的結束事件冪等（`TestStopKillsAndUnknownIsNotAnError`）。
 - 每個 session 記住自己的 tmux socket：`Start` 先記 `engine_config.tmux_socket` 再查存活；引擎重開後從核心狀態檔的 `attach` 補回，沒紀錄才用 `eg`；`home.toml [runtime] tmux_socket`（D-35）由核心蓋到每個帳號，正式家與開發家互不干擾（`socket_test.go` → `TestStartChecksAliveOnConfiguredSocket`、`TestOrphanSocketRecoveredFromAttach`）。
-- `evergenie-engine-claude hook` 永遠 exit 0，`serve` 要家目錄（`cmd/evergenie-engine-claude` → `TestHookNeverFailsAndServeNeedsHome`）；`account-defaults` 印一個 JSON 物件（`TestAccountDefaultsPrintsEngineConfig`，ECL-64）。
+- `evergenie-engine-claude hook` 永遠 exit 0，`serve` 要家目錄（`cmd/evergenie-engine-claude` → `TestHookNeverFailsAndServeNeedsHome`）；`account-defaults` 印一個 JSON 物件（`TestAccountDefaultsPrintsEngineConfig`，ECL-64）；`ask` 讀一個請求、印一個回覆（`TestAskReadsOneRequestAndPrintsOneReply`，ECL-73）。
 - 其他不變條件寫在各條規則，跟守它的測試在一起。
 
 ## 測試計畫
