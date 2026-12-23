@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/minglight/evergenie/sdk"
 )
@@ -242,6 +243,23 @@ func (r repo) blob(ctx context.Context, sha string) (string, error) {
 	return out, err
 }
 
+// unreadable：給不了審查的人看的內容（二進位、不是 UTF-8）。
+func (c change) unreadable(ctx context.Context, r repo) (bool, error) {
+	for _, f := range []struct{ mode, sha string }{{c.OldMode, c.OldSHA}, {c.NewMode, c.NewSHA}} {
+		if f.mode == "160000" {
+			return true, nil
+		}
+		text, err := r.blob(ctx, f.sha)
+		if err != nil {
+			return false, err
+		}
+		if strings.Contains(text, "\x00") || !utf8.ValidString(text) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // added 是一個檔新增的行。直接比兩份內容，不靠解析整份差異裡的檔名：內容自己可以寫得像檔名那一行。
 func added(ctx context.Context, r repo, c change) (string, error) {
 	if c.OldSHA == noBlob {
@@ -268,8 +286,17 @@ func added(ctx context.Context, r repo, c change) (string, error) {
 
 // gradeContent：新增的行會刪檔、執行程式、對外連線、寄東西就升紅；平常算綠的檔本來就會刪檔或執行程式的，改到也升紅。
 func (it *Item) gradeContent(ctx context.Context, r repo, files []change) error {
-	why, own := reasons{}, reasons{}
+	why, own, blind := reasons{}, reasons{}, reasons{}
 	for _, c := range files {
+		if c.Status != 'D' && c.NewSHA != c.OldSHA && !strings.HasPrefix(c.Path, distDir) {
+			hidden, err := c.unreadable(ctx, r)
+			if err != nil {
+				return err
+			}
+			if hidden {
+				blind.add(Red, "審查看不到內容的檔", c.Path)
+			}
+		}
 		if c.NewMode == "160000" || !codeRE.MatchString(c.Path) && !codeRE.MatchString(c.From) || strings.HasPrefix(c.Path, distDir) || c.Status == 'D' && isTest(c.Path) || c.Status != 'D' && isTest(c.Path) {
 			continue
 		}
@@ -295,6 +322,7 @@ func (it *Item) gradeContent(ctx context.Context, r repo, files []change) error 
 	}
 	why.raise(it, "新增的程式會")
 	own.raise(it, "改到")
+	blind.raise(it, "有")
 	return nil
 }
 

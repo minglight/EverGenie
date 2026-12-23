@@ -257,3 +257,29 @@ func TestFilesWithPowerAreRed(t *testing.T) {
 		}
 	}
 }
+
+// 二進位與不是 UTF-8 的檔審查的人看不到，一律紅；git 切斷的中文字不算看不到。
+func TestReviewersSeeEveryReadableFile(t *testing.T) {
+	w := newWorld(t)
+	long := "func 這是一個名字很長很長很長很長很長很長很長很長很長很長很長很長的函式() {\n" + strings.Repeat("\t// 行\n", 9)
+	w.commit("a", map[string]string{"long.go": "package app\n\n" + long + "\t// 甲\n}\n"})
+	base := w.git(w.dev, "rev-parse", "HEAD")
+	w.commit("b", map[string]string{"long.go": "package app\n\n" + long + "\t// 乙\n}\n"})
+	ctx, r := context.Background(), repo{w.dev}
+	files, err := changes(ctx, r, base, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts, err := packDiff(ctx, r, base, "HEAD", files, 100000, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has(t, "給審查的", strings.Join(parts, ""), "+\t// 乙")
+	want(t, "等級", string(w.gradeHead(base).Grade), "green")
+	for _, text := range []string{"# \xff\n", "a\x00b"} {
+		w.commit("c", map[string]string{"tool.txt": text})
+		it := w.gradeHead(base)
+		want(t, "等級", string(it.Grade), "red")
+		has(t, "原因", strings.Join(it.Reasons, ""), "看不到內容")
+	}
+}

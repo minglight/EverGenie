@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/minglight/evergenie/sdk"
 )
@@ -86,7 +85,15 @@ func packDiff(ctx context.Context, r repo, base, tip string, files []change, lim
 			dist = true
 			continue
 		}
-		args := []string{"diff", "-M", base, tip, "--", c.Path}
+		hidden, err := c.unreadable(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		if hidden {
+			listed = append(listed, c.Path)
+			continue
+		}
+		args := []string{"--literal-pathspecs", "diff", "-M", "--text", "--no-ext-diff", "--no-textconv", base, tip, "--", c.Path}
 		if c.From != "" {
 			args = append(args, c.From)
 		}
@@ -94,12 +101,9 @@ func packDiff(ctx context.Context, r repo, base, tip string, files []change, lim
 		if err != nil {
 			return nil, err
 		}
-		if strings.Contains(diff, "\nBinary files ") || !utf8.ValidString(diff) {
-			listed = append(listed, c.Path)
-			continue
-		}
+		diff = strings.ToValidUTF8(diff, "?") // git 把 @@ 那行後面的函式名切在固定長度，可能切到半個中文字
 		section := "=== 差異：" + c.Path + "\n" + diff + "\n"
-		if c.Status != 'D' && c.Status != 'A' { // 新的檔差異本身就是全文
+		if c.Status != 'D' && c.Status != 'A' && c.NewMode != "160000" { // 新的檔差異本身就是全文
 			full, err := r.run(ctx, "show", tip+":"+c.Path)
 			if err != nil {
 				return nil, err
