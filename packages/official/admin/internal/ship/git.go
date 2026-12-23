@@ -211,6 +211,21 @@ func (r repo) broughtBy(ctx context.Context, sha, base, live string) (by, before
 	return "", base, errors.New("主線上沒有一個 commit 帶著它")
 }
 
+// without：live 裡已經沒有「從 before 到 after」那些改動。不碰任何資料夾，在 git 裡試著撤一次，撤完一模一樣就是本來就沒有；
+// 撤不了（後來的改動纏在一起）當作看不出來。
+func (r repo) without(ctx context.Context, live, before, after string) bool {
+	args := []string{"merge-tree", "--write-tree"}
+	for _, side := range []string{live, before} { // 兩邊都接在 after 後面，合併時就以它為準
+		c, err := r.run(ctx, "commit-tree", side+"^{tree}", "-p", after, "-m", "比一比")
+		if err != nil {
+			return false
+		}
+		args = append(args, c)
+	}
+	tree, err := r.run(ctx, args...)
+	return err == nil && tree != "" && r.sameTree(ctx, tree, live)
+}
+
 // squash 做一個「從 base 直接變成 tip 的樣子」的 commit（不在任何分支上），撤掉一整條分支時用它當對象。
 func (r repo) squash(ctx context.Context, base, tip string) (string, error) {
 	return r.run(ctx, "commit-tree", tip+"^{tree}", "-p", base, "-m", "整條分支")

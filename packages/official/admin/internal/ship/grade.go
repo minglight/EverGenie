@@ -63,7 +63,7 @@ var autoPaths = []pathRule{
 // redPaths 不管在哪裡都要主人點頭，比對不分大小寫。
 var redPaths = []pathRule{
 	rule(Red, "隱藏檔或隱藏資料夾", `(^|/)\.[^/]`),
-	rule(Red, "檢查與部署的工具", `^(scripts|\.github|internal/tools)(/|$)|(^|/)(gnu)?makefile$|\.mk$`),
+	rule(Red, toolWhy, `^(scripts|\.github|internal/tools)(/|$)|(^|/)(gnu)?makefile$|\.mk$`),
 	rule(Red, "測試與建置的設定", `(^|/)(biome\.jsonc?|[jt]sconfig[^/]*\.json|[^/]*\.config(\.[^/]+)?\.[a-z]+|vite-plugin[^/]*|vitest\.[^/]*|(global[-.]?)?(setup|teardown)\.[cm]?[jt]s)$|_script_test\.go$`),
 	rule(Red, "公開前檢查的清單", `^ai_docs/public-(allow|exclude)\.txt$`),
 	rule(Red, whoWhy, `(^|/)(agents|claude)\.md$|^ai_docs/conventions/|^ai_docs/runbooks/(ship|release|public-release|homes)\.md$|^ai_docs/modules/admin\.md$`),
@@ -73,7 +73,7 @@ var redPaths = []pathRule{
 	rule(Red, packWhy, `^packages/.*/package\.toml$|^internal/feature/packages/pkg/manifest\.go$`),
 	// 名字看不出來、但裡面在決定「誰可以做什麼」的檔：主人限定的設定、身分怎麼認、哪些網址與檔案可以給誰看。
 	rule(Red, whoWhy, `^internal/feature/system/(settings/|charter/service\.go$|host/(tailscale|phone)\.go$)|^internal/feature/packages/(data/http|pkg/claim)\.go$|^internal/feature/tasks/task/transitions\.go$|^internal/feature/agents/roster/manage\.go$|^internal/feature/inbox/notify/pushkeys\.go$`),
-	rule(Red, whoWhy, `^internal/base/(platform/(web|httperr|home|download_url)|app/board/(module|pkgfiles)|app/cmdline/cmdline|session/origin)\.go$|^cmd/evergenie/packageclaim\.go$|^sdk/pkgclaim\.go$`),
+	rule(Red, whoWhy, `^internal/base/(platform/(web|httperr|home|download_url)|app/board/(module|pkgfiles)|app/cmdline/cmdline|session/origin)\.go$|^cmd/evergenie/packageclaim\.go$|^sdk/(pkgclaim|layout)\.go$`),
 	rule(Red, whoWhy, `^packages/official/(closet(-mine)?/internal/rules/rules|engine-claude/internal/claude/engine)\.go$`),
 	rule(Red, accessWhy, `^internal/(base/app/(httpserver|parental)|base/app/board/(login|cors|server|host|thismac|voiceshortcut|upload)|base/platform/(owner|identity|parental)|base/engine/policy|feature/trust/|feature/system/accounts/)`),
 	rule(Red, accessWhy, `^packages/official/engine-claude/internal/claude/(lock|settings|account|hook)[^/]*$`), // 秘書能做什麼由這幾支決定
@@ -87,17 +87,25 @@ var redPaths = []pathRule{
 	rule(Red, "把東西送出去", `^internal/feature/inbox/push/`),
 }
 
-// 這幾種原因的件，退掉它也一樣要主人點頭（easeUndo）。
 const (
 	dataWhy   = "資料格式與遷移"
 	accessWhy = "登入、信任、權限、家長鎖或密鑰"
 	whoWhy    = "誰可以做什麼的規則"
 	packWhy   = "套件的宣告與權限"
-	guardWhy  = "「是不是主人、誰做的、權限模式」的判斷"
+	guardWhy  = "「是不是主人、誰做的、權限等級」的判斷"
 	redactWhy = "負責遮掉私人字的程式"
-)
+	toolWhy   = "檢查與部署的工具"
 
-const outsideWhy = "不在可以自動上線的清單裡的地方"
+	outsideWhy = "不在可以自動上線的清單裡的地方"
+	blindWhy   = "審查看不到內容的檔"
+	opaqueWhy  = "程式與審查都看不到內容的檔"
+	ownWhy     = "本來就會刪檔或執行外部程式的檔"
+	deleteWhy  = "刪檔"
+	execWhy    = "執行外部程式"
+	evalWhy    = "把字串當程式或網頁執行"
+
+	reviewAsks = "審查認為要主人點頭"
+)
 
 func gradePath(p string) (Grade, string) {
 	low := strings.ToLower(foldPath(p))
@@ -141,15 +149,18 @@ var (
 
 // 主人定案：刪資料、花錢或對外發送要先問。看新增的那幾行有沒有這些呼叫；防的是沒注意到，不是存心藏。
 var dangers = []pathRule{
-	rule(Red, "刪檔", `\bos\.(Remove|RemoveAll|Truncate)\b|\b(syscall|unix)\.(Unlink|Rmdir|Unlinkat)\b|\b(unlink|unlinkSync|rmSync|rmdirSync)\(`),
-	rule(Red, "執行外部程式", `\bexec\.Command|"os/exec"|\bos\.StartProcess\b|\b(syscall|unix)\.(Exec|ForkExec)\b|child_process|"(plugin|C)"|//go:(generate|linkname)`),
+	rule(Red, deleteWhy, `\bos\.(Remove|RemoveAll|Truncate)\b|\b(syscall|unix)\.(Unlink|Rmdir|Unlinkat)\b|\b(unlink|unlinkSync|rmSync|rmdirSync)\(`),
+	rule(Red, execWhy, `\bexec\.Command|"os/exec"|\bos\.StartProcess\b|\b(syscall|unix)\.(Exec|ForkExec)\b|child_process|"(plugin|C)"|//go:(generate|linkname)`),
 	rule(Red, "對外連線", `\bhttp\.(Get|Post|PostForm|Head|NewRequest|Client|DefaultClient|Transport|Serve|ListenAndServe)|\bnet\.(Dial|Listen)|"(net/smtp|net/rpc|crypto/tls)"|\b(tls|websocket)\.Dial|\bfetch\(|\bXMLHttpRequest\b|\bnew (WebSocket|EventSource)\(|\bsendBeacon\(|["'\x60]https?://`),
 	rule(Red, "寄信或推播", `(?i)\bsmtp\.|web-?push\.|\bnotif(y|ier|ications?)\w*\.(send|push|create)\w*\(|\bNewNotifyClient\(`),
-	rule(Red, "把字串當程式或網頁執行", `\beval\(|\bnew Function\(|dangerouslySetInnerHTML|\binnerHTML\s*=`),
+	rule(Red, evalWhy, `\beval\(|\bnew Function\(|dangerouslySetInnerHTML|\binnerHTML\s*=`),
 }
 
-// guards 是判斷「是不是主人、誰做的、權限模式」的寫法。新增跟刪掉的行都看：拿掉檢查比加上更危險。
+// guards 是判斷「是不是主人、誰做的、權限等級」的寫法。新增跟刪掉的行都看（拿掉檢查比加上更危險），
+// 改到的那一段在哪個函式裡也看（只改 permissionLevel 裡回什麼，那幾行自己可以一個關鍵字都沒有）。
 var guards = regexp.MustCompile(`(?i)\b(owner_?only|require_?owner|is_?owner(_?or_?system)?|(trusted|phone)_?actor|actor_?name|criteria_?owner|owner_?criteria|permission[-_]?mode|bypass_?permissions|(dis)?allowed_?tools|constant_?time_?compare|is_?loopback|remote_?addr|whois|forbidden\()` +
+	`|(?i:permission_?level|trust_?level|parental|from_?owner|owner_?flag|confirmed_?by|self_?close)|LevelFor|ErrorCodeForbidden|\.Locked\b` +
+	`|\bby\s*[!:=]?=\s*(id\b|want\b|"[a-z])|\brole\s*[!=]=\s*"` + // 直接用字比是誰：by != id、by == "system"、role != "user"
 	`|sdk\.Actor\{|"owner\(|\bDefaultBy\b|EVERGENIE_AGENT\b|(?i:tailscale-user|x-forwarded-)`)
 
 // ownPower：檔案裡本來就會刪檔或執行外部程式，改它的哪一行都可能改到「刪什麼、執行什麼」。
@@ -207,23 +218,41 @@ func gradeMode(c change) string {
 	return ""
 }
 
-// gradeFiles 照路徑與檔案種類分級；同一個原因只寫一次，附前幾個檔名。
-// easeUndo：退掉一件是回到以前上過的內容，不是新東西，不因為那一件本來是紅級又卡住等點頭，照黃級走。
-// 例外：資料格式（資料已經照新格式存了，只退程式的話舊版會讀不懂），以及誰可以做什麼、遮不遮私人字（退掉一個補好的檢查，就是把洞打開）。
-func (it *Item) easeUndo() {
-	why := strings.Join(it.Reasons, "\n")
-	for _, w := range []string{dataWhy, accessWhy, whoWhy, packWhy, guardWhy, redactWhy} {
-		if strings.Contains(why, w) {
-			return
+// mildReds 是退件時可以降成黃級的紅，寫法是原因去掉「紅：」與括號裡的檔名。只列這幾種，其他的（以後新加的也算）退件一樣要主人點頭：
+// 退掉一個補好的權限檢查就是把洞打開、資料已經照新格式存了舊版會讀不懂、檢查與部署的工具退了別的件就測不準。
+var mildReds = map[string]bool{
+	"改到" + outsideWhy:    true,
+	"有" + blindWhy:       true,
+	"有" + opaqueWhy:      true,
+	"改到" + ownWhy:        true,
+	"新增的程式會" + deleteWhy: true,
+	"新增的程式會" + execWhy:   true,
+	"新增的程式會" + evalWhy:   true,
+}
+
+// easeUndo：退掉一件是回到以前上過的內容，不是新東西，只有一般的紅（mildReds）時照黃級走。
+// victim 是被退的那一件：審查當時認為要主人點頭的，退掉也要。
+func (it *Item) easeUndo(victim *Item) {
+	for _, why := range victim.Reasons {
+		if strings.Contains(why, reviewAsks) {
+			it.raise(Red, "那一件上線前，"+strings.TrimPrefix(why, gradeWords[Red]+"："))
 		}
 	}
 	if it.Grade != Red {
 		return
 	}
+	for _, why := range it.Reasons {
+		if why, red := strings.CutPrefix(why, gradeWords[Red]+"："); red {
+			if why, _, _ = strings.Cut(why, "（"); !mildReds[why] {
+				return
+			}
+		}
+	}
 	it.Grade = Yellow
 	it.Reasons = []string{gradeWords[Yellow] + "：退回以前上過的內容（那一件本來是紅級）"}
 }
 
+// gradeFiles 照路徑與檔案種類分級；同一個原因只寫一次，附前幾個檔名。
 func (it *Item) gradeFiles(files []change) {
 	it.raise(Green, "")
 	why := reasons{}
@@ -297,38 +326,42 @@ func (c change) unreadable(ctx context.Context, r repo) (bool, error) {
 	return false, nil
 }
 
-// touched 是一個檔新增與刪掉的行。直接比兩份內容，不靠解析整份差異裡的檔名：內容自己可以寫得像檔名那一行。
-func touched(ctx context.Context, r repo, c change) (added, removed string, err error) {
+// touched 是一個檔新增與刪掉的行，與改到的每一段在哪個函式裡（git 寫在 @@ 後面的那一行；接在函式後面新增的也會算在它裡面，寧可多問）。
+// 直接比兩份內容，不靠解析整份差異裡的檔名：內容自己可以寫得像檔名那一行。
+func touched(ctx context.Context, r repo, c change) (added, removed, inside string, err error) {
 	switch {
 	case c.NewSHA == c.OldSHA:
-		return "", "", nil
+		return "", "", "", nil
 	case c.OldSHA == noBlob:
 		added, err = r.blob(ctx, c.NewSHA)
-		return added, "", err
+		return added, "", "", err
 	case c.NewSHA == noBlob:
 		removed, err = r.blob(ctx, c.OldSHA)
-		return "", removed, err
+		return "", removed, "", err
 	}
 	rows, err := r.lines(ctx, "diff", "-U0", "--text", "--no-ext-diff", "--no-textconv", "--no-color", c.OldSHA, c.NewSHA)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	var plus, minus []string
+	var plus, minus, funcs []string
 	in := false
 	for _, l := range rows {
 		switch { // 內容的行一定以 + - 或空格開頭，不會跟 @@ 那行混在一起
 		case strings.HasPrefix(l, "@@"):
 			in = true
+			if _, name, ok := strings.Cut(l[2:], "@@"); ok {
+				funcs = append(funcs, name)
+			}
 		case in && strings.HasPrefix(l, "+"):
 			plus = append(plus, l[1:])
 		case in && strings.HasPrefix(l, "-"):
 			minus = append(minus, l[1:])
 		}
 	}
-	return strings.Join(plus, "\n"), strings.Join(minus, "\n"), nil
+	return strings.Join(plus, "\n"), strings.Join(minus, "\n"), strings.Join(funcs, "\n"), nil
 }
 
-// gradeContent：新增的行會刪檔、執行程式、對外連線、寄東西就升紅；動到「是不是主人」這類判斷的（刪掉的行也算）升紅；本來就會刪檔或執行程式的檔，改到哪一行都升紅。
+// gradeContent：新增的行會刪檔、執行程式、對外連線、寄東西就升紅；動到「是不是主人」這類判斷的（刪掉的行、在那種函式裡面改的都算）升紅；本來就會刪檔或執行程式的檔，改到哪一行都升紅。
 func (it *Item) gradeContent(ctx context.Context, r repo, files []change) error {
 	why, who, own, blind := reasons{}, reasons{}, reasons{}, reasons{}
 	for _, c := range files {
@@ -338,7 +371,7 @@ func (it *Item) gradeContent(ctx context.Context, r repo, files []change) error 
 				return err
 			}
 			if hidden {
-				blind.add(Red, "審查看不到內容的檔", c.Path)
+				blind.add(Red, blindWhy, c.Path)
 			}
 		}
 		prog := func(p string) bool { return codeRE.MatchString(p) && !strings.HasPrefix(p, distDir) && !isTest(p) }
@@ -348,11 +381,11 @@ func (it *Item) gradeContent(ctx context.Context, r repo, files []change) error 
 		if c.Status == 'R' && !prog(c.Path) { // 改名成測試檔或不是程式的檔，等於整個刪掉
 			c.NewSHA = noBlob
 		}
-		text, gone, err := touched(ctx, r, c)
+		text, gone, inside, err := touched(ctx, r, c)
 		if err != nil {
 			return err
 		}
-		if guards.MatchString(text) || guards.MatchString(gone) {
+		if guards.MatchString(text) || guards.MatchString(gone) || guards.MatchString(inside) {
 			who.add(Red, guardWhy, c.Path)
 		}
 		for _, d := range dangers {
@@ -368,7 +401,7 @@ func (it *Item) gradeContent(ctx context.Context, r repo, files []change) error 
 			return err
 		}
 		if ownPower.MatchString(before) {
-			own.add(Red, "本來就會刪檔或執行外部程式的檔", c.Path)
+			own.add(Red, ownWhy, c.Path)
 		}
 	}
 	why.raise(it, "新增的程式會")

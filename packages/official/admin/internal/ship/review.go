@@ -583,7 +583,7 @@ func (it *Item) applyReviews(rs []Review) string {
 		}
 		switch v.Raise {
 		case "red":
-			it.raise(Red, name+"審查認為要主人點頭："+v.Summary)
+			it.raise(Red, name+reviewAsks+"："+v.Summary)
 		case "yellow":
 			it.raise(Yellow, name+"審查："+v.Summary)
 		}

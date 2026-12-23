@@ -584,13 +584,17 @@ func (s *Ship) checking(ctx context.Context, it *Item) error {
 	it.Grade, it.Reasons = "", nil
 	it.gradeFiles(files)
 	if len(it.Opaque) > 0 {
-		it.raise(Red, "有程式與審查都看不到內容的檔（"+strings.Join(firstFew(it.Opaque, 3), "、")+"），公開前也要人看過")
+		it.raise(Red, "有"+opaqueWhy+"（"+strings.Join(firstFew(it.Opaque, 3), "、")+"），公開前也要人看過")
 	}
 	if it.Kind == KindUndo {
 		if err := it.gradeContent(ctx, r, files); err != nil {
 			return err
 		}
-		it.easeUndo()
+		victim, err := s.Store.Get(it.Undo)
+		if err != nil {
+			return err
+		}
+		it.easeUndo(victim)
 		if it.SameTree {
 			it.Checked = true
 			return s.enter(it, StateGraded, "退完跟那一件上線前一模一樣，不用重測")
@@ -1020,6 +1024,11 @@ func (s *Ship) askedOwner(ctx context.Context, it *Item) (moved bool, err error)
 			return true, s.enter(it, StateDone, "已由人手放進正本（沒有核對主人同意）")
 		}
 	}
+	if it.Kind == KindUndo {
+		if gone, err := s.undoneByHand(ctx, it); gone || err != nil {
+			return gone, err
+		}
+	}
 	if it.Notice == "" {
 		return false, nil
 	}
@@ -1039,6 +1048,27 @@ func (s *Ship) askedOwner(ctx context.Context, it *Item) (moved bool, err error)
 	}
 	it.Approved = it.subject()
 	return true, s.enter(it, StateGraded, "主人點頭了")
+}
+
+// undoneByHand：等點頭的退件，正本裡已經沒有那一件的內容（有人照流程退掉了）就收掉，兩件都記好。
+// 還連不到正本、或後來的改動纏在一起看不出來，就繼續等。
+func (s *Ship) undoneByHand(ctx context.Context, it *Item) (bool, error) {
+	victim, err := s.Store.Get(it.Undo)
+	if err != nil {
+		return false, err
+	}
+	if victim.State == StateDone {
+		r := s.checkout()
+		live, err := r.live(ctx)
+		if err != nil || !r.without(ctx, live, victim.Base, victim.Merge) {
+			return false, nil
+		}
+		if err := s.enter(victim, StateUndone, fmt.Sprintf("已由人手從正本退掉（第 %d 件要退的）", it.ID)); err != nil {
+			return true, err
+		}
+	}
+	it.Hand, it.Merge = true, "" // 不知道是哪個 commit 退的，所以這一件自己不能再退
+	return true, s.enter(it, StateDone, "已由人手從正本退掉（沒有核對主人同意）")
 }
 
 func (s *Ship) landing(ctx context.Context, it *Item) (bool, error) {

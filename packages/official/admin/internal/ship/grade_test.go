@@ -64,6 +64,7 @@ func TestGradePath(t *testing.T) {
 		"internal/feature/packages/pkg/manifest.go":                 Red,
 		"cmd/evergenie/packageclaim.go":                             Red,
 		"sdk/pkgclaim.go":                                           Red,
+		"sdk/layout.go":                                             Red,
 		"packages/official/closet-mine/internal/rules/rules.go":     Red,
 		"packages/official/closet/internal/rules/rules.go":          Red,
 		"internal/feature/system/host/tailscale.go":                 Red,
@@ -271,6 +272,18 @@ func TestOwnerGuardsAreRed(t *testing.T) {
 		"func f() { by := &sdk.Actor{Name: name} }",
 		"func f() { by := sdk.Getenv(\"EVERGENIE_AGENT\") }",
 		"func f() { argv = append(argv, \"--disallowedTools\", x) }",
+		"func f() { req.PermissionLevel = level }",
+		"func f() { m.trustLevels = nil }",
+		"func f() { return rules.LevelFor(t, agent) }",
+		"func f() { if platform.ParentalOn() { return } }",
+		"func f() { if h.Locked { return } }",
+		"func f() { in.CriteriaFromOwner = true }",
+		"func f() { r.Fields[\"owner_flag\"] = true }",
+		"func f() { g.ConfirmedBy = who }",
+		"func f() { w.WriteHeader(sdk.ErrorCodeForbidden.Status()) }",
+		"func f() { if by != id { return } }",
+		"func f() { if by != \"life\" { return } }",
+		"func f() { if role != \"user\" { return } }",
 	} {
 		t.Run(guard, func(t *testing.T) {
 			w := newWorld(t)
@@ -299,6 +312,50 @@ func TestOwnerGuardsAreRed(t *testing.T) {
 			w.commit("f", map[string]string{"internal/feature/tasks/task/y_test.go": plain + guard + "\n"})
 			if it := w.gradeHead(a); it.Grade != Green {
 				t.Errorf("測試檔裡的：%s %v", it.Grade, it.Reasons)
+			}
+		})
+	}
+}
+
+// 真的檔、真的改法：權限等級、家長鎖、單子能不能自己結、記憶誰能寫。只改那種函式的本體、那幾行一個關鍵字都沒有，也要紅；
+// 同一個檔裡一般的改動仍是原來的等級。
+func TestRealGuardFunctionsAreRed(t *testing.T) {
+	const (
+		state = "internal/base/session/state.go"
+		task  = "internal/feature/tasks/task/service.go"
+		who   = "internal/base/agent/roster.go"
+	)
+	root := repoRoot(t)
+	for name, c := range map[string]struct {
+		path, old, new string
+		grade          Grade
+	}{
+		"權限等級改成固定值":   {state, "return m.trustLevels.LevelFor(m.config.Trust, agent)", "return \"full\"", Red},
+		"權限等級那段少一個條件": {state, "if h, err := platform.LoadHome(m.home); err == nil {", "if h, _ := platform.LoadHome(m.home); h != nil {", Red},
+		"自己結單的條件放寬":   {task, "\tif g.Period != \"\" {\n\t\treturn false, nil", "\tif g.Period != \"\" {\n\t\treturn true, nil", Red},
+		"記憶誰能寫":       {who, "if by != id && by != \"system\" {", "if by == \"\" {", Red},
+		"主人資料誰能寫":     {who, "if by != \"life\" {", "if by == \"\" {", Red},
+		"做事筆記誰能寫":     {"internal/base/agent/ownnotes.go", "if by != id && by != \"system\" {", "if by == \"\" {", Red},
+		"家長鎖能讀哪些":     {"sdk/layout.go", "\"vault\", \"personas\"", "\"settings\", \"vault\", \"personas\"", Red},
+		"單子的一般改動":     {task, "結單必須選擇結束狀態", "結單要選一個結束狀態", Green},
+		"對話的一般改動":     {state, "無法建立對話狀態目錄", "建不了對話狀態目錄", Yellow},
+		"名冊的一般改動":     {who, "代管設定不可形成循環", "代管設定不能繞一圈", Yellow},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join(root, c.path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(data)
+			if strings.Count(text, c.old) == 0 {
+				t.Fatalf("%s 裡沒有 %q：這張表要跟著改", c.path, c.old)
+			}
+			w := newWorld(t)
+			w.commit("a", map[string]string{c.path: text})
+			base := w.git(w.dev, "rev-parse", "HEAD")
+			w.commit("b", map[string]string{c.path: strings.Replace(text, c.old, c.new, 1)})
+			if it := w.gradeHead(base); it.Grade != c.grade {
+				t.Errorf("%s，要 %s：%v", it.Grade, c.grade, it.Reasons)
 			}
 		})
 	}
