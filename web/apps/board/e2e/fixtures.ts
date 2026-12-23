@@ -382,20 +382,27 @@ function makeSeed(server: HgServer): Seed {
       const queued = (s: Work) => !!s.queued_at && !s.queued_at.startsWith("0001-");
       const leftover = (all: Work[]) => all.filter((s) => s.state !== "stopped" || queued(s));
       // 收一輪：先取消排隊的、再關開著的（先關開著的會空出名額，核心對帳時就把排隊的開起來）。
-      // 關掉的工作 session 被標成「手動關掉」，單還是 doing 也不會自己接回。回剩下的名單（收之前看到的）。
+      // 關掉的工作 session 被標成「手動關掉」，單還是 doing 也不會自己接回。回剩下的名單與狀態（收之前看到的）。
+      // 主人的話還沒送到就關，核心會把它開回來送（SES-52，下一拍才送，約 1 秒）。poll 後段也是每秒一次，每輪都關的話
+      // 兩邊同拍，話永遠送不出去、永遠關不掉；所以同一條關過之後隔 3 秒才再關，讓那句先送完。
+      const closedAt = new Map<string, number>();
       const sweep = async () => {
         const left = leftover(await list());
         for (const s of left.filter(queued)) await api("/api/session/close", { name: s.name });
-        for (const s of left.filter((x) => !queued(x) && x.state !== "stopped"))
+        for (const s of left.filter((x) => !queued(x) && x.state !== "stopped")) {
+          if (Date.now() - (closedAt.get(s.name) ?? 0) < 3000) continue;
           await api("/api/session/close", { name: s.name });
-        return left.map((s) => s.name);
+          closedAt.set(s.name, Date.now());
+        }
+        return left.map((s) => `${s.name} ${s.state}${queued(s) ? " 排隊中" : ""}`);
       };
       // 收到連續兩次看到都是空的才算數：核心對帳或排隊接回正在開一個 session 的當下（記錄還是 stopped、已不算排隊）
       // 看起來是空的，下一刻它才開起來；隔一小段再看一次，開起來的就會被下一輪收掉。
       await expect
         .poll(
           async () => {
-            if ((await sweep()).length > 0) return ["swept"];
+            const left = await sweep();
+            if (left.length > 0) return left; // 收不完時，失敗訊息要看得出卡在哪一條、什麼狀態
             await new Promise((r) => setTimeout(r, 400));
             return await sweep();
           },
