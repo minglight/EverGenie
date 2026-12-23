@@ -23,6 +23,9 @@ var draftStatusLine = regexp.MustCompile(`^  (⎿|… |` + draftStatusWords + `)
 // 「⏺ Bash(…)」（舊版畫面）、「⏺ Running 1 shell command…」（新版）是工具，不是話。
 var draftToolCall = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_.:-]*\(|` + draftStatusWords + `)`)
 
+// 平台自己的通知（「⏺ Agent "查文件" finished · 6m 43s」；名字太長會折行，所以只看開頭）：不是話。
+var draftNotice = regexp.MustCompile(`^(Agent|Background command|Background task) "`)
+
 // 轉圈那行（「✽ Ideating… (3s · ↓ 20 tokens)」；圓點閃爍時可能只剩縮排）：有它才是秘書正在忙。
 // 做完的那行（「✻ Crunched for 17s」）沒有「…」。
 var draftSpinner = regexp.MustCompile(`^(\S |  )?[A-Z][a-z]+…`)
@@ -60,7 +63,7 @@ func draftFromScreen(screen string) string {
 			}
 		}
 	}
-	lines = lines[:end]
+	lines = withoutSidePane(lines[:end])
 	start := 0
 	for i := len(lines) - 1; i >= 0; i-- {
 		if strings.HasPrefix(lines[i], "❯ ") {
@@ -93,7 +96,7 @@ func draftFromScreen(screen string) string {
 		case strings.HasPrefix(line, draftBullet):
 			keep()
 			rest := strings.TrimRight(strings.TrimPrefix(line, draftBullet), " ")
-			if !draftToolCall.MatchString(rest) {
+			if !draftToolCall.MatchString(rest) && !draftNotice.MatchString(rest) {
 				cur = []string{rest}
 			}
 		case cur == nil:
@@ -111,6 +114,76 @@ func draftFromScreen(screen string) string {
 	keep()
 	return joinWrapped(last)
 }
+
+// 右邊開著檔案或差異時（她的畫面分成左右兩半），至少要有這麼多行、直線至少在第幾格，才當成分割線。
+const (
+	sidePaneMinLines = 8
+	sidePaneMinCol   = 20
+)
+
+// withoutSidePane 只留左半邊的對話：右邊的窗格跟對話擠在同一行，不切掉的話檔案內容會被當成她說的話
+// （作者 2026-12-23：泡泡裡跳出角色卡的字）。分割線從上到下每一行都有「│」、而且在同一格；
+// 對話裡的表格有「├──┼」那種橫線與沒有直線的行，不會每一行都有。lines 是輸入框以上的整個畫面。
+func withoutSidePane(lines []string) []string {
+	if len(lines) < sidePaneMinLines {
+		return lines
+	}
+	count := map[int]int{}
+	for _, l := range lines {
+		bars := barCells(l)
+		if len(bars) == 0 {
+			return lines
+		}
+		for _, b := range bars {
+			count[b.col]++
+		}
+	}
+	col := -1
+	for c, n := range count {
+		if c >= sidePaneMinCol && (col < 0 || n > count[col] || n == count[col] && c < col) {
+			col = c
+		}
+	}
+	// 少數字的寬度跟終端機算的可能差一兩格，所以九成對上就算，其他行切在最近的那條。
+	if col < 0 || count[col]*10 < len(lines)*9 {
+		return lines
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		best := -1
+		for _, b := range barCells(l) {
+			if d := abs(b.col - col); d <= 2 && (best < 0 || d < abs(best-col)) {
+				best, out[i] = b.col, l[:b.at]
+			}
+		}
+		if best < 0 {
+			return lines
+		}
+	}
+	return out
+}
+
+type barCell struct{ col, at int } // 在畫面上第幾格、在字串裡第幾個 byte
+
+func barCells(l string) []barCell {
+	var out []barCell
+	col := 0
+	for i, r := range l {
+		if r == '│' {
+			out = append(out, barCell{col, i})
+		}
+		switch {
+		case unicode.Is(unicode.Mn, r) || r == 0x200D || r == 0xFE0F:
+		case isWide(r) || unicode.Is(unicode.Hangul, r) || r >= 0x1F300 && r <= 0x1FAFF:
+			col += 2
+		default:
+			col++
+		}
+	}
+	return out
+}
+
+func abs(n int) int { return max(n, -n) }
 
 // joinWrapped 把畫面折行接回來：空行是分段、清單項目各自一行；其他折行兩邊都是中文或碰到全形標點就直接黏，否則補一個空白。
 func joinWrapped(lines []string) string {

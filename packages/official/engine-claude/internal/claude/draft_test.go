@@ -86,6 +86,61 @@ func TestDraftFromScreen(t *testing.T) {
 	}
 }
 
+// sideBySide 把左邊的對話與右邊的窗格併成一個畫面（分割線在第 60 格），下面接整行寬的輸入框。
+func sideBySide(left, right []string) string {
+	var b strings.Builder
+	for i := range max(len(left), len(right)) {
+		l, r := "", ""
+		if i < len(left) {
+			l = left[i]
+		}
+		if i < len(right) {
+			r = right[i]
+		}
+		w := 0
+		for _, c := range l {
+			w++
+			if isWide(c) {
+				w++
+			}
+		}
+		b.WriteString(l + strings.Repeat(" ", 60-w) + "│" + r + "\n")
+	}
+	line := strings.Repeat("─", 100)
+	return b.String() + line + "\n❯ \n" + line + "\n"
+}
+
+// 右邊開著檔案時只讀左邊的對話；背景 agent 做完的通知不是她說的話。
+func TestDraftFromScreenIgnoresSidePane(t *testing.T) {
+	right := []string{"personas/demo.md          [ ask ]", "──────────────────", "  1 -+++", "  2 -name = \"示範\"", "  5 -## 個性", "  6 -- 一句話：安靜的人", "    -追。", "  7 -| 欄 │ 位 |", "  8 -- 性格：細心", "    -都有自己的節奏，不催、不吵。", " 13 -- 喜歡：清晨", " 14 -- 討厭：吵"}
+	for _, c := range []struct {
+		name string
+		left []string
+		want string
+	}{
+		{"話折兩行", []string{"❯ 問", "", "⏺ 第三塊也回來了。這塊有幾條很重，我先親自核", "  最關鍵的幾處。", "", "  Ran 1 shell command", "", "✢ Misting… (3m 0s)"}, "第三塊也回來了。這塊有幾條很重，我先親自核最關鍵的幾處。"},
+		{"最後一行是 agent 做完的通知", []string{"❯ 問", "", "⏺ 我先核幾處。", "", "⏺ Agent \"Verify claims\" finished · 6m 43s", "", "✢ Misting… (3m 0s)"}, "我先核幾處。"},
+		{"只有通知", []string{"❯ 問", "", "⏺ Agent \"Verify claims\" finished · 6m 43s", "", "✢ Misting… (3m 0s)"}, ""},
+		{"左邊的話裡也有直線", []string{"❯ 問", "", "⏺ 用 a │ b 分開。", "✢ Misting… (3m 0s)"}, "用 a │ b 分開。"},
+	} {
+		if got := draftFromScreen(sideBySide(c.left, right)); got != c.want {
+			t.Errorf("%s：\n要 %q\n得 %q", c.name, c.want, got)
+		}
+	}
+}
+
+// 對話裡的大表格不是左右分割，不能切掉右邊的欄。
+func TestDraftFromScreenKeepsWideTable(t *testing.T) {
+	var rows []string
+	for range 9 {
+		rows = append(rows, "  │ 一個比較長的欄位名稱 │ 說明在右邊 │", "  ├──────────────────────┼────────────┤")
+	}
+	got := draftFromScreen("❯ 問\n⏺ 表格：\n" + strings.Join(rows, "\n") + "\n✽ Ideating…\n────\n❯ \n────\n")
+	if strings.Count(got, "說明在右邊") != 9 {
+		t.Fatalf("表格要完整：%q", got)
+	}
+}
+
 func TestDraftCovered(t *testing.T) {
 	said := []string{draftKey("我要先**簡單**說明接下來的動作：我會用 `Bash` 執行")}
 	if !draftCovered("我要先簡單說明接下來的動作：我會用 Bash 執行", said) {
