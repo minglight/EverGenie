@@ -705,6 +705,68 @@ EOF
 d21 EVERGENIE_DEPLOY_ENV="$T/odd.env" scripts/deploy.sh --dry-run mini
 check "21j 設定檔用到沒設的變數、想改這支自己的變數、印字：照樣讀到 ssh 名稱、還是 dry-run mini、不 ssh、設定檔印的字不混進來" "[ $RC = 0 ] && grep -q '（dry-run：只印會做什麼' <<<\"\$OUT\" && grep -q '== mini（${MH}）部署 ==' <<<\"\$OUT\" && ! grep -q '== office' <<<\"\$OUT\" && ! grep -q '設定檔印的字' <<<\"\$OUT\" && [ ! -s '$T/ssh.log' ]"
 
+# 22. 換回時 repo 的內容一起退（DEV-190）：家直接讀 repo 裡的 packages/official 與看板檔，只換 bin/ 會變成舊程式配新內容。
+#     換版前把上一版的 commit 記在 bin.prev/.commit；換回後 main 退到那個 commit（reset --keep），退不動算換不回去（結束碼 3）。
+# head22 <repo>：在哪個分支、停在哪個 commit；content22 <repo>：給家讀的內容是哪一版；OLDC：上一版的 commit
+head22() { printf '%s %s' "$(git -C "$1" rev-parse --abbrev-ref HEAD)" "$(git -C "$1" rev-parse HEAD)"; }
+content22() { cat "$1/packages/official/habits/package.toml"; }
+newofficial() { # 出一個改到 packages/official 的新版
+  (cd "$T/dev" && mkdir -p packages/official/habits && echo "$1" >packages/official/habits/package.toml && git add -A && git commit -q -m "official $1" && git push -q origin HEAD:main)
+  NEWV="$("$T/dev/scripts/version.sh")"
+}
+env22() { # 被部署的那份停在有 packages/official 舊內容的版本，origin 上有新的
+  newenv; newofficial old
+  git -C "$T/repo" pull -q --ff-only origin main
+  OLDV="$NEWV"; OLDC="$(git -C "$T/repo" rev-parse HEAD)"
+  echo "built:$OLDV" >"$T/repo/bin/evergenie"; echo "$OLDV" >"$T/repo/bin/.deployed-version"; echo "$OLDV" >"$T/running"
+  newofficial new
+}
+
+env22; echo doctor >"$T/mode"; echo "$NEWV" >"$T/bad-version"
+deploy mini
+check "22a 自動換回：repo 在 main、退回上一版的 commit、給家讀的內容是舊的、結束碼 1、說內容退了" "[ $RC = 1 ] && [ \"\$(head22 '$T/repo')\" = 'main $OLDC' ] && [ \"\$(content22 '$T/repo')\" = old ] && [ \"\$(binv)\" = 'built:$OLDV' ] && grep -q '已把 repo 的內容退回' <<<\"\$OUT\" && [ -z \"\$(git -C '$T/repo' status --porcelain)\" ]"
+check "22a2 內容退完才重開服務" "[ \"\$(grep -n '已把 repo 的內容退回' <<<\"\$OUT\" | cut -d: -f1)\" -lt \"\$(grep -n '舊版已重開' <<<\"\$OUT\" | cut -d: -f1)\" ]"
+rm -f "$T/mode"; newofficial fixed
+deploy mini
+check "22b 退完下一次：照樣快轉到最新、部署完成、上一版記的是那個 commit" "[ $RC = 0 ] && [ \"\$(content22 '$T/repo')\" = fixed ] && [ \"\$(cat '$T/repo/bin.prev/.commit')\" = '$OLDC' ]"
+deploy --rollback mini
+check "22c 手動換回：內容一起退、結束碼 0、說清楚" "[ $RC = 0 ] && [ \"\$(head22 '$T/repo')\" = 'main $OLDC' ] && [ \"\$(content22 '$T/repo')\" = old ] && grep -q 'repo 的內容也退回那個 commit' <<<\"\$OUT\" && [ ! -e '$T/repo/bin/.commit' ]"
+
+env22; echo build >"$T/mode"; echo "$NEWV" >"$T/bad-version"
+deploy mini
+check "22d 編譯失敗：內容退回、沒重開、結束碼 1" "[ $RC = 1 ] && [ \"\$(head22 '$T/repo')\" = 'main $OLDC' ] && [ \"\$(content22 '$T/repo')\" = old ] && [ \"\$(restarts)\" = 0 ]"
+
+# 有人改了那份 repo 裡要退的檔：不蓋掉，算換不回去；執行檔與服務照樣換回舊的
+env22; deploy mini
+echo hand-edit >>"$T/repo/packages/official/habits/package.toml"; H22="$(head22 "$T/repo")"
+deploy --rollback mini
+check "22e 有沒提交的改動擋著：結束碼 3、說換不回去、改動還在、HEAD 沒動、執行檔換回並重開" "[ $RC = 3 ] && grep -q '換不回去' <<<\"\$OUT\" && grep -q 'hand-edit' '$T/repo/packages/official/habits/package.toml' && [ \"\$(head22 '$T/repo')\" = '$H22' ] && [ \"\$(cat '$T/running')\" = '$OLDV' ] && [ \"\$(cat '$T/repo/bin/.commit')\" = '$OLDC' ] && ! grep -q '✓ mini 已換回' <<<\"\$OUT\""
+env22; deploy mini
+echo note >>"$T/repo/feature.txt"
+deploy --rollback mini
+check "22f 沒提交的改動跟要退的檔無關：照退，改動留著" "[ $RC = 0 ] && [ \"\$(content22 '$T/repo')\" = old ] && grep -q note '$T/repo/feature.txt'"
+env22; deploy mini
+(cd "$T/repo" && echo mine >mine.txt && git add mine.txt && git commit -q -m mine)
+deploy --rollback mini
+check "22g main 上有 origin 沒有的 commit：不丟掉、結束碼 3" "[ $RC = 3 ] && grep -q 'origin 沒有的 commit' <<<\"\$OUT\" && [ -e '$T/repo/mine.txt' ]"
+
+# 舊的部署工具留下的 bin.prev/ 沒有記 commit：照舊只換執行檔，並說清楚內容還在新版
+env22; deploy mini; rm -f "$T/repo/bin.prev/.commit"; H22="$(head22 "$T/repo")"
+deploy --rollback mini
+check "22h 上一版沒記 commit：照舊只換執行檔、結束碼 0、說內容還在新的" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$OLDV' ] && [ \"\$(head22 '$T/repo')\" = '$H22' ] && grep -q 'repo 的內容還在新的 commit' <<<\"\$OUT\""
+newofficial third; deploy mini
+check "22i 上次只換回執行檔、repo 的 HEAD 比它新：下一次記的是執行檔那一版的 commit" "[ $RC = 0 ] && [ \"\$(cat '$T/repo/bin.prev/.commit')\" = '$OLDC' ]"
+
+# 開發家（工坊、mini 開發家）用同一套
+env22; newws; echo doctor >"$T/mode"; echo "$NEWV" >"$T/bad-version"
+deploy workshop
+check "22j 工坊自動換回：內容一起退" "[ $RC = 1 ] && [ \"\$(head22 '$T/wsrepo')\" = 'main $OLDC' ] && [ \"\$(content22 '$T/wsrepo')\" = old ]"
+env22; newws; deploy workshop; deploy --rollback workshop
+check "22k 工坊手動換回：內容一起退、結束碼 0" "[ $RC = 0 ] && [ \"\$(head22 '$T/wsrepo')\" = 'main $OLDC' ] && [ \"\$(content22 '$T/wsrepo')\" = old ]"
+env22; newdev; echo doctor-dev >"$T/mode"; echo "$NEWV" >"$T/bad-version"
+deploy mini
+check "22l mini 開發家沒過：只退開發家的內容，正式家留在新版" "[ $RC = 1 ] && [ \"\$(content22 '$T/devrepo')\" = old ] && [ \"\$(content22 '$T/repo')\" = new ]"
+
 echo
 echo "通過 ${pass}，失敗 $fail"
 [ "$fail" = 0 ]

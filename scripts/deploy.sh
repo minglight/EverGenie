@@ -13,7 +13,7 @@
 #
 # 做的事（每台）：遠端 repo `git fetch`＋`merge --ff-only origin/main` → 舊 `bin/` 留成 `bin.prev/` → `make build`
 #   → `evergenie service restart` → 檢查（doctor 核心版本＝這次的 `scripts/version.sh`、沒有紅字；看板首頁 200 且 bundle 跟 dist 一致；
-#   `packages list` 有套件、沒有載入失敗的）。任何一步沒過：把 `bin.prev/` 換回 `bin/`、重開服務、印白話原因、結束碼 1。
+#   `packages list` 有套件、沒有載入失敗的）。任何一步沒過：把 `bin.prev/` 換回 `bin/`、repo 的內容退回那一版的 commit、重開服務、印白話原因、結束碼 1。
 # --dry-run 只印會做什麼，不 ssh、不執行任何東西。已經是最新版（上次成功部署的版本＝這次的）就不重做，免得把 bin.prev/ 蓋成同一版；--force 照做。
 #
 # 一台跑多個家（GOAL-2 W2：日常＋工坊）：那台的 `~/.evergenie-homes` 一行一個家的資料夾（`#` 之後是註解、空行略過、可以 `~/` 開頭）。
@@ -360,6 +360,43 @@ EOF
 # 把 bin.prev/ 換回 bin/（壞的那份留在 bin.failed/）；沒有 bin.prev/ 就失敗。
 SWAP='[ -d bin.prev ] || { echo "沒有 bin.prev/，換不回去"; exit 1; }; rm -rf bin.failed; { [ ! -d bin ] || mv bin bin.failed; } && mv bin.prev bin && echo "已把 bin.prev/ 換回 bin/（壞的那份留在 bin.failed/）"'
 
+# content_cmd：在那台把 repo 的內容退回 $c 那個 commit。家直接讀 repo 裡的 packages/official 與看板檔，只換 bin/ 的話舊程式會配到新內容。
+# 只在 main 上退、只退 origin 也有的 commit（別人直接 commit 的不丟），`reset --keep` 不蓋沒提交的改動；退不動就說原因、結束碼 1。
+content_cmd() {
+  cat <<'EOS'
+h="$(git rev-parse HEAD)" || exit 1
+b="$(git rev-parse --abbrev-ref HEAD)"
+if [ "$h" = "$c" ]; then echo "repo 的內容本來就在 $(git rev-parse --short HEAD)"
+elif [ "$b" != main ]; then echo "repo 在 ${b}，不是 main：沒有退 repo 的內容"; exit 1
+elif ! git merge-base --is-ancestor "$c" HEAD 2>/dev/null; then echo "上一版的 commit（${c}）不在現在的 main 裡：沒有退 repo 的內容"; exit 1
+elif ! git merge-base --is-ancestor HEAD origin/main; then echo "repo 的 main 上有 origin 沒有的 commit：沒有退 repo 的內容"; exit 1
+elif git reset -q --keep "$c"; then echo "已把 repo 的內容退回 $(git rev-parse --short HEAD)"
+else echo "repo 裡有沒提交的改動擋著（git status）：沒有退 repo 的內容"; exit 1
+fi
+EOS
+}
+# content_back：SWAP 之後，把 repo 的內容退到 bin/ 那一版的 commit（換版時記在 bin.prev/.commit，換回後在 bin/.commit）。
+# 舊的部署工具留下的 bin.prev/ 沒有記：照舊只換執行檔，CONTENT_KEPT=1 讓後面說清楚。退不動回 1。
+CONTENT_KEPT=0
+content_back() {
+  local out rc
+  CONTENT_KEPT=0
+  out="$(rxo "把 repo 的內容退到上一版的 commit（bin/.commit）" 'c="$(cat bin/.commit 2>/dev/null)"
+[ -n "$c" ] || { echo "上一版沒有記是哪個 commit（舊的部署工具留的）：只換回執行檔，repo 裡的內容（官方套件、看板檔）還在新版"; exit 0; }
+'"$(content_cmd)"'
+rm -f bin/.commit' 2>&1)"; rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/  /'
+  case "$out" in *只換回執行檔*) CONTENT_KEPT=1 ;; esac
+  return $rc
+}
+# content_undo：已經快轉、還沒換 bin/ 就停下來的，把 repo 的內容退回原本的 commit。
+content_undo() {
+  [ -n "$OLD_COMMIT" ] || return 0
+  rx "把 repo 的內容退回原本的 commit" "c=$OLD_COMMIT; $(content_cmd)" && return 0
+  say "✗ repo 的內容退不回去，跟跑著的程式不是同一版：請人工處理（git status；原本的 commit 是 ${OLD_COMMIT}）。"
+  SWAP_FAILED=1
+}
+
 fail_msg() { LAST_FAIL="$1"; say ""; say "✗ $MACHINE 部署沒過：$1"; }
 
 # ---- 守住別人的服務（D-53）---------------------------------------------------------------------------
@@ -591,6 +628,11 @@ swap_back() {
     SWAP_FAILED=1
     return 1
   fi
+  if ! content_back; then
+    # 執行檔已經是舊的：照樣重開（沒過的新版更糟），但要人來看
+    say "✗ 換不回去：執行檔已換回，repo 的內容（官方套件、看板檔）還在新版。請人工處理：到 $MACHINE 的 repo 看 git status，收好之後 git reset --keep 到上一版的 commit（記在 bin/.commit），再 evergenie service restart。"
+    SWAP_FAILED=1
+  fi
   if [ "$restart" = yes ]; then
     if restart_all; then
       local h
@@ -605,7 +647,7 @@ swap_back() {
       return 1
     fi
   fi
-  say "  原因查清楚再部署；main 不用 revert。壞掉的那份編譯結果留在 bin.failed/。"
+  say "  原因查清楚再部署。壞掉的那份編譯結果留在 bin.failed/。"
 }
 
 # ---- 一台的部署 -------------------------------------------------------------------------------------
@@ -624,7 +666,7 @@ deploy_one() {
   fi
   # mini 開發家要換成同一個 commit（mini_and_dev）
   DEPLOYED_COMMIT="$(rxo "這次要部署的 commit（完整）" 'git rev-parse HEAD' 2>/dev/null)"
-  new="$(rxo "這次要部署的版本（make build 用同一支 scripts/version.sh 當版本）" 'scripts/version.sh')" || { fail_msg "讀不到版本"; return 1; }
+  new="$(rxo "這次要部署的版本（make build 用同一支 scripts/version.sh 當版本）" 'scripts/version.sh')" || { fail_msg "讀不到版本；沒動 bin/"; content_undo; return 1; }
   deployed="$(rxo "上次成功部署的版本" 'cat bin/.deployed-version 2>/dev/null || true')"
   if [ "$DRY" = 0 ] && [ "$FORCE" = 0 ] && [ -n "$new" ] && [ "$new" = "$deployed" ]; then
     say "已經是最新版（${new}）：不重做，bin.prev/ 保持是上一版。要照做請加 --force。"
@@ -640,8 +682,11 @@ deploy_one() {
 build_restart_check() {
   local new="$1" deployed="$2" stamp="$3" keep='rm -rf bin.prev && cp -R bin bin.prev'
   [ "$stamp" = stamp ] || keep="$keep && rm -f bin.prev/.deployed-version"
+  # 上一版是哪個 commit：換回時 repo 的內容要一起退。照 bin/ 自己的版本查（上次如果只換回執行檔，repo 的 HEAD 會比它新），查不到用快轉前的 HEAD。
+  keep="$keep && { c=\"\$(git rev-parse -q --verify $(shq "$(version_ref "$deployed")^{commit}") 2>/dev/null)\" && git merge-base --is-ancestor \"\$c\" HEAD || c=$OLD_COMMIT; printf '%s\\n' \"\$c\" >bin.prev/.commit; }"
   if ! rx "舊 bin/ 留成 bin.prev/（退路）" 'if [ -d bin ]; then '"$keep"' && echo "已留下 bin.prev/"; else echo "還沒有 bin/（第一次部署）：沒有可留的舊版"; fi'; then
     fail_msg "留不下 bin.prev/；沒動 bin/"
+    content_undo
     return 1
   fi
   if ! rx "編譯" 'make build'; then
@@ -795,7 +840,7 @@ else echo "${n}的 repo 的 main 上有 origin 沒有的 commit（有人直接�
     fail_msg "git fetch／merge --ff-only 失敗（${DEV_NAME}的 repo 的 main 跟 origin 分岔了，或連不上 origin）；沒動 bin/"
     return 1
   fi
-  new="$(rxo "這次的版本" 'scripts/version.sh')" || { dev_stop "讀不到這次的版本（scripts/version.sh）；repo 已經快轉、沒動 bin/" "讀不到這次的版本" "$running"; return 1; }
+  new="$(rxo "這次的版本" 'scripts/version.sh')" || { dev_stop "讀不到這次的版本（scripts/version.sh）；沒動 bin/" "讀不到這次的版本" "$running"; content_undo; return 1; }
   if [ "$DRY" = 0 ] && [ "$FORCE" = 0 ] && [ -n "$new" ] && [ "$new" = "$running" ]; then
     say "${DEV_NAME}已經跑著這一版（${new}）：不重開。要照做請加 --force。"
     return 0
@@ -833,6 +878,10 @@ rollback_one() {
     fi
   done
   if ! rx "換回上一版" "$SWAP"; then fail_msg "換回失敗"; SWAP_FAILED=1; return 1; fi
+  if ! content_back; then
+    fail_msg "換不回去：執行檔已換回，repo 的內容（官方套件、看板檔）還在新版（上面寫了原因）；收好之後 git reset --keep 到上一版的 commit（記在 bin/.commit）"
+    SWAP_FAILED=1
+  fi
   if ! restart_all; then fail_msg "bin/ 已換回，但重開服務失敗"; SWAP_FAILED=1; return 1; fi
   if [ "$DRY" = 1 ]; then
     say "  [dry-run] 檢查：看板首頁、evergenie doctor（核心版本對照 bin/.deployed-version）、packages list"
@@ -840,12 +889,18 @@ rollback_one() {
   fi
   want="$(rxo "換回後該有的版本" 'cat bin/.deployed-version 2>/dev/null || true')"
   if ! check_all "$want"; then
+    [ "$CONTENT_KEPT" = 0 ] || say "  （上一版沒有記 commit、repo 的內容還在新版：看板檔對不上可能只是這個原因）"
     fail_msg "換回上一版之後檢查也沒過（上面標 FAIL 的），要人處理"
     SWAP_FAILED=1
     return 1
   fi
   say ""
-  say "✓ $MACHINE 已換回上一版${want:+（${want}）}。repo 還在新的 commit：下次 scripts/deploy.sh $(target_word) 會重新編新的。"
+  [ "$SWAP_FAILED" = 0 ] || return 1
+  if [ "$CONTENT_KEPT" = 1 ]; then
+    say "✓ $MACHINE 已換回上一版${want:+（${want}）}，但 repo 的內容還在新的 commit（官方套件、看板檔是新版的）。下次 scripts/deploy.sh $(target_word) 會重新編新的。"
+  else
+    say "✓ $MACHINE 已換回上一版${want:+（${want}）}，repo 的內容也退回那個 commit。下次 scripts/deploy.sh $(target_word) 會快轉回 origin/main、重新編新的。"
+  fi
 }
 
 # ---- dry-run 說清楚會部署什麼（ADM-35）：只讀本機的 git 與檔案，不 ssh、不連網路、不 fetch ---------------------
