@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 // askRecord 是這個 session 一題權限確認的整段內容（ECL-74）：看板只拿得到前 200 字（Summary），代答前要靠整段才認得出
@@ -72,7 +73,7 @@ func (a askRecord) is(summary string) bool {
 
 // askOnScreen：畫面上的確認框是不是看板那一題（summary）。clipped＝框比畫面高、指令開頭捲掉，只對得到後半段。
 // 記得的不只一題的摘要（前 200 字）跟看板那一題相同：看板上分不出是哪一題，一律不算。
-//   - 開頭捲掉：記得的裡面剛好只有一題的結尾跟畫面一樣，而且它就是看板這一題。
+//   - 開頭捲掉：記得的裡面剛好只有一題的結尾跟畫面一樣，而且它就是看板這一題（看得到的太少時，要整段都看得到）。
 //   - 開頭看得到：摘要的開頭在框裡（summaryOnScreen），而且整段都在框裡的那些題，最長的是看板這一題
 //     （看板是「git push」、畫面是「git push --force」時，兩題都「在框裡」，畫面上的是長的那題）。
 func askOnScreen(body, summary string, asks []askRecord) (ok, clipped bool) {
@@ -94,7 +95,7 @@ func askOnScreen(body, summary string, asks []askRecord) (ok, clipped bool) {
 		}
 		if clipped && strings.HasSuffix(text, seen) {
 			matched++
-			tail = tail || same
+			tail = tail || same && seen != "" && (utf8.RuneCountInString(seen) >= clippedMin || text == seen)
 		}
 		if !strings.Contains(shown, text) {
 			continue

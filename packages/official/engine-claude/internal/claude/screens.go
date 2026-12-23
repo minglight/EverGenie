@@ -220,28 +220,27 @@ func withoutBars(body string) string {
 	return strings.Join(lines, "\n")
 }
 
-// clippedMin：指令開頭被捲掉時，畫面上至少要看得到這麼多字（去空白後）才拿來認是哪一題。
+// clippedMin：指令開頭被捲掉時，畫面上至少要看得到這麼多字（去空白後）才拿來認是哪一題；不到的話要是整段指令才算。
 const clippedMin = 64
 
 // moreLines：確認框比畫面高時平台寫的「↑ 12 more lines」。
 var moreLines = regexp.MustCompile(`(?i)^\s*↑\s*\d+ more lines?\s*$`)
 
-// clippedCommand：確認框比畫面高、指令開頭被捲掉（permission-dialog-long-356.txt）時，回畫面上看得到的那一段指令
-// （plainText）。指令上下各有一條「╌」：開頭被捲掉時只剩下面那條；兩條都在、或框的上緣（─）還看得到，就不是被捲掉。
-func clippedCommand(body string) (string, bool) {
+// clippedCommand：確認框比畫面高（permission-dialog-long-356.txt）時，回畫面上看得到的那一段指令（plainText）。
+// 指令上下各有一條「╌」：開頭被捲掉時只剩下面那條；連下面那條都捲掉就什麼都看不到，回空字串。
+func clippedCommand(body string) (seen string, clipped bool) {
 	lines := strings.Split(body, "\n")
-	bottom, dashes := -1, 0
+	bottom, dashes := 0, 0
 	for i, l := range lines {
 		if isDashLine(l) {
 			bottom = i
 			dashes++
 		}
 	}
-	if dashes != 1 || isRuleLine(lines[0]) || !slices.ContainsFunc(lines, moreLines.MatchString) {
+	if dashes > 1 || !slices.ContainsFunc(lines, moreLines.MatchString) {
 		return "", false
 	}
-	seen := plainText(withoutBars(strings.Join(lines[:bottom], "\n")))
-	return seen, utf8.RuneCountInString(seen) >= clippedMin
+	return plainText(withoutBars(strings.Join(lines[:bottom], "\n"))), true
 }
 
 // isDashLine：整行都是「╌」（確認框裡指令上下的虛線）。

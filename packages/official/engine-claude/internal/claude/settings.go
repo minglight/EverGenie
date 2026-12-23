@@ -23,7 +23,7 @@ const (
 	approvalHookTimeout = 12*60*60 + 10
 )
 
-// hookEvents 是會呼叫狀態回報的 11 種事件（ECL-2；PostToolUseFailure 只清權限確認的紀錄，ECL-74；StopFailure 認額度用完與其他錯誤，ECL-38、ECL-41；PreCompact 報整理對話，ECL-43）。
+// hookEvents 是掛上 hook 的 11 種事件（ECL-2；PostToolUseFailure 不回報，只清權限確認的紀錄，ECL-74；StopFailure 認額度用完與其他錯誤，ECL-38、ECL-41；PreCompact 報整理對話，ECL-43）。
 var hookEvents = []string{
 	"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
 	"Stop", "StopFailure", "SessionEnd", "Notification", "PermissionRequest", "PreCompact",

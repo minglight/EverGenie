@@ -216,7 +216,6 @@ func TestAnswerApprovalRefusesClippedDialogThatDiffers(t *testing.T) {
 		"看板那題對不上、別題對得上": {asked: []string{"ls", command}, screen: screen},
 		"沒記到整段":         {asked: []string{command}, screen: screen, forget: true},
 		"沒說有捲掉的行":       {asked: []string{command}, screen: strings.Replace(screen, " more lines", "", 1)},
-		"指令上面那條虛線還在":    {asked: []string{command}, screen: dash + "\n" + screen},
 		"框的上緣還在":        {asked: []string{command}, screen: strings.Repeat("─", 40) + "\n" + screen},
 		"看得到的太少":        {asked: []string{command}, screen: " │ sort $L/exp.txt\n" + dash + "\n" + tail},
 	} {
@@ -233,6 +232,36 @@ func TestAnswerApprovalRefusesClippedDialogThatDiffers(t *testing.T) {
 		r, err := v.e.AnswerApproval(context.Background(), &sdk.EngineAnswerApprovalRequest{Session: "code", Pending: p, Decision: &sdk.Decision{Allow: true}})
 		if err != nil || r.Answered || r.Reason != sdk.AnswerUnsupported || len(keysOf(v)) != 0 {
 			t.Errorf("%s：不能按：%+v %v %v", name, r, err, keysOf(v))
+		}
+	}
+}
+
+// 說明很長、指令只看得到最後一小截（或全捲掉）：看得到的就是看板那題的整段才按，剛好跟看板那題一樣的字不算。
+func TestAnswerApprovalClippedWithLittleCommandVisible(t *testing.T) {
+	dash, more := strings.Repeat("╌", 40), "\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n ↑ 9 more lines\n esc to cancel\n"
+	long := "npm ci && " + strings.Repeat("echo step && ", 20) + "\ngit push --force origin main"
+	for name, c := range map[string]struct {
+		asked  []string
+		screen string
+		want   bool
+	}{
+		"整段都看得到":         {[]string{"git push"}, " │ git push\n" + dash + "\n │ 說明" + more, true},
+		"畫面是別題的最後一行":     {[]string{"git push", long}, " │ git push --force origin main\n" + dash + "\n │ 說明" + more, false},
+		"看板那題只看得到最後一行":   {[]string{long}, " │ git push --force origin main\n" + dash + "\n │ 說明" + more, false},
+		"指令全捲掉、說明裡有一樣的字": {[]string{"git status", long}, " │ 先跑 git status 看看\n │ 說明" + more, false},
+		"指令全捲掉、只有這一題":    {[]string{"git status"}, " │ 先跑 git status 看看\n │ 說明" + more, false},
+	} {
+		v := newEngEnv(t)
+		v.tmux.setAlive("code", true)
+		v.tmux.setScreen("code", c.screen)
+		v.tmux.onKey = func(string, string) (string, bool) { return readScreen(t, "remote-control-active.txt"), true }
+		p := longAsk(t, v, c.asked[0])
+		for _, other := range c.asked[1:] {
+			longAsk(t, v, other)
+		}
+		r, err := v.e.AnswerApproval(context.Background(), &sdk.EngineAnswerApprovalRequest{Session: "code", Pending: p, Decision: &sdk.Decision{Allow: true}})
+		if err != nil || r.Answered != c.want {
+			t.Errorf("%s：answered 要 %v：%+v %v", name, c.want, r, err)
 		}
 	}
 }
@@ -323,12 +352,11 @@ func TestAskRecordsAreRemovedWhenSettled(t *testing.T) {
 		"動作做完":          {"PostToolUse", `{` + input + `}`, 0},
 		"subagent 動作做完": {"PostToolUse", `{"agent_id":"a1",` + input + `}`, 0},
 		"動作失敗":          {"PostToolUseFailure", `{` + input + `}`, 0},
-		"這一輪結束":         {"Stop", `{}`, 0},
-		"這一輪結束、背景還在做":   {"Stop", `{"background_tasks":[{"id":"b1","status":"running"}]}`, 1},
-		"別的動作做完":        {"PostToolUse", `{"tool_name":"Bash","tool_input":{"command":"ls"}}`, 1},
-		"對話重開":          {"SessionStart", `{"source":"startup"}`, 0},
-		"壓縮":            {"SessionStart", `{"source":"compact"}`, 1},
-		"對話結束":          {"SessionEnd", `{"reason":"other"}`, 0},
+		"這一輪結束（背景可能還有確認框）": {"Stop", `{}`, 1},
+		"別的動作做完":           {"PostToolUse", `{"tool_name":"Bash","tool_input":{"command":"ls"}}`, 1},
+		"對話重開":             {"SessionStart", `{"source":"startup"}`, 0},
+		"壓縮":               {"SessionStart", `{"source":"compact"}`, 1},
+		"對話結束":             {"SessionEnd", `{"reason":"other"}`, 0},
 	} {
 		h := newHookEnv(t)
 		h.run("PermissionRequest", []byte(`{`+input+`}`))
