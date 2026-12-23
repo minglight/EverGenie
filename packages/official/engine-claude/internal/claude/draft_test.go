@@ -86,6 +86,20 @@ func TestDraftFromScreen(t *testing.T) {
 	}
 }
 
+// measuredWidth：真的 tmux（-u）裡游標走了幾格（2026-12-23 用 ESC[6n 量的）。
+var measuredWidth = map[string]int{
+	"✅": 2, "❌": 2, "⭐": 2, "⚡": 2, "⚠️": 2, "❤️": 2, "👨‍💻": 2, "👍🏽": 2, "🌙": 2, "🇹🇼": 2, "1️⃣": 2, "한": 2,
+	"ｱ": 1, "…": 1, "·": 1, "⏺": 1, "①": 1, "→": 1, "✔": 1, "e\u0301": 1,
+}
+
+func TestBarCellsMatchTerminal(t *testing.T) {
+	for g, want := range measuredWidth {
+		if got := barCells(g + "│")[0].col; got != want {
+			t.Errorf("%s：終端機 %d 格，算成 %d", g, want, got)
+		}
+	}
+}
+
 // sideBySide 把左邊的對話與右邊的窗格併成一個畫面（分割線在第 60 格），下面接整行寬的輸入框。
 func sideBySide(left, right []string) string {
 	var b strings.Builder
@@ -98,9 +112,14 @@ func sideBySide(left, right []string) string {
 			r = right[i]
 		}
 		w := 0
-		for _, c := range l {
+		plain := l
+		for g, n := range measuredWidth {
+			w += n * strings.Count(plain, g)
+			plain = strings.ReplaceAll(plain, g, "")
+		}
+		for _, c := range plain {
 			w++
-			if isWide(c) {
+			if c >= 0x2E80 { // 其他用到的都是中文與全形標點
 				w++
 			}
 		}
@@ -121,6 +140,8 @@ func TestDraftFromScreenIgnoresSidePane(t *testing.T) {
 		{"話折兩行", []string{"❯ 問", "", "⏺ 第三塊也回來了。這塊有幾條很重，我先親自核", "  最關鍵的幾處。", "", "  Ran 1 shell command", "", "✢ Misting… (3m 0s)"}, "第三塊也回來了。這塊有幾條很重，我先親自核最關鍵的幾處。"},
 		{"最後一行是 agent 做完的通知", []string{"❯ 問", "", "⏺ 我先核幾處。", "", "⏺ Agent \"Verify claims\" finished · 6m 43s", "", "✢ Misting… (3m 0s)"}, "我先核幾處。"},
 		{"只有通知", []string{"❯ 問", "", "⏺ Agent \"Verify claims\" finished · 6m 43s", "", "✢ Misting… (3m 0s)"}, ""},
+		{"五項 ✅ 清單", []string{"❯ 問", "", "⏺ 好了：", "  - ✅ 一", "  - ✅ 二", "  - ⚠️ 三", "  - ✅ 四", "  - ❌ 五", "  ✅ ✅ ✅ 都好", "✢ Misting… (3m 0s)"}, "好了：\n- ✅ 一\n- ✅ 二\n- ⚠️ 三\n- ✅ 四\n- ❌ 五 ✅ ✅ ✅ 都好"},
+		{"一行有寬度算不準的字", []string{"❯ 問", "", "⏺ 好了 \U0001F0CF\U0001F0CF\U0001F0CF 完成。", "✢ Misting… (3m 0s)"}, "好了 \U0001F0CF\U0001F0CF\U0001F0CF 完成。"},
 		{"左邊的話裡也有直線", []string{"❯ 問", "", "⏺ 用 a │ b 分開。", "✢ Misting… (3m 0s)"}, "用 a │ b 分開。"},
 	} {
 		if got := draftFromScreen(sideBySide(c.left, right)); got != c.want {
@@ -138,6 +159,49 @@ func TestDraftFromScreenKeepsWideTable(t *testing.T) {
 	got := draftFromScreen("❯ 問\n⏺ 表格：\n" + strings.Join(rows, "\n") + "\n✽ Ideating…\n────\n❯ \n────\n")
 	if strings.Count(got, "說明在右邊") != 9 {
 		t.Fatalf("表格要完整：%q", got)
+	}
+}
+
+// 整行寬的提示那一行沒有「│」，其他行照切；轉圈那行沒有就不是左右分割，整個不切。
+func TestWithoutSidePaneGuards(t *testing.T) {
+	left := strings.Repeat("字", 15) // 30 格
+	split := func() []string {
+		var ls []string
+		for range 19 {
+			ls = append(ls, left+"│右邊")
+		}
+		return append(ls, "✢ Misting… (3s)"+strings.Repeat(" ", 15)+"│右邊")
+	}
+	cut := func(ls []string) int { return strings.Count(strings.Join(withoutSidePane(ls), "\n"), "右邊") }
+	if n := cut(split()); n != 0 {
+		t.Fatalf("要全部切掉，還剩 %d", n)
+	}
+	ls := split()
+	ls[3] = "整行寬的提示"
+	if got := withoutSidePane(ls); cut(ls) != 0 || got[3] != "整行寬的提示" {
+		t.Fatalf("少一行直線還是要切：%q", got)
+	}
+	ls = split()
+	ls[19] = "✢ Misting… (3s)"
+	if n := cut(ls); n != 19 {
+		t.Fatalf("轉圈那行沒有直線（大表格）不能切：%d", n)
+	}
+	ls = split()
+	for i := range 3 {
+		ls[i] = "沒有直線"
+	}
+	if n := cut(ls); n != 17 {
+		t.Fatalf("對上的不到九成不能切：%d", n)
+	}
+	if n := cut(split()[13:]); n != 7 {
+		t.Fatalf("太少行不能切：%d", n)
+	}
+	narrow := split()
+	for i := range narrow {
+		narrow[i] = "Misting…  │右邊"
+	}
+	if n := cut(narrow); n != 20 {
+		t.Fatalf("直線太靠左不能切：%d", n)
 	}
 }
 

@@ -122,19 +122,17 @@ const (
 )
 
 // withoutSidePane 只留左半邊的對話：右邊的窗格跟對話擠在同一行，不切掉的話檔案內容會被當成她說的話
-// （作者 2026-12-23：泡泡裡跳出角色卡的字）。分割線從上到下每一行都有「│」、而且在同一格；
-// 對話裡的表格有「├──┼」那種橫線與沒有直線的行，不會每一行都有。lines 是輸入框以上的整個畫面。
+// （作者 2026-12-23：泡泡裡跳出角色卡的字）。九成以上的行在同一格有「│」、轉圈那行也有，才算左右分割：
+// 沒分割時轉圈那行不會有「│」，所以對話裡的表格、程式碼不會被切。lines 是輸入框以上的整個畫面。
 func withoutSidePane(lines []string) []string {
 	if len(lines) < sidePaneMinLines {
 		return lines
 	}
+	bars := make([][]barCell, len(lines))
 	count := map[int]int{}
-	for _, l := range lines {
-		bars := barCells(l)
-		if len(bars) == 0 {
-			return lines
-		}
-		for _, b := range bars {
+	for i, l := range lines {
+		bars[i] = barCells(l)
+		for _, b := range bars[i] {
 			count[b.col]++
 		}
 	}
@@ -144,19 +142,20 @@ func withoutSidePane(lines []string) []string {
 			col = c
 		}
 	}
-	// 少數字的寬度跟終端機算的可能差一兩格，所以九成對上就算，其他行切在最近的那條。
 	if col < 0 || count[col]*10 < len(lines)*9 {
 		return lines
 	}
 	out := make([]string, len(lines))
 	for i, l := range lines {
+		// 少數字的寬度可能跟終端機算的不同：切在離分割線最近的那條。整行沒有「│」的（整行寬的提示）照留。
 		best := -1
-		for _, b := range barCells(l) {
-			if d := abs(b.col - col); d <= 2 && (best < 0 || d < abs(best-col)) {
-				best, out[i] = b.col, l[:b.at]
+		out[i] = l
+		for _, b := range bars[i] {
+			if d := abs(b.col - col); best < 0 || d < best {
+				best, out[i] = d, l[:b.at]
 			}
 		}
-		if best < 0 {
+		if best != 0 && draftSpinner.MatchString(l) {
 			return lines
 		}
 	}
@@ -167,21 +166,53 @@ type barCell struct{ col, at int } // 在畫面上第幾格、在字串裡第幾
 
 func barCells(l string) []barCell {
 	var out []barCell
-	col := 0
+	col, prev, joined := 0, 0, false // prev：前一個字佔幾格；joined：前面是 ZWJ，這個字併進前一個
 	for i, r := range l {
 		if r == '│' {
 			out = append(out, barCell{col, i})
 		}
+		w := cellWidth(r)
 		switch {
-		case unicode.Is(unicode.Mn, r) || r == 0x200D || r == 0xFE0F:
-		case isWide(r) || unicode.Is(unicode.Hangul, r) || r >= 0x1F300 && r <= 0x1FAFF:
-			col += 2
-		default:
-			col++
+		case r == 0xFE0F: // 前一個字改用彩色圖示畫，佔兩格
+			if prev == 1 {
+				col, prev = col+1, 2
+			}
+			continue
+		case r == 0x200D:
+			joined = true
+			continue
+		case joined || w == 0:
+			joined = false
+			continue
 		}
+		col, prev = col+w, w
 	}
 	return out
 }
+
+// cellWidth：這個字在終端機佔幾格（對過 tmux）。
+func cellWidth(r rune) int {
+	switch {
+	case unicode.In(r, unicode.Mn, unicode.Me) || r >= 0x1F3FB && r <= 0x1F3FF: // 組合字、膚色
+		return 0
+	case r >= 0xFF61 && r <= 0xFFDC || r >= 0xFFE8 && r <= 0xFFEE: // 半形片假名這類
+		return 1
+	case isWide(r) || unicode.Is(unicode.Hangul, r) || r >= 0x1F300 && r <= 0x1FAFF || unicode.Is(wideSymbols, r):
+		return 2
+	}
+	return 1
+}
+
+// wideSymbols：U+2xxx 裡佔兩格的圖示（✅ ❌ ⭐ ⚡ 這些；Unicode East Asian Width＝W）。
+var wideSymbols = &unicode.RangeTable{R16: []unicode.Range16{
+	{0x231A, 0x231B, 1}, {0x23E9, 0x23EC, 1}, {0x23F0, 0x23F0, 1}, {0x23F3, 0x23F3, 1}, {0x25FD, 0x25FE, 1},
+	{0x2614, 0x2615, 1}, {0x2648, 0x2653, 1}, {0x267F, 0x267F, 1}, {0x2693, 0x2693, 1}, {0x26A1, 0x26A1, 1},
+	{0x26AA, 0x26AB, 1}, {0x26BD, 0x26BE, 1}, {0x26C4, 0x26C5, 1}, {0x26CE, 0x26CE, 1}, {0x26D4, 0x26D4, 1},
+	{0x26EA, 0x26EA, 1}, {0x26F2, 0x26F3, 1}, {0x26F5, 0x26F5, 1}, {0x26FA, 0x26FA, 1}, {0x26FD, 0x26FD, 1},
+	{0x2705, 0x2705, 1}, {0x270A, 0x270B, 1}, {0x2728, 0x2728, 1}, {0x274C, 0x274C, 1}, {0x274E, 0x274E, 1},
+	{0x2753, 0x2755, 1}, {0x2757, 0x2757, 1}, {0x2795, 0x2797, 1}, {0x27B0, 0x27B0, 1}, {0x27BF, 0x27BF, 1},
+	{0x2B1B, 0x2B1C, 1}, {0x2B50, 0x2B50, 1}, {0x2B55, 0x2B55, 1},
+}}
 
 func abs(n int) int { return max(n, -n) }
 
