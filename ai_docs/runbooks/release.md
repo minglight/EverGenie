@@ -53,7 +53,7 @@ scripts/deploy.sh mini
 `scripts/deploy.sh` 替你做（REQ-249）：
 0. （只 mini，D-53）只讀 `launchctl list`（和 `launchctl print`，用來認定時型），記下名稱符合要守的樣式的服務（同一台上不歸部署工具管的家或程式，例另一個家 `family` 的 `com.<產品名>.family`；樣式見下面「部署工具的細節」）和各自的狀態：在跑、定時待命（定時型，沒 PID、結束碼 0）、定時異常（定時型，結束碼不是 0）、停著（常駐型沒 PID）。讀不到、或一個都沒看到（多半是讀錯地方，例如 ssh 看不到登入畫面那邊的服務），就先不部署、什麼都不動；確定那台不用守才用 `EVERGENIE_DEPLOY_MINI_GUARD=`（空字串）跳過。
 1. 遠端 repo `git fetch origin && git merge --ff-only origin/main`（repo 有沒提交的改動、不能快轉就停，不動 `bin/`）。
-2. 舊的 `bin/` 留成 `bin.prev/`（退路），然後 `make build`（版本是 `scripts/version.sh` 印的：最近的 `vX.Y.Z` tag 去掉 `v`，tag 之後多了 N 個 commit 就是 `X.Y.Z-N-g<短碼>`，還沒有 tag 就是短碼，REQ-277；`scripts/go-build-bin.sh` 內容沒變就不覆蓋）。
+2. 舊的 `bin/` 留成 `bin.prev/`（退路；裡面的 `.commit` 記那一版是哪個 commit），然後 `make build`（版本是 `scripts/version.sh` 印的：最近的 `vX.Y.Z` tag 去掉 `v`，tag 之後多了 N 個 commit 就是 `X.Y.Z-N-g<短碼>`，還沒有 tag 就是短碼，REQ-277；`scripts/go-build-bin.sh` 內容沒變就不覆蓋）。
 3. 每個家先用新版在複本上試跑資料整理（`evergenie migrate-home --preview`，DEV-154）：沒過就把 `bin.prev/` 換回、不重開，家裡的資料沒動。過了每個家先備份（`evergenie upgrade --deploy begin`），才 `evergenie service restart`（LaunchAgent；真的整理在 serve 啟動時跑）。檢查沒過要換回時，整理過資料的家先用備份還原（`--deploy undo`，在換回 `bin/` 之前）；檢查過了收尾（`--deploy done`）：備份留著當最新一份、更早的更新前備份收掉（UPD-16）；有整理資料就記一筆升級紀錄、通知主人（不用請他確認，不問他要不要刪備份），`evergenie upgrade --rollback` 會連資料一起退回（`modules/system.md` UPD-9）。上次更新整理過資料、還沒確認時（或查不到有沒有整理過），`scripts/deploy.sh --rollback` 會拒絕（只換程式的話舊版讀不懂新格式），要用 `evergenie upgrade --rollback`。
 4. 檢查，每一項都過才算完成：
    - `evergenie doctor` 沒有紅字，而且「核心版本」＝這次的 `scripts/version.sh`。
@@ -61,10 +61,10 @@ scripts/deploy.sh mini
    - `evergenie packages list` 有套件、官方套件沒有載入失敗的（停用中的套件帶著原因，例如「需要套件 X，但它已停用」，不算；主人自己的、別人分享的套件壞了不算部署失敗，輸出列「注意」並用 `evergenie upgrade --report --only-problems` 交給管電腦的秘書，DEV-154）。
 
    三項一起重試到全部過，最多 `EVERGENIE_DEPLOY_TRIES` 秒（預設 30），印最後一輪：剛重開時舊程式可能還在回看板、新程式還沒起來，只看第一次回應會把好好的新版誤判成壞的、白白換回。
-5. 全過：記下 `bin/.deployed-version`、印「部署完成：舊版 → 新版」。**任何一步沒過**：自動把 `bin.prev/` 換回 `bin/`（壞的留 `bin.failed/`）、重開服務、印白話原因、結束碼 1（換不回去是 3，要人處理）。已經是最新版（版本＝`bin/.deployed-version`）會直接說不用重做，不會蓋掉 `bin.prev/`；要照做加 `--force`。
+5. 全過：記下 `bin/.deployed-version`、印「部署完成：舊版 → 新版」。**任何一步沒過**：自動把 `bin.prev/` 換回 `bin/`（壞的留 `bin.failed/`）、repo 的 `main` 退回那一版的 commit、重開服務、印白話原因、結束碼 1（換不回去是 3，要人處理）。已經是最新版（版本＝`bin/.deployed-version`）會直接說不用重做，不會蓋掉 `bin.prev/`；要照做加 `--force`。
 6. （只 mini，D-53）部署（或自動換回）之後再比一次第 0 步的服務：少了、或本來正常的壞了（常駐型停了、定時型上一次結束碼不是 0；等 10 秒還沒回來），就印一大段 `!!!` 標出來、結束碼 4。工具不碰那些服務，也不因此換回 EverGenie（換回救不了），要人馬上看。**以前部署完手動數一次要守的服務，不用再做**；結束碼 4 或看到 `✗✗` 才要處理。定時型（tick 每分鐘跑一次）跑完沒有 PID 是正常的，不會誤報（DEV-119）。
 
-結束碼：0 成功或已是最新；1 沒過、已換回；2 用法錯；3 沒過而且換不回（要人處理）；4 要守的服務少了（3 比 4 優先；`all` 時 mini 是 4 就不碰 office）。
+結束碼：0 成功或已是最新；1 沒過、已換回；2 用法錯；3 沒過而且換不回，或執行檔換回了、repo 的內容退不回（有沒 commit 的改動擋著；要人處理）；4 要守的服務少了（3 比 4 優先；`all` 時 mini 是 4 就不碰 office）。
 
 mini 開發家跟著這一步換版：見 [homes.md](homes.md)「部署工具怎麼換開發家」。
 
@@ -83,8 +83,8 @@ scripts/deploy.sh --workshop office  # office 是本機，不經 ssh；office �
 - 機器對應：`mini` 經 ssh，`office` 是本機。主機名用環境變數 `EVERGENIE_DEPLOY_MINI_HOST`、`EVERGENIE_DEPLOY_OFFICE_HOST`（`local` 或 ssh 名稱）；這類只屬於自己環境的值（主機名、要守的服務、家的清單）寫在 repo 外的部署設定 `~/.evergenie-release/deploy.env`（有就讀；`EVERGENIE_DEPLOY_ENV` 可以換位置，設成空字串就不讀，指的檔找不到或語法錯結束碼 2；環境變數優先，設定只補沒設的），沒寫時的預設看 `scripts/deploy.sh` 開頭的說明；沒有 mini 的 ssh 名稱時，真的部署 mini 會停下來（結束碼 2，什麼都還沒做），`--dry-run` 照樣印計畫並先說真的部署會停在這裡；兩台 repo 的位置一起改用 `EVERGENIE_DEPLOY_REPO`（測試用；沒設時各用上面的 deploy checkout）；那台的登入殼層沒設 `EVERGENIE_HOME` 時用 `EVERGENIE_DEPLOY_HOME` 帶正式家的位置。
 - `--dry-run`：只印每一步會跑的指令與檢查項目，不 ssh、不執行（`all`、`--rollback`、`workshop` 也可以）；也印出那台的 repo 位置、本機看到的 origin/main（會部署的 commit）與它多久前更新過、office（本機）上次部署的版本到 origin/main 差幾個 commit 並列出最新 15 個（mini 要 ssh 才看得到，只說看不到；ADM-35），手上的部署工具跟 origin/main 不一樣時會說「真的部署時會換」。
 - D-53 的開關：`EVERGENIE_DEPLOY_SELF_UPDATE=0`（不換成 origin/main 的部署工具：測試、或正在改 deploy.sh 本身時）；`EVERGENIE_DEPLOY_MINI_GUARD`／`EVERGENIE_DEPLOY_OFFICE_GUARD`（要守的 launchd 名稱，awk 正規式；空字串＝不守；預設看 `scripts/deploy.sh` 開頭的說明，自己的值寫在部署設定）；`EVERGENIE_DEPLOY_GUARD_TRIES`（部署後等它們回來幾秒，預設 10）；`EVERGENIE_DEPLOY_WORKSHOP_REPO`／`EVERGENIE_DEPLOY_WORKSHOP_HOME`（office 開發家跑的 repo 與家）；`EVERGENIE_DEPLOY_MINI_DEV_*`（mini 開發家的 repo、家、要傳話的秘書，見 `scripts/deploy.sh` 的 `devhome_conf`）。目標 `mini-dev` 只換 mini 開發家（補換與 `--rollback mini-dev`）。
-- 手動換回：`scripts/deploy.sh --rollback mini`（或 office）：`bin.prev/` 換回 `bin/`、重開、再檢查一次（版本對 `bin/.deployed-version`）。repo 還停在新的 commit，下次部署會重新編。只能換回一版。
-- 工具壞了或不能用時，手動做同樣的事（在那台的 repo 裡）：`git fetch origin && git merge --ff-only origin/main` → `rm -rf bin.prev && cp -R bin bin.prev` → `make build` → `evergenie service restart` → 手動查上面三項；沒過就 `mv bin bin.failed && mv bin.prev bin && evergenie service restart`。
+- 手動換回：`scripts/deploy.sh --rollback mini`（或 office）：`bin.prev/` 換回 `bin/`、repo 的 `main` 用 `git reset --keep` 退回那一版的 commit（家直接讀 repo 裡的官方套件，只換執行檔不夠）、重開、再檢查一次（版本對 `bin/.deployed-version`）。沒 commit 的改動不會被蓋掉；擋住了就說換不回去、結束碼 3，收好後照它說的做。下次部署會快轉回 origin/main 重新編。只能換回一版；舊的部署工具留的 `bin.prev/` 沒記 commit，只換得回執行檔，它會說。
+- 工具壞了或不能用時，手動做同樣的事（在那台的 repo 裡）：`git fetch origin && git merge --ff-only origin/main` → `rm -rf bin.prev && cp -R bin bin.prev && git rev-parse ORIG_HEAD > bin.prev/.commit` → `make build` → `evergenie service restart` → 手動查上面三項；沒過就 `mv bin bin.failed && mv bin.prev bin && git reset --keep "$(cat bin/.commit)" && evergenie service restart`。
 - 一台跑多個家（GOAL-2 W2：日常＋工坊）：在那台放 `~/.evergenie-homes`，一行一個家的資料夾（`#` 之後是註解、空行略過、可以 `~/` 開頭）。有這個檔時同一個執行檔只編一次，每個家各自 `EVERGENIE_HOME=<家> evergenie service restart`（服務名稱照那個家的 `[runtime] service_label`）、各自跑上面三項檢查；任何一個家沒過就整台換回、每個家都重開回舊版。`--rollback` 也照這份清單。沒有這個檔＝照舊只有一個家。第二個家要各自設好 `[runtime] board_port`、`service_label`、`tmux_socket`、`cards = false`（不蓋帳號的秘書卡）。見 `ai_docs/schemas/home.md`。清單裡的家共用部署 checkout 的執行檔；**工坊不能放進來**（它跑主資料夾的 `bin/`，放進來會用舊執行檔重開、版本對不上、整台 office 被換回），工坊用 `--workshop`。
 - 驗收：`make deploy-test`（`scripts/deploy-test.sh`，假的 ssh／evergenie／make／curl／launchctl＋暫存 repo，REQ-249、REQ-250；第 16～18 段是 D-53：守服務、工坊、換成 origin/main 的工具；第 19 段是 ADM-38：mini 開發家）。**沒有會真的部署的 make 目標**，部署只能人手打 `scripts/deploy.sh`。
 
@@ -156,7 +156,7 @@ scripts/deploy.sh --workshop office  # office 是本機，不經 ssh；office �
 5. **什麼時候寫指標**：包已經在正式網址、而且從那個網址再同步驗過一次之後，才 `evergenie personas pack build … --set-pointer <repo> --url-base <網址>`（同一個版號重建一次，把 `pack.toml` 與公開卡寫進 repo），commit 後跟著下一版發。指標不能指 `file://` 或本機路徑。新家裝好時安裝程式會請服務同步一次，舊家升級後也同步一次（PRS-6）。
 
 ## 退路
-- 部署後檢查沒過：`scripts/deploy.sh` 已自動把 `bin.prev/` 換回 `bin/` 並重開（看輸出的 FAIL 行與 `bin.failed/`），再查原因；已經部署完才發現有問題用 `scripts/deploy.sh --rollback <機器>`。main 不用 revert（下一版修好再部署）。
+- 部署後檢查沒過：`scripts/deploy.sh` 已自動把 `bin.prev/` 換回 `bin/` 並重開（看輸出的 FAIL 行與 `bin.failed/`），再查原因；已經部署完才發現有問題用 `scripts/deploy.sh --rollback <機器>`。兩種都會把那台 repo 的內容一起退回；正本的 main 不會動，壞的 commit 還在上面，下次部署前要先修好或撤掉。
 - 資料出問題：每小時的 git 備份（system GBK，`evergenie backup git status`）找得回筆記、設定以前的版本；整個家的備份檔主人手動做（法律第 7 條：除了主人自己設遠端的文字 git 備份，不做跨台備份）；`config set` 改壞的設定看 `runtime/backups/home/`。
 
 ## 開發家
