@@ -76,8 +76,9 @@ type QuietConfig struct {
 }
 
 type PublishConfig struct {
-	Weekday int    `json:"weekday"` // 0＝星期日
-	Time    string `json:"time"`
+	Weekday   int    `json:"weekday"` // 0＝星期日
+	Time      string `json:"time"`
+	MaxChunks int    `json:"max_chunks"` // 推之前的隱私審查最多分幾段（一段＝review.chunk_bytes）；超過就不推、找人
 }
 
 type ReviewConfig struct {
@@ -118,7 +119,7 @@ func DefaultConfig() Config {
 		Notify:   NotifyConfig{Home: "workshop", Agent: "admin"},
 		Soak:     SoakConfig{Green: 10, Other: 30, Final: 30},
 		Quiet:    QuietConfig{From: "22:00", To: "07:01"},
-		Publish:  PublishConfig{Weekday: 1, Time: "10:00"},
+		Publish:  PublishConfig{Weekday: 1, Time: "10:00", MaxChunks: 40},
 		Review:   ReviewConfig{Effort: "high", TimeoutSeconds: 1200, ChunkBytes: 160_000, MaxChunks: 4},
 		Check:    CheckConfig{Command: []string{"scripts/release-check.sh"}, TimeoutMinutes: 180, DeployMinutes: 15},
 		SSH:      []string{"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"},
@@ -181,7 +182,7 @@ func (c *Config) finish() error {
 	}
 	for name, v := range map[string]int{"soak.green_minutes": c.Soak.Green, "soak.yellow_minutes": c.Soak.Other, "soak.final_minutes": c.Soak.Final,
 		"check.timeout_minutes": c.Check.TimeoutMinutes, "check.deploy_minutes": c.Check.DeployMinutes, "review.timeout_seconds": c.Review.TimeoutSeconds,
-		"review.chunk_bytes": c.Review.ChunkBytes, "review.max_chunks": c.Review.MaxChunks} {
+		"review.chunk_bytes": c.Review.ChunkBytes, "review.max_chunks": c.Review.MaxChunks, "publish.max_chunks": c.Publish.MaxChunks} {
 		if v <= 0 {
 			return fmt.Errorf("設定的 %s 要大於 0", name)
 		}

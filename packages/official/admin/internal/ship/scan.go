@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -46,10 +47,15 @@ func scanDir(ctx context.Context, tools repo, dir string) error {
 }
 
 var (
-	hitRE = regexp.MustCompile(`^(.*:\d+: )([^（]*)`)
-	// 內建規則的名字（public-check.sh）；不在這裡面的是私人清單裡自己取的名字，也可能看得出是誰。
-	builtinRE = regexp.MustCompile(`^[a-z]+(-[a-z]+)+$|^email$`)
+	hitRE     = regexp.MustCompile(`^(.*:\d+: )([^（]*)`)
+	bracketRE = regexp.MustCompile(`\[[^\]]*\]`)
 )
+
+// builtinRules 是 public-check.sh 內建規則的名字（TestBuiltinRuleNamesMatch 守著）。不在這裡面的是私人清單裡自己取的名字，也可能看得出是誰。
+var builtinRules = map[string]bool{"email": true, "ts-net": true, "users-path": true, "secret-token": true, "private-key": true,
+	"secret-field": true, "private-ip": true, "image-metadata": true, "odd-filename": true}
+
+const listedWord = "私人清單裡的字"
 
 // hitLines 只留「檔案:行號: 類別」：檔名裡的私人字那支工具已經遮過；類別後面附的提示（命中的頭尾幾個字）、
 // 私人清單裡取的名字都不留，這些字會進隊伍檔、紀錄與通知。
@@ -61,14 +67,109 @@ func hitLines(out string) string {
 			continue
 		}
 		kind := strings.TrimSpace(m[2])
-		if !builtinRE.MatchString(kind) {
-			kind = "私人清單裡的字"
+		if !builtinRules[kind] {
+			kind = listedWord
 		}
-		if keep = append(keep, m[1]+kind); len(keep) == 8 {
+		where := bracketRE.ReplaceAllStringFunc(m[1], func(b string) string { // 檔名裡遮掉的地方寫的是那一條的名字
+			if builtinRules[strings.Trim(b, "[]")] {
+				return b
+			}
+			return "[" + listedWord + "]"
+		})
+		if keep = append(keep, where+kind); len(keep) == 8 {
 			break
 		}
 	}
 	return tilde(strings.Join(keep, "\n"))
+}
+
+// escapeRE 是把字換一種寫法的樣子：\uXXXX、\u{…}、\UXXXXXXXX、\xXX、%XX、&#…;。
+var escapeRE = regexp.MustCompile(`(?:\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]{1,6}\}|\\U[0-9a-fA-F]{8}|\\x[0-9a-fA-F]{2}|%[0-9a-fA-F]{2}|&#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6});)+`)
+var escapeOne = regexp.MustCompile(`\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\}|\\U[0-9a-fA-F]{8}|\\x[0-9a-fA-F]{2}|%[0-9a-fA-F]{2}|&#[0-9xXa-fA-F]+;`)
+
+// unescape 把換了寫法的字還原；包兩層的最多解三輪。解出來的控制字元換成空格：換行會讓行號跑掉，NUL 會讓整個檔被當成二進位跳過。
+func unescape(data []byte) []byte {
+	for range 3 {
+		out := escapeRE.ReplaceAllFunc(data, func(run []byte) []byte {
+			var b []byte
+			var pair rune
+			for _, e := range escapeOne.FindAll(run, -1) {
+				digits, base, raw := strings.Trim(string(e[1:]), "uUxX#{};"), 16, e[0] == '%' || e[1] == 'x'
+				if e[0] == '&' && e[2] != 'x' && e[2] != 'X' {
+					base = 10
+				}
+				n, err := strconv.ParseInt(digits, base, 32)
+				switch c := rune(n); {
+				case err != nil:
+					b = append(b, ' ')
+				case raw:
+					b = append(b, byte(n))
+				case pair != 0 && utf16.IsSurrogate(c):
+					b, pair = utf8.AppendRune(b, utf16.DecodeRune(pair, c)), 0
+				case utf16.IsSurrogate(c):
+					pair = c
+				default:
+					b, pair = utf8.AppendRune(b, c), 0
+				}
+			}
+			return bytes.Map(func(c rune) rune {
+				if unicode.IsControl(c) {
+					return ' '
+				}
+				return c
+			}, bytes.ToValidUTF8(b, []byte(" ")))
+		})
+		if bytes.Equal(out, data) {
+			break
+		}
+		data = out
+	}
+	return data
+}
+
+// scanTwice 掃一次原樣；有換了寫法的字的檔，還原之後再掃一次（同樣的檔名、同一份放行清單）。
+func scanTwice(ctx context.Context, tools repo, dir string) error {
+	if err := scanDir(ctx, tools, dir); err != nil {
+		return err
+	}
+	plain, err := os.MkdirTemp("", shipName+"-scan-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(plain)
+	found := false
+	if err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		out := data
+		if rel != filepath.FromSlash(allowFile) {
+			if out = unescape(data); bytes.Equal(out, data) {
+				return nil
+			}
+			found = true
+		}
+		return writeUnder(plain, filepath.ToSlash(rel), out)
+	}); err != nil {
+		return err
+	}
+	if !found {
+		return nil
+	}
+	if err := scanDir(ctx, tools, plain); isHit(err) {
+		return errHit{"換了寫法（\\uXXXX、%XX 這類）的字，還原之後：\n" + err.Error()}
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 // scanText 用私人清單與通用規則掃一段字（審查的結論要存下來之前用）。
@@ -81,7 +182,7 @@ func scanText(ctx context.Context, tools repo, text string) error {
 	if err := os.WriteFile(filepath.Join(dir, "text.txt"), []byte(text+"\n"), 0o600); err != nil {
 		return err
 	}
-	return scanDir(ctx, tools, dir)
+	return scanTwice(ctx, tools, dir)
 }
 
 // scanRange 掃 base..tip 會公開的全部東西：每個 commit 的原文（標頭、作者、訊息、tag 的附註）、每個 commit 改到的檔當時的樣子、
@@ -183,7 +284,7 @@ func scanRawCommits(ctx context.Context, r, tools repo, commits []string) error 
 	if err != nil {
 		return err
 	}
-	if err := scanDir(ctx, tools, dir); err != nil {
+	if err := scanTwice(ctx, tools, dir); err != nil {
 		if isHit(err) {
 			return errHit{"commit 的訊息、署名或附註裡有不能公開的字（要改寫那個 commit）：\n" + err.Error()}
 		}
@@ -322,7 +423,7 @@ func scanBlobs(ctx context.Context, r, tools repo, files []blob, allowed []byte,
 			}); err != nil {
 				return err
 			}
-			return scanDir(ctx, tools, dir)
+			return scanTwice(ctx, tools, dir)
 		}(); err != nil {
 			return err
 		}
@@ -394,8 +495,10 @@ func writeUnder(dir, rel string, data []byte) error {
 	return err
 }
 
-// packedRE 是把別的東西編成文字塞進來的樣子：data: 的圖片影音檔案、很長的 base64、一行接一行的 base64。
-var packedRE = regexp.MustCompile(`(?i)data:(?:image|video|audio|application)/[a-z0-9.+-]+[^,"'\s]{0,80};base64,[a-z0-9+/=_-]{16,}|(?:[a-z0-9+/=_-]{250}){4,}|(?m:^[ \t"'+]*[a-z0-9+/=]{60,}["',+ \t]*\r?\n){12,}`)
+// packedRE 是把別的東西編成文字塞進來的樣子：data: 的圖片影音檔案、很長的 base64、一行接一行或用 + 接起來的 base64、一個一個數字寫的位元組。
+var packedRE = regexp.MustCompile("(?m:^[ \t\"'+`]*[A-Za-z0-9+/=]{40,}[\"',+ \t`]*\r?\n){4,}|(?:[\"'`][A-Za-z0-9+/_=-]{16,}[\"'`]\\s*\\+\\s*){2,}[\"'`][A-Za-z0-9+/_=-]{2,}[\"'`]" +
+	`|(?:0[xX][0-9a-fA-F]{1,2}\s*,\s*){7,}0[xX]|(?:byte|[Uu]int8|Uint8Array|fromCharCode|fromCodePoint|bytes)\W{0,4}(?:[0-9]{1,3}\s*,\s*){7,}[0-9]` +
+	`|(?i)data:(?:image|video|audio|application)/[a-z0-9.+-]+[^,"'\s]{0,80};base64,[a-z0-9+/=_-]{16,}|(?:[a-z0-9+/=_-]{250}){4,}|(?m:^[ \t"'+]*[a-z0-9+/=]{60,}["',+ \t]*\r?\n){12,}`)
 
 // opaqueFinder 找程式看不出內容的檔。公開的那份（base）已經有的一模一樣的內容不算新的。
 type opaqueFinder struct {

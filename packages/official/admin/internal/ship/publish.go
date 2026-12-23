@@ -133,6 +133,9 @@ func (s *Ship) Publish(ctx context.Context, dry bool) (PublishResult, error) {
 	if err != nil {
 		return res, err
 	}
+	if err := s.reviewPublic(ctx, r, tree, public, live); err != nil { // 圖片那一關之前：人手推的那次也要審過
+		return res, err
+	}
 	if len(opaque) > 0 {
 		show, more := opaque, ""
 		if !dry && len(opaque) > 10 { // 通知只列前幾個；--dry-run 全列，要一個一個看
@@ -147,6 +150,11 @@ func (s *Ship) Publish(ctx context.Context, dry bool) (PublishResult, error) {
 	if err := s.idle(); err != nil { // 檢查要幾分鐘，推之前再看一次
 		res.Busy = true
 		return res, err
+	}
+	if now, err := r.remoteMain(ctx, s.Cfg.Public); err != nil {
+		return res, err
+	} else if now != public {
+		return res, fmt.Errorf("審查的時候公開的那份動過了，審過的不是現在要推的這一段；下次重審")
 	}
 	if err := r.push(ctx, s.Cfg.Public, live, false); err != nil {
 		return res, err

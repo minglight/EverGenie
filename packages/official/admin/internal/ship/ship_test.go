@@ -213,6 +213,7 @@ func makeWorld(t *testing.T, real bool) *world {
 	w.write(filepath.Join(w.dev, place("web/src/a.ts")), "a\n")
 	w.write(w.dev+"/Makefile", ".PHONY: web\nweb:\n\techo \"dist $$(cat web/apps/board/src/*.ts | tr '\\n' ' ')\" > "+distDir+"index.html\n")
 	w.write(w.dev+"/scripts/public-check.sh", fakeScan)
+	w.write(filepath.Join(dir, engineName), fakeEngine)
 	if real {
 		for _, f := range []string{"scripts/public-check.sh", "scripts/lib/public-glob.awk"} {
 			data, err := os.ReadFile(filepath.Join(repoRoot(t), f))
@@ -390,7 +391,15 @@ func (w *world) Ask(_ context.Context, req *sdk.EngineAskRequest) (string, error
 	return w.asker(req)
 }
 
-var askedRE = regexp.MustCompile(`"commit":"([0-9a-f]{40})","reviewer":"([a-z]+)"`)
+// fakeEngine 給從指令列跑的那幾個測試用：審查一律說過。
+const fakeEngine = `#!/bin/sh
+req=$(cat)
+sha=$(printf '%s' "$req" | sed -n 's/.*\\"commit\\":\\"\([0-9a-f.]*\)\\".*/\1/p')
+who=$(printf '%s' "$req" | sed -n 's/.*\\"reviewer\\":\\"\([a-z]*\)\\".*/\1/p')
+printf '%s' "{\"reply\":\"{\\\"commit\\\":\\\"$sha\\\",\\\"reviewer\\\":\\\"$who\\\",\\\"verdict\\\":\\\"pass\\\",\\\"raise\\\":\\\"none\\\",\\\"injected\\\":false,\\\"summary\\\":\\\"好\\\",\\\"findings\\\":[]}\"}"
+`
+
+var askedRE = regexp.MustCompile(`"commit":"([0-9a-f.]+)","reviewer":"([a-z]+)"`)
 
 func verdict(req *sdk.EngineAskRequest, change func(who string, r *Review)) (string, error) {
 	m := askedRE.FindStringSubmatch(req.Instructions)
@@ -442,7 +451,7 @@ func (w *world) commit(message string, files map[string]string) {
 func (w *world) cli(args ...string) (int, string) {
 	w.t.Helper()
 	var out strings.Builder
-	code := Main(context.Background(), append(args, "--config", w.cfg.path), "/nowhere/evergenie-ship", &out, &out)
+	code := Main(context.Background(), append(args, "--config", w.cfg.path), filepath.Join(w.dir, "evergenie-ship"), &out, &out)
 	return code, out.String()
 }
 

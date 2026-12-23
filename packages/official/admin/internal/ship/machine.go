@@ -631,12 +631,16 @@ func (s *Ship) checking(ctx context.Context, it *Item) error {
 	var parts []string
 	if it.Kind == KindChange && len(it.Reviews) == 0 {
 		parts, err = packDiff(ctx, r, it.Base, it.Merge, files, s.Cfg.Review.ChunkBytes, s.Cfg.Review.MaxChunks)
-		if err != nil && parts == nil {
+		var history []string
+		if err == nil {
+			history, err = packHistory(ctx, r, it.Base, it.Merge, s.Cfg.Review.ChunkBytes, s.Cfg.Review.MaxChunks)
+		}
+		if err != nil {
 			it.raise(Red, "太大，審查看不完："+err.Error())
 		} else {
 			pending++
 			go func() {
-				rs, err := s.reviewAll(work, it, parts)
+				rs, err := s.reviewAll(work, it, parts, history)
 				results <- result{reviews: rs, err: err}
 			}()
 		}

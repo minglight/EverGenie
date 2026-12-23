@@ -80,7 +80,10 @@ var redPaths = []pathRule{
 	rule(Red, accessWhy, `^(cmd|internal|sdk|web|packages)/.*(login|auth([^o/]|$)|trust|parental|permission|polic(y|ies)|secret|credential|passw|whois|keychain|vapid)[^/]*$`),
 	rule(Red, accessWhy, `^(cmd|internal|sdk|web|packages)/.*(policy|permission|parental|trust|login)[^/]*/`),
 	rule(Red, dataWhy, `^(cmd|internal|sdk|web|packages)/.*migrat|^ai_docs/schemas/|(^|/)schemas/|(^|/)schema[^/]*\.go$|^internal/base/(vault|platform/(layout|install_layout|move|pointer))`),
-	rule(Red, "更新、備份與還原", `^internal/feature/system/(update|homebackup|gitbackup|backupsweep)/|^internal/base/(app/board|platform)/home_backup|^install\.md$`),
+	rule(Red, dataWhy, `^internal/base/platform/relayout[^/]*$|^internal/feature/tasks/task/legacy\.go$`), // 搬舊的家、讀舊格式的單子
+	rule(Red, "更新、備份與還原", `^internal/feature/system/(update|homebackup|gitbackup|backupsweep)/|^internal/base/(app/board|platform)/home_backup|^cmd/evergenie/homebackup\.go$|^install\.md$`),
+	rule(Red, "刪掉主人東西的程式", `^packages/official/closet-mine/internal/run/remove\.go$`),
+	rule(Red, redactWhy, `^internal/feature/system/report/redact\.go$|^internal/feature/packages/pkg/privacy\.go$`),
 	rule(Red, "把東西送出去", `^internal/feature/inbox/push/`),
 }
 
@@ -91,6 +94,7 @@ const (
 	whoWhy    = "誰可以做什麼的規則"
 	packWhy   = "套件的宣告與權限"
 	guardWhy  = "「是不是主人、誰做的、權限模式」的判斷"
+	redactWhy = "負責遮掉私人字的程式"
 )
 
 const outsideWhy = "不在可以自動上線的清單裡的地方"
@@ -127,7 +131,7 @@ var (
 	testAreaRE = regexp.MustCompile(`(^|/)(testdata|e2e)/`)
 	// 這些檔名 go test 不跑，或只在別的平台跑。
 	notRunRE = regexp.MustCompile(`(^|/)(testdata|vendor|[_.][^/]*)(/|$)|_(aix|android|darwin|dragonfly|freebsd|hurd|illumos|ios|js|linux|nacl|netbsd|openbsd|plan9|solaris|wasip1|windows|zos|386|amd64|arm|arm64|loong64|mips|mips64|mips64le|mipsle|ppc64|ppc64le|riscv64|s390x|wasm)_test\.go$`)
-	assertRE = regexp.MustCompile(`\bt\.(Error|Errorf|Fatal|Fatalf|Fail|FailNow)\(|\bexpect\(|\bassert[A-Z(.]|(?m:^\s*check ")`)
+	assertRE = regexp.MustCompile(`\bt\.(Error|Errorf|Fatal|Fatalf|Fail|FailNow)\(|\b\w+\(t\s*[,)]|\bexpect\(|\bassert[A-Z(.]|(?m:^\s*check ")`)
 	caseRE   = regexp.MustCompile(`(?m:^func (Test|Fuzz)\w*\()|\b(it|test)(\.each)?\(`)
 	skipRE   = regexp.MustCompile(`\bt\.Skip|testing\.Short\(\)|\b(it|test|describe)\.(skip|only|todo|fixme|skipIf|runIf)\b|\bx(it|describe)\(|//go:build|// \+build|\bif (false|!true)\b`)
 	mediaRE  = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp|avif|heic|svg|ico|pdf|mp[34]|mov|m4a|wav|woff2?|ttf|otf|zip|gz|tgz|sqlite|db)$`)
@@ -205,10 +209,10 @@ func gradeMode(c change) string {
 
 // gradeFiles 照路徑與檔案種類分級；同一個原因只寫一次，附前幾個檔名。
 // easeUndo：退掉一件是回到以前上過的內容，不是新東西，不因為那一件本來是紅級又卡住等點頭，照黃級走。
-// 例外：資料格式（資料已經照新格式存了，只退程式的話舊版會讀不懂），以及誰可以做什麼（退掉一個補好的權限檢查，就是把洞打開）。
+// 例外：資料格式（資料已經照新格式存了，只退程式的話舊版會讀不懂），以及誰可以做什麼、遮不遮私人字（退掉一個補好的檢查，就是把洞打開）。
 func (it *Item) easeUndo() {
 	why := strings.Join(it.Reasons, "\n")
-	for _, w := range []string{dataWhy, accessWhy, whoWhy, packWhy, guardWhy} {
+	for _, w := range []string{dataWhy, accessWhy, whoWhy, packWhy, guardWhy, redactWhy} {
 		if strings.Contains(why, w) {
 			return
 		}
@@ -324,7 +328,7 @@ func touched(ctx context.Context, r repo, c change) (added, removed string, err 
 	return strings.Join(plus, "\n"), strings.Join(minus, "\n"), nil
 }
 
-// gradeContent：新增的行會刪檔、執行程式、對外連線、寄東西就升紅；動到「是不是主人」這類判斷的（刪掉的行也算）升紅；平常算綠的檔本來就會刪檔或執行程式的，改到也升紅。
+// gradeContent：新增的行會刪檔、執行程式、對外連線、寄東西就升紅；動到「是不是主人」這類判斷的（刪掉的行也算）升紅；本來就會刪檔或執行程式的檔，改到哪一行都升紅。
 func (it *Item) gradeContent(ctx context.Context, r repo, files []change) error {
 	why, who, own, blind := reasons{}, reasons{}, reasons{}, reasons{}
 	for _, c := range files {
@@ -356,7 +360,7 @@ func (it *Item) gradeContent(ctx context.Context, r repo, files []change) error 
 				why.add(Red, d.why, c.Path)
 			}
 		}
-		if g, _ := gradePath(c.Path); g != Green {
+		if g, _ := gradePath(c.Path); g == Red {
 			continue
 		}
 		before, err := r.blob(ctx, c.OldSHA)
@@ -374,9 +378,18 @@ func (it *Item) gradeContent(ctx context.Context, r repo, files []change) error 
 	return nil
 }
 
-// gradeTests：測試檔被刪、搬到不會跑的地方、多了跳過的寫法、任何一個檔的檢查或測試變少就升紅。
+// gradeTests：期望值的檔改了升黃；測試檔被刪、搬到不會跑的地方、多了跳過的寫法、任何一個檔的檢查或測試變少就升紅。
 func (it *Item) gradeTests(ctx context.Context, r repo, files []change) error {
 	for _, c := range files {
+		for _, p := range []string{c.Path, c.From} { // 測試拿來對答案的檔：改了它，測試就跟著過
+			switch {
+			case !strings.HasSuffix(p, ".golden") || c.Status == 'A':
+			case c.Status == 'D' || !strings.HasSuffix(c.Path, ".golden"):
+				it.raise(Red, "刪掉測試的期望值 "+p)
+			case c.NewSHA != c.OldSHA:
+				it.raise(Yellow, "改了測試的期望值 "+p)
+			}
+		}
 		from := c.From
 		if from == "" && c.OldSHA != noBlob {
 			from = c.Path
