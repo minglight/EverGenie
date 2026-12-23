@@ -87,6 +87,7 @@ type Item struct {
 	Reasons  []string  `json:"reasons,omitempty"`
 	Reviews  []Review  `json:"reviews,omitempty"`
 	Scanned  bool      `json:"scanned,omitempty"`  // 私人字檢查過了
+	Opaque   []string  `json:"opaque,omitempty"`   // 程式與審查都看不出內容的檔
 	Checked  bool      `json:"checked,omitempty"`  // 完整檢查過了（重開後不用再跑）
 	Approved string    `json:"approved,omitempty"` // 主人點頭的是哪個 commit（交件的那個）
 	Notice   string    `json:"notice,omitempty"`   // 等主人點頭的那則通知

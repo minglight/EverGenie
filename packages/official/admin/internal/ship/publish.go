@@ -45,7 +45,7 @@ func (s *Ship) publishDue(now time.Time) bool {
 // weekly 是常駐迴圈到時間做的那一次；沒推成就通知，下週再試（或處理好之後手動跑 publish）。
 func (s *Ship) weekly(ctx context.Context) error {
 	now := s.Now()
-	res, err := s.Publish(ctx, false, "")
+	res, err := s.Publish(ctx, false)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -78,9 +78,13 @@ type PublishResult struct {
 	Text   string
 }
 
-// Publish 做一次公開推送。reviewed 是人看過圖片與二進位檔之後放行的那個 live commit（完整 sha），只放行這一項。
-func (s *Ship) Publish(ctx context.Context, dry bool, reviewed string) (PublishResult, error) {
+// Publish 做一次公開推送。程式看不出好壞的（圖片、二進位檔）沒有放行的開關：主人看過、在對話裡答應之後由秘書人手推，
+// 下一次看到公開的那份已經跟上，就自己接著做。
+func (s *Ship) Publish(ctx context.Context, dry bool) (PublishResult, error) {
 	var res PublishResult
+	if s.Cfg.Mode == ModeCheckOnly && !dry {
+		return res, fmt.Errorf("現在是只檢查模式，不推公開的那份（要先看會不會過用 --dry-run）")
+	}
 	if s.Cfg.Public == "" {
 		return res, fmt.Errorf("設定沒有寫 public（公開那份的 git 網址）")
 	}
@@ -125,23 +129,16 @@ func (s *Ship) Publish(ctx context.Context, dry bool, reviewed string) (PublishR
 	if err != nil {
 		return res, err
 	}
-	if err := scanDir(ctx, tree, tree.dir); err != nil {
-		return res, fmt.Errorf("現在的內容沒過公開前檢查：%w", err)
-	}
-	if err := scanHistory(ctx, r, tree, public, live, live); err != nil {
-		return res, err
-	}
-	files, err := newBinaries(ctx, r, public, live)
+	opaque, err := scanRange(ctx, r, tree, public, live)
 	if err != nil {
 		return res, err
 	}
-	if len(files) > 0 && reviewed != live {
+	if len(opaque) > 0 {
 		more := ""
-		if len(files) > 10 {
-			more = fmt.Sprintf(" 等 %d 個", len(files))
-			files = files[:10]
+		if len(opaque) > 10 {
+			more = fmt.Sprintf(" 等 %d 個", len(opaque))
 		}
-		return res, fmt.Errorf("有新的圖片或二進位檔，程式看不出裡面有沒有私人的東西，要人看過：%s%s。看過沒問題就用 evergenie-ship publish --reviewed %s", strings.Join(files, "、"), more, live)
+		return res, fmt.Errorf("有新的圖片或看不出內容的檔，要主人看過：%s%s。主人在對話裡說可以之後，由秘書照 ai_docs/runbooks/public-release.md「人手推」做（這次要推的是 %s）", strings.Join(firstFew(opaque, 10), "、"), more, live)
 	}
 	res.Text = fmt.Sprintf("%s 個 commit，%s → %s", n, short(public), short(live))
 	if dry {
@@ -176,4 +173,11 @@ func (s *Ship) idle() error {
 		}
 	}
 	return nil
+}
+
+func firstFew(s []string, n int) []string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
 }

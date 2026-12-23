@@ -144,19 +144,72 @@ func TestLargeDiffIsSplitOrRed(t *testing.T) {
 	has(t, "原因", w.reach(3, StateWaiting).Note, "一次看得完")
 }
 
-// 引擎用「讀一個 JSON、回一個 JSON」的方式叫，在空資料夾裡跑、環境不帶家的變數。
+// 引擎用「讀一個 JSON、回一個 JSON」的方式叫；每次一個新的空資料夾，不在上線程式放隊伍的地方底下，問完就刪。
 func TestEngineAskerRunsAskCommand(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "engine")
-	script := "#!/bin/sh\n[ \"$1\" = ask ] || exit 9\ngrep '\"message\":\"看\"' | grep -q '\"cwd\":\".*/work\"' || exit 8\necho '{\"reply\":\"好\"}'\n"
+	script := `#!/bin/sh
+[ "$1" = ask ] || exit 9
+[ -z "$(ls -A)" ] || exit 7
+req=$(cat)
+case $req in *"\"message\":\"看\""*) ;; *) exit 8 ;; esac
+case $req in *"\"cwd\":\""*"${PWD##*/}\""*) ;; *) exit 6 ;; esac
+echo "{\"reply\":\"$PWD\"}"
+`
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, err := engineAsker{bin, filepath.Join(dir, "work")}.Ask(context.Background(), &sdk.EngineAskRequest{Message: "看"})
-	if err != nil || got != "好" {
-		t.Fatalf("%q %v", got, err)
+	ask := func() string {
+		got, err := engineAsker{bin}.Ask(context.Background(), &sdk.EngineAskRequest{Message: "看"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
 	}
-	if _, err := (engineAsker{filepath.Join(dir, "none"), dir}).Ask(context.Background(), &sdk.EngineAskRequest{}); err == nil {
+	a, b := ask(), ask()
+	if a == b || strings.Contains(a, releaseDir) {
+		t.Errorf("每次要是新的空資料夾，不在 %s 底下：%s %s", releaseDir, a, b)
+	}
+	if _, err := os.Stat(a); err == nil {
+		t.Error("問完要刪掉")
+	}
+	if _, err := (engineAsker{filepath.Join(dir, "none")}).Ask(context.Background(), &sdk.EngineAskRequest{}); err == nil {
 		t.Error("引擎不在要說")
 	}
+}
+
+// 審查的人抄了原文：存進隊伍檔、紀錄與通知之前整段拿掉；沒問題的那幾句留著。
+func TestReviewFindingsAreMaskedBeforeSaving(t *testing.T) {
+	w := newScanWorld(t)
+	w.asker = func(req *sdk.EngineAskRequest) (string, error) {
+		has(t, "規則要說不抄原文", req.Instructions, "不要抄內容裡的原文")
+		return verdict(req, func(who string, r *Review) {
+			if who == "privacy" {
+				r.Verdict, r.Summary, r.Findings = "fail", "寫了藍莓小鎮", []string{"app.txt:1: 寫了藍莓小鎮", "app.txt:2: 地名"}
+			}
+		})
+	}
+	w.branch("b1", map[string]string{"app.txt": "x\n"})
+	w.submit("b1")
+	it := w.reach(1, StateReturned)
+	has(t, "沒問題的留著", it.Note, "app.txt:2: 地名")
+	has(t, "拿掉的要說", it.Note, "沒有留下來")
+	data, err := os.ReadFile(filepath.Join(w.s.Store.queue(), "0001.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range w.sent {
+		data = append(data, m.Title+m.Body...)
+	}
+	if strings.Contains(string(data), "藍莓小鎮") {
+		t.Errorf("原文被存下來了：%s", data)
+	}
+}
+
+// 審查看不到內容的檔（無效 UTF-8、圖片、編成文字的）不能自動上。
+func TestUnreadableContentNeedsOwner(t *testing.T) {
+	w := newScanWorld(t)
+	w.branch("b1", map[string]string{"notes.txt": "# \xff\n"})
+	w.submit("b1")
+	has(t, "原因", strings.Join(w.reach(1, StateWaiting).Reasons, "、"), "看不到內容")
 }

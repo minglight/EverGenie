@@ -38,7 +38,7 @@ func New(cfg *Config, self string, log io.Writer) *Ship {
 	if bin == "" {
 		bin = defaultEngine(self)
 	}
-	s.Asker = engineAsker{bin: bin, dir: filepath.Join(s.Store.Root, "work", "ask")}
+	s.Asker = engineAsker{bin: bin}
 	s.jobs = jobs{dir: s.logs(), poll: time.Second}
 	return s
 }
@@ -248,7 +248,7 @@ func (s *Ship) merging(ctx context.Context, it *Item) error {
 	if err != nil {
 		return err
 	}
-	it.Base, it.Merge, it.SameTree, it.Scanned, it.Checked, it.Reviews = live, "", false, false, false, nil
+	it.Base, it.Merge, it.SameTree, it.Scanned, it.Checked, it.Reviews, it.Opaque = live, "", false, false, false, nil, nil
 	it.Grade, it.Reasons = "", nil
 	if it.Kind == KindUndo {
 		return s.mergeUndo(ctx, it)
@@ -388,25 +388,19 @@ func (s *Ship) checking(ctx context.Context, it *Item) error {
 	if len(it.Shots) == 0 && it.Kind == KindChange && screens(files) {
 		return s.giveBack(ctx, it, "改到畫面，但沒有附截圖：請在開發家看過、截圖後用 --shot 附上")
 	}
+	tools, err := r.worktree(ctx, s.toolDir(), it.Base) // 用現在正本那一版的腳本，不用交件裡的
+	if err != nil {
+		return err
+	}
 	if !it.Scanned {
-		tools, err := r.worktree(ctx, s.toolDir(), it.Base) // 用現在正本那一版的腳本，不用交件裡的
-		if err != nil {
-			return err
-		}
-		if err := r.clean(ctx, it.Merge); err != nil {
-			return err
-		}
-		err = scanDir(ctx, tools, r.dir)
-		if err == nil {
-			err = scanHistory(ctx, r, tools, it.Base, it.Merge, it.Merge)
-		}
+		opaque, err := scanRange(ctx, r, tools, it.Base, it.Merge)
 		if isHit(err) {
-			return s.giveBack(ctx, it, "有不能公開的字：\n"+err.Error())
+			return s.giveBack(ctx, it, "有不能公開的東西：\n"+err.Error())
 		}
 		if err != nil {
 			return err
 		}
-		it.Scanned = true
+		it.Scanned, it.Opaque = true, opaque
 		if err := s.Store.Save(it); err != nil {
 			return err
 		}
@@ -414,6 +408,9 @@ func (s *Ship) checking(ctx context.Context, it *Item) error {
 
 	it.Grade, it.Reasons = "", nil
 	it.gradeFiles(files)
+	if len(it.Opaque) > 0 {
+		it.raise(Red, "有程式與審查都看不到內容的檔（"+strings.Join(firstFew(it.Opaque, 3), "、")+"），公開前也要人看過")
+	}
 	if it.Kind == KindUndo {
 		if it.SameTree {
 			it.Checked = true
@@ -480,6 +477,7 @@ func (s *Ship) checking(ctx context.Context, it *Item) error {
 	}
 	it.Checked = it.Checked || checked && oldFail == ""
 	if reviews != nil {
+		maskReviews(ctx, tools, reviews)
 		it.Reviews = reviews
 	}
 	if firstErr != nil {

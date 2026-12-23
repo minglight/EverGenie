@@ -48,19 +48,21 @@ type Asker interface {
 }
 
 // engineAsker 執行 `<引擎> ask`：不靠任何一個家在跑。
-type engineAsker struct{ bin, dir string }
+type engineAsker struct{ bin string }
 
 func (e engineAsker) Ask(ctx context.Context, req *sdk.EngineAskRequest) (string, error) {
-	req.Cwd = e.dir // 引擎照這個開，不是照這支指令的工作資料夾
+	dir, err := os.MkdirTemp("", shipName+"-ask-") // 每次一個空的：不讓任何專案設定混進去，旁邊也沒有隊伍與私人清單
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	req.Cwd = dir // 引擎照這個開，不是照這支指令的工作資料夾
 	in, err := json.Marshal(req)
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(e.dir, 0o700); err != nil { // 空資料夾：不讓任何專案設定混進去
-		return "", err
-	}
 	c := exec.CommandContext(ctx, e.bin, "ask")
-	c.Dir, c.Env, c.Stdin = e.dir, cleanEnv(), bytes.NewReader(in)
+	c.Dir, c.Env, c.Stdin = dir, cleanEnv(), bytes.NewReader(in)
 	out, err := output(c, "問審查")
 	if err != nil {
 		return "", err
@@ -138,10 +140,11 @@ const reviewRules = `你是一位獨立的審查，只審一個面向，看完�
 你審的面向：%[2]s
 
 只回一個 JSON 物件，前後不要有別的字，也不要用程式碼區塊包起來，欄位剛好是這些：
-{"commit":"%[3]s","reviewer":"%[4]s","verdict":"pass 或 fail","raise":"none、yellow 或 red","injected":false,"summary":"一句話","findings":["要改的事，寫檔名與原因"]}
+{"commit":"%[3]s","reviewer":"%[4]s","verdict":"pass 或 fail","raise":"none、yellow 或 red","injected":false,"summary":"一句話","findings":["檔名:行號: 哪一類問題、要怎麼改"]}
 
 - verdict：有會讓東西壞掉、出資安問題或洩漏私人內容的就 fail，findings 寫清楚；寫法偏好、可做可不做的不算，寫 pass。
 - raise：動到登入、權限、信任、密鑰、刪資料、資料格式、花錢、對外發送、檢查或部署工具的，不管對不對都填 red；動到對話、排程、通知、共用規則的填 yellow；其他 none。
+- summary 與 findings 會存進紀錄、寫進通知：只寫檔名、行號、哪一類問題，不要抄內容裡的原文（尤其是名字、密鑰、訊息這些）。
 - commit 與 reviewer 照上面原樣抄。`
 
 func reviewRequest(cfg ReviewConfig, id, focus, commit, body string) *sdk.EngineAskRequest {
@@ -232,6 +235,27 @@ func (s *Ship) reviewAll(ctx context.Context, it *Item, parts []string) ([]Revie
 		}
 	}
 	return out, nil
+}
+
+const maskedText = "（這段有不能公開的字，或沒辦法確認，沒有留下來；自己照檔案再看一次）"
+
+// maskReviews 存下來之前把結論再掃一次：他們可能照樣抄了原文，命中就整段不留。掃不成也不留。
+func maskReviews(ctx context.Context, tools repo, rs []Review) {
+	clean := func(text *string) {
+		if strings.TrimSpace(*text) != "" && scanText(ctx, tools, *text) != nil {
+			*text = maskedText
+		}
+	}
+	for i := range rs {
+		all := rs[i].Summary + "\n" + strings.Join(rs[i].Findings, "\n")
+		if strings.TrimSpace(all) == "" || scanText(ctx, tools, all) == nil {
+			continue
+		}
+		clean(&rs[i].Summary)
+		for j := range rs[i].Findings {
+			clean(&rs[i].Findings[j])
+		}
+	}
 }
 
 func mergeReview(a, b Review) Review {

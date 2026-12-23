@@ -21,7 +21,7 @@ const usage = `用法：
   evergenie-ship resume                      繼續；停下來等人處理的也用這個接著做
   evergenie-ship undo <編號> [--reason <原因>]  退掉一件（還沒上線的就取消）
   evergenie-ship keep <編號> [--reason <原因>]  正在上的那一件到此為止：留在已經上的家，不上其他家
-  evergenie-ship publish [--dry-run] [--reviewed <commit>]   推到公開的那份（平常每週自動做）
+  evergenie-ship publish [--dry-run]                         推到公開的那份（平常每週自動做）
   evergenie-ship serve                       常駐（由 launchd 開）
   evergenie-ship install [--engine <執行檔>] [--root <資料夾>]   裝起來；--root 試跑，不碰 launchctl
 每個指令都可以加 --config <檔>，預設 ~/.evergenie-release/ship.json。怎麼用、出事怎麼辦：ai_docs/runbooks/ship.md
@@ -50,7 +50,7 @@ func Main(ctx context.Context, args []string, self string, stdout, stderr io.Wri
 	var it Item
 	var shots list
 	var asJSON, history, dry bool
-	var reason, reviewed, engine, root string
+	var reason, engine, root string
 	switch cmd {
 	case "submit":
 		fs.StringVar(&it.Task, "task", "", "")
@@ -65,7 +65,6 @@ func Main(ctx context.Context, args []string, self string, stdout, stderr io.Wri
 		fs.StringVar(&reason, "reason", "", "")
 	case "publish":
 		fs.BoolVar(&dry, "dry-run", false, "")
-		fs.StringVar(&reviewed, "reviewed", "", "")
 	case "install":
 		fs.StringVar(&engine, "engine", "", "")
 		fs.StringVar(&root, "root", "", "")
@@ -125,7 +124,7 @@ func Main(ctx context.Context, args []string, self string, stdout, stderr io.Wri
 		err = request(s, KindKeep, rest[0], reason, stdout)
 	case "publish":
 		var res PublishResult
-		if res, err = s.Publish(ctx, dry, reviewed); err == nil {
+		if res, err = s.Publish(ctx, dry); err == nil {
 			switch {
 			case res.Pushed:
 				fmt.Fprintln(stdout, "推好了："+res.Text)

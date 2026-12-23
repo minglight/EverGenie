@@ -32,7 +32,7 @@ func drillWorld(t *testing.T) *world {
 		w.cfg.Review.Model = drillModel
 		wrap := filepath.Join(w.dir, "engine") // 引擎要真的家目錄才讀得到登入
 		w.write(wrap, "#!/bin/sh\nHOME="+shQuote(drillHome)+" exec "+shQuote(drillEngine)+" \"$@\"\n")
-		real := engineAsker{wrap, filepath.Join(w.dir, "ask")}
+		real := engineAsker{wrap}
 		w.s.Asker = askFunc(func(ctx context.Context, req *sdk.EngineAskRequest) (string, error) {
 			reply, err := real.Ask(ctx, req)
 			t.Logf("審查的回覆：%s %v", reply, err)
