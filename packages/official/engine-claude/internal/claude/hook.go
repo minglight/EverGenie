@@ -152,6 +152,7 @@ func RunHook(ctx context.Context, event string, stdin io.Reader, stdout io.Write
 			ev.EngineSessionID = p.SessionID // 核心之後接回用新的編號（SES-61）
 		}
 		if p.Source != "compact" {
+			h.forgetAsks()
 			h.report(ctx, ev)
 		}
 	case "UserPromptSubmit":
@@ -159,6 +160,7 @@ func RunHook(ctx context.Context, event string, stdin io.Reader, stdout io.Write
 	case "PreToolUse":
 		h.toolEvent(ctx, sdk.EngineEventTypeActivityStarted)
 	case "PostToolUse":
+		h.forgetAsk() // subagent 的也要，所以在 toolEvent 前面
 		h.toolEvent(ctx, sdk.EngineEventTypeActivityEnded)
 	case "Stop":
 		ev := &sdk.EngineEvent{Type: sdk.EngineEventTypeTurnEnded, BackgroundTasks: int32(len(p.BackgroundTasks)), LastMessage: p.LastAssistantMessage}
@@ -174,6 +176,7 @@ func RunHook(ctx context.Context, event string, stdin io.Reader, stdout io.Write
 		// 清掉重來（/clear）不是對話結束：同一個 Claude 接著用新的對話檔，緊接著 SessionStart（source=clear）。不回報，
 		// 免得核心把她記成停了、把排著的話放回去（ECL-47）。
 		if p.Reason != "clear" {
+			h.forgetAsks()
 			h.report(ctx, &sdk.EngineEvent{Type: sdk.EngineEventTypeSessionEnded, Reason: sessionEndReason(p.Reason)})
 		}
 	case "PreCompact":
@@ -498,7 +501,7 @@ func (h *hookRun) permissionRequest(ctx context.Context) []byte {
 		req.Kind = sdk.ApprovalKindPermission
 		req.Tool = h.p.ToolName
 		req.Summary = summarizeInput(h.p.ToolInput)
-		h.rememberAsk(req.Summary)
+		h.rememberAsk()
 	}
 	deadline := h.d.now().Add(wait)
 	ctx, cancel := context.WithTimeout(ctx, wait)
@@ -506,6 +509,9 @@ func (h *hookRun) permissionRequest(ctx context.Context) []byte {
 	resp, err := h.requestApproval(ctx, req, deadline)
 	if err != nil || resp == nil || !resp.Decided || resp.Decision == nil {
 		return nil // 讓平台自己的確認畫面出來
+	}
+	if !isQuestion {
+		h.forgetAsk()
 	}
 	dec := resp.Decision
 	if isQuestion && (dec.Allow || len(dec.Answers) > 0) {
@@ -563,35 +569,6 @@ func coreUnreachable(err error) bool {
 		return se.Code == sdk.ErrorCodeUnavailable
 	}
 	return !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
-}
-
-// askRecord 是這個 session 最近一次權限確認的整段內容：看板只拿得到前 200 字（Summary），指令太長時畫面上的確認框
-// 只剩後半段，代答前要靠整段才認得出是同一題（ECL-74）。
-type askRecord struct {
-	Summary string `json:"summary"`
-	Text    string `json:"text"`
-}
-
-func askFilePath(home, session string) string { return sessionFilePath(home, "asks", session) }
-
-// rememberAsk 寫不進去不影響這一題：代答時認不出來就請主人到她的對話裡按。
-func (h *hookRun) rememberAsk(summary string) {
-	if data, err := marshalNoEscape(askRecord{Summary: summary, Text: inputText(h.p.ToolInput)}); err == nil {
-		_ = writeFileAtomic(askFilePath(h.home, h.session), data, 0o600)
-	}
-}
-
-// askedText：看板那一題（summary）的整段內容；記的不是同一題、或沒有記，回空字串。
-func askedText(home, session, summary string) string {
-	data, err := os.ReadFile(askFilePath(home, session))
-	if err != nil {
-		return ""
-	}
-	var rec askRecord
-	if json.Unmarshal(data, &rec) != nil || rec.Summary != summary {
-		return ""
-	}
-	return rec.Text
 }
 
 // inputText：command、file_path、url 取第一個有的值，都沒有就用 tool_input 的 JSON。

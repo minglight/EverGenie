@@ -198,34 +198,124 @@ func TestAnswerApprovalPressesWhenLongCommandIsClipped(t *testing.T) {
 	}
 }
 
-// 開頭捲掉時只要有一處對不上（別的指令、只差一個字、沒記到整段、記的是別題），就不按任何鍵。
+// 開頭捲掉時只要有一處對不上或分不清是哪一題，就不按任何鍵。asked 依序問，看板上是第一個。
 func TestAnswerApprovalRefusesClippedDialogThatDiffers(t *testing.T) {
 	screen, command := longSample(t)
+	dash := strings.Repeat("╌", 40)
+	_, tail, _ := strings.Cut(screen, "\n"+strings.Repeat("╌", 160)+"\n")
 	for name, c := range map[string]struct {
-		asked  string
+		asked  []string
 		screen string
-		mutate func(v *engEnv, p *sdk.Pending)
+		forget bool
 	}{
-		"中間差一個字":  {asked: command, screen: strings.Replace(screen, `"step-40"`, `"step-4X"`, 1)},
-		"尾巴不一樣":   {asked: command, screen: strings.Replace(screen, "sort $L/exp.txt", "rm -rf $L", 1)},
-		"沒記到整段":   {asked: command, screen: screen, mutate: func(v *engEnv, _ *sdk.Pending) { _ = os.Remove(askFilePath(v.home, "code")) }},
-		"記的是別題":   {asked: command, screen: screen, mutate: func(_ *engEnv, p *sdk.Pending) { p.Summary = "echo 別的" }},
-		"沒說有捲掉的行": {asked: command, screen: strings.Replace(screen, " more lines", "", 1)},
+		"中間差一個字":        {asked: []string{command}, screen: strings.Replace(screen, `"step-40"`, `"step-4X"`, 1)},
+		"尾巴不一樣":         {asked: []string{command}, screen: strings.Replace(screen, "sort $L/exp.txt", "rm -rf $L", 1)},
+		"看板那題後面還有一行":    {asked: []string{command + "\nrm -rf /srv/data"}, screen: screen},
+		"另一題開頭不同尾巴一樣":   {asked: []string{command, "ssh prod 'rm -rf /srv' ; " + command}, screen: screen},
+		"另一題前兩百字一樣":     {asked: []string{strings.Replace(command, `"step-40"`, `"step-XX"`, 1), command}, screen: screen},
+		"看板那題對不上、別題對得上": {asked: []string{"ls", command}, screen: screen},
+		"沒記到整段":         {asked: []string{command}, screen: screen, forget: true},
+		"沒說有捲掉的行":       {asked: []string{command}, screen: strings.Replace(screen, " more lines", "", 1)},
+		"指令上面那條虛線還在":    {asked: []string{command}, screen: dash + "\n" + screen},
+		"框的上緣還在":        {asked: []string{command}, screen: strings.Repeat("─", 40) + "\n" + screen},
+		"看得到的太少":        {asked: []string{command}, screen: " │ sort $L/exp.txt\n" + dash + "\n" + tail},
 	} {
 		v := newEngEnv(t)
 		v.tmux.setAlive("code", true)
-		if c.screen == screen && c.mutate == nil {
-			t.Fatalf("%s：樣本沒改到", name)
-		}
 		v.tmux.setScreen("code", c.screen)
-		p := longAsk(t, v, c.asked)
-		if c.mutate != nil {
-			c.mutate(v, p)
+		p := longAsk(t, v, c.asked[0])
+		for _, other := range c.asked[1:] {
+			longAsk(t, v, other)
+		}
+		if c.forget {
+			_ = os.RemoveAll(asksDir(v.home, "code"))
 		}
 		r, err := v.e.AnswerApproval(context.Background(), &sdk.EngineAnswerApprovalRequest{Session: "code", Pending: p, Decision: &sdk.Decision{Allow: true}})
 		if err != nil || r.Answered || r.Reason != sdk.AnswerUnsupported || len(keysOf(v)) != 0 {
-			t.Fatalf("%s：不能按：%+v %v %v", name, r, err, keysOf(v))
+			t.Errorf("%s：不能按：%+v %v %v", name, r, err, keysOf(v))
 		}
+	}
+}
+
+// 別題同時在等、但內容分得清楚：照樣按得到。
+func TestAnswerApprovalClippedWithUnrelatedAsks(t *testing.T) {
+	screen, command := longSample(t)
+	v := newEngEnv(t)
+	v.tmux.setAlive("code", true)
+	v.tmux.setScreen("code", strings.Replace(screen, "第 40 步", "❯ 40 步", 1))
+	p := longAsk(t, v, "\n"+strings.Replace(command, "第 40 步", "❯ 40 步", 1))
+	p.Summary = strings.TrimSpace(p.Summary) // 核心存檔再讀回來會少掉開頭的換行
+	longAsk(t, v, "ls")
+	r, err := v.e.AnswerApproval(context.Background(), &sdk.EngineAnswerApprovalRequest{Session: "code", Pending: p, Decision: &sdk.Decision{Allow: true}})
+	if err != nil || !r.Answered {
+		t.Fatalf("要按得到：%+v %v", r, err)
+	}
+}
+
+// 按完之後畫面一模一樣：可能是排在後面、結尾一樣的下一題，補 Enter 就等於沒問主人就允許它。
+func TestAnswerApprovalClippedNeverPressesEnterToAllow(t *testing.T) {
+	screen, command := longSample(t)
+	v := newEngEnv(t)
+	v.tmux.setAlive("code", true)
+	v.tmux.setScreen("code", screen)
+	v.tmux.onKey = func(string, string) (string, bool) { return screen, true }
+	r, err := v.e.AnswerApproval(context.Background(), &sdk.EngineAnswerApprovalRequest{Session: "code", Pending: longAsk(t, v, command), Decision: &sdk.Decision{Allow: true}})
+	if err != nil || !r.Answered || strings.Join(keysOf(v), ",") != "1" {
+		t.Fatalf("只能按 1：%+v %v %v", r, err, keysOf(v))
+	}
+}
+
+// 開頭看得到、但前 24 字一樣的別題：記得的整段對得出來是別題就不按。
+func TestAnswerApprovalRefusesOtherDialogWithSameStart(t *testing.T) {
+	rule, dash := strings.Repeat("─", 40), strings.Repeat("╌", 40)
+	list, wipe := "cd web\npnpm exec playwright test --list", "cd web\npnpm exec playwright test --wipe"
+	for _, c := range []struct {
+		shown string
+		want  bool
+	}{{list, true}, {wipe, false}} {
+		v := newEngEnv(t)
+		v.tmux.setAlive("code", true)
+		v.tmux.setScreen("code", rule+"\n Bash command\n"+dash+"\n │ "+strings.ReplaceAll(c.shown, "\n", "\n │ ")+"\n"+dash+"\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n esc to cancel\n")
+		v.tmux.onKey = func(string, string) (string, bool) { return readScreen(t, "remote-control-active.txt"), true }
+		longAsk(t, v, wipe)
+		p := longAsk(t, v, list)
+		r, err := v.e.AnswerApproval(context.Background(), &sdk.EngineAnswerApprovalRequest{Session: "code", Pending: p, Decision: &sdk.Decision{Allow: true}})
+		if err != nil || r.Answered != c.want {
+			t.Fatalf("畫面上是 %q：answered 要 %v：%+v %v", c.shown, c.want, r, err)
+		}
+	}
+}
+
+// 整段指令只在還沒結束時留著、只有主人讀得到：主人答了、動作做完、對話重開或結束就刪；壓縮不算重開。
+func TestAskRecordsAreRemovedWhenSettled(t *testing.T) {
+	const input = `"tool_name":"Bash","tool_input":{"command":"echo secret"}`
+	for name, c := range map[string]struct {
+		event, payload string
+		left           int
+	}{
+		"動作做完":          {"PostToolUse", `{` + input + `}`, 0},
+		"subagent 動作做完": {"PostToolUse", `{"agent_id":"a1",` + input + `}`, 0},
+		"別的動作做完":        {"PostToolUse", `{"tool_name":"Bash","tool_input":{"command":"ls"}}`, 1},
+		"對話重開":          {"SessionStart", `{"source":"startup"}`, 0},
+		"壓縮":            {"SessionStart", `{"source":"compact"}`, 1},
+		"對話結束":          {"SessionEnd", `{"reason":"other"}`, 0},
+	} {
+		h := newHookEnv(t)
+		h.run("PermissionRequest", []byte(`{`+input+`}`))
+		fi, err := os.Stat(askFilePath(h.home, "code", "echo secret"))
+		if err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("%s：要記下來、只有主人讀得到：%v %v", name, fi, err)
+		}
+		h.run(c.event, []byte(c.payload))
+		if got := len(openAsks(h.home, "code")); got != c.left {
+			t.Errorf("%s：剩 %d 題，要 %d", name, got, c.left)
+		}
+	}
+	h := newHookEnv(t)
+	h.host.approval = &sdk.EngineHostRequestApprovalResponse{Decided: true, Decision: &sdk.Decision{Allow: true}}
+	h.run("PermissionRequest", []byte(`{`+input+`}`))
+	if got := len(openAsks(h.home, "code")); got != 0 {
+		t.Errorf("主人在看板答了要刪：剩 %d", got)
 	}
 }
 

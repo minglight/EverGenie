@@ -1620,7 +1620,8 @@ func (e *Engine) AnswerApproval(_ context.Context, req *sdk.EngineAnswerApproval
 	if !ok {
 		return &sdk.EngineAnswerApprovalResponse{Reason: sdk.AnswerNone}, nil
 	}
-	if !summaryOnScreen(d.body, req.Pending.Summary) && !clippedOnScreen(d.body, askedText(e.d.Home, name, req.Pending.Summary)) {
+	same, clipped := askOnScreen(d.body, req.Pending.Summary, openAsks(e.d.Home, name))
+	if !same {
 		// 畫面上的確認框不是主人在看板看到的那一題：不替他按（ECL-37）。
 		return &sdk.EngineAnswerApprovalResponse{Reason: sdk.AnswerUnsupported}, nil
 	}
@@ -1630,6 +1631,10 @@ func (e *Engine) AnswerApproval(_ context.Context, req *sdk.EngineAnswerApproval
 	}
 	if err := e.d.Tmux.SendKey(name, strconv.Itoa(target)); err != nil {
 		return &sdk.EngineAnswerApprovalResponse{Reason: "keys"}, nil
+	}
+	if clipped && req.Decision.Allow {
+		// 開頭看不到，分不出還開著的是這一題還是排在後面、結尾一樣的下一題：不補 Enter（游標預設就停在 Yes，ECL-74）。
+		return &sdk.EngineAnswerApprovalResponse{Answered: true}, nil
 	}
 	e.sleep(answerSettle)
 	if after, err := e.d.Tmux.Capture(name); err == nil {
