@@ -333,9 +333,11 @@ func TestStuckStateLoadsAsIdle(t *testing.T) {
 		t.Fatalf("狀態檔格式變了：%s", data)
 	}
 	must(t, platform.AtomicWrite(path, old.ReplaceAll(data, []byte("state: stuck")), 0600))
+	f.m.dispatchMu.Lock() // 重讀存檔會換掉派送器也在讀的表：先 dispatchMu 再 mu
 	f.m.mu.Lock()
 	err = f.m.restore()
 	f.m.mu.Unlock()
+	f.m.dispatchMu.Unlock()
 	must(t, err)
 	if st := f.sessionState(t, "code"); st != sdk.SessionStateIdle {
 		t.Fatalf("stuck 載入要當待命：%s", st)

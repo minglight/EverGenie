@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/minglight/evergenie/internal/base/platform"
 	"github.com/minglight/evergenie/sdk"
@@ -158,6 +159,11 @@ func (s Service) Loaded(ctx context.Context) (loaded, running bool, pid int) {
 	return true, running, pid
 }
 
+// 重裝時卸掉舊的之後，載入最多試幾次、每次隔多久。
+const reloadTries = 15
+
+var reloadWait = time.Second
+
 // Install 寫 plist 並載入（已經載入的先卸掉再載入，所以可以重跑來更新）。家必須有 home.toml，執行檔必須存在。
 func (s Service) Install(ctx context.Context) ([]string, error) {
 	if ProcessMode() {
@@ -187,12 +193,19 @@ func (s Service) Install(ctx context.Context) ([]string, error) {
 	if s.dry() {
 		return append(lines, "（--root 模式：沒有呼叫 launchctl）"), nil
 	}
+	tries := 1
 	if loaded, _, _ := s.Loaded(ctx); loaded {
 		if out, code := s.launchctl(ctx, "bootout", s.target()); code != 0 {
 			return lines, platform.Unavailable("卸不掉舊的服務：" + oneLine(out))
 		}
+		tries = reloadTries // bootout 回來時舊的可能還沒收完，這時載入會失敗，等一下就好
 	}
-	if out, code := s.launchctl(ctx, "bootstrap", s.domain(), plist); code != 0 {
+	out, code := s.launchctl(ctx, "bootstrap", s.domain(), plist)
+	for i := 1; code != 0 && i < tries && ctx.Err() == nil; i++ {
+		time.Sleep(reloadWait)
+		out, code = s.launchctl(ctx, "bootstrap", s.domain(), plist)
+	}
+	if code != 0 {
 		return lines, platform.Unavailable("載入服務失敗：" + oneLine(out))
 	}
 	return append(lines, "已載入 "+s.Spec.label()+"（登入就會啟動，掛了會自動重開）"), nil

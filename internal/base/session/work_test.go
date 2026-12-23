@@ -794,9 +794,12 @@ func TestWorkQueueSurvivesRestart(t *testing.T) {
 	must(t, w.m.flushDirty())
 	// 重新讀狀態檔：排隊、提問的對應都還在。
 	m := w.m
+	m.dispatchMu.Lock() // 重讀存檔會換掉派送器也在讀的表：先 dispatchMu 再 mu
 	m.mu.Lock()
-	must(t, m.restore())
+	err := m.restore()
 	m.mu.Unlock()
+	m.dispatchMu.Unlock()
+	must(t, err)
 	if e := m.entries["code-sec-2"]; e == nil || e.session.QueuedAt.IsZero() || e.workAsk != n.ID || m.workAsks[n.ID] != "code-sec-2" || e.session.Task != "SEC-2" {
 		t.Fatalf("重開機後排隊與提問要還在：%+v", e)
 	}

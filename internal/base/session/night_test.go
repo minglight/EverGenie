@@ -97,6 +97,7 @@ func TestNightSweepRemembersClearAcrossRestart(t *testing.T) {
 	f.spoke(t)
 	_, err := f.m.Command(context.Background(), "code", sdk.SessionCommandClear, "", "owner(web)")
 	must(t, err)
+	f.m.dispatchMu.Lock() // 重讀存檔會換掉派送器也在讀的表：先 dispatchMu 再 mu
 	f.m.mu.Lock()
 	f.m.entries["code"].session.LastSummary = &sdk.SessionSummary{Text: "- 一件事", At: f.h.Clock.Now()}
 	want := f.m.entries["code"].clearedAt
@@ -104,6 +105,7 @@ func TestNightSweepRemembersClearAcrossRestart(t *testing.T) {
 	err = f.m.restore()
 	e := f.m.entries["code"]
 	f.m.mu.Unlock()
+	f.m.dispatchMu.Unlock()
 	must(t, err)
 	if want.IsZero() || !e.clearedAt.Equal(want) || e.session.LastSummary == nil || e.session.LastSummary.Text != "- 一件事" {
 		t.Fatalf("要讀得回清掉的時間與摘要：%v %+v", e.clearedAt, e.session.LastSummary)

@@ -18,6 +18,7 @@ type fakeRunner struct {
 	calls  []string
 	script map[string]reply
 	have   map[string]string // LookPath 找得到的程式
+	busy   int               // 前幾次 launchctl bootstrap 回「還沒收完」
 }
 type reply struct {
 	out  string
@@ -29,6 +30,10 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (string
 	defer f.mu.Unlock()
 	line := strings.TrimSpace(name + " " + strings.Join(args, " "))
 	f.calls = append(f.calls, line)
+	if f.busy > 0 && strings.HasPrefix(line, "launchctl bootstrap") {
+		f.busy--
+		return "Bootstrap failed: 5: Input/output error", 5
+	}
 	best, bestLen := reply{"沒有這個指令", 127}, -1
 	for prefix, r := range f.script {
 		if strings.HasPrefix(line, prefix) && len(prefix) > bestLen {
@@ -548,5 +553,35 @@ func TestTailscaleDownClearsOnlyOwnService(t *testing.T) {
 	f.script[tsBin+" serve get-config --all"] = serveConfig(map[string]string{"svc:genie-amy-mini": "http://127.0.0.1:8851"})
 	if _, err := (Tailscale{Runner: f, Home: home}).Down(ctx); err == nil || !strings.Contains(platformMessage(err), "8851") || f.called(tsBin+" serve clear") {
 		t.Fatalf("指到別處不該 clear：%v %v", err, f.calls)
+	}
+}
+
+// 重裝時舊的服務還沒收完，載入會先失敗：等一下再試就好；第一次裝（沒有舊的）失敗就照實說，不重試；一直不好也要說失敗。
+func TestServiceReinstallWaitsForOldOne(t *testing.T) {
+	t.Setenv(ServiceModeEnv, "")
+	old := reloadWait
+	reloadWait = 0
+	t.Cleanup(func() { reloadWait = old })
+	for _, c := range []struct {
+		name   string
+		loaded bool
+		busy   int
+		ok     bool
+		tries  int
+	}{{"退到一半", true, 3, true, 4}, {"一直退不完", true, 99, false, reloadTries}, {"第一次裝就失敗", false, 1, false, 1}} {
+		f := &fakeRunner{busy: c.busy, script: map[string]reply{"launchctl bootstrap": {"", 0}, "launchctl bootout": {"", 0}, "launchctl print": {"Could not find service", 113}}}
+		if c.loaded {
+			f.script["launchctl print"] = reply{"x = {\n\tstate = running\n\tpid = 1\n}", 0}
+		}
+		_, err := Service{Runner: f, Dir: t.TempDir(), UID: 501, Spec: ServiceSpec{Exe: testExe(t), Home: testHome(t)}}.Install(context.Background())
+		n := 0
+		for _, call := range f.calls {
+			if strings.HasPrefix(call, "launchctl bootstrap") {
+				n++
+			}
+		}
+		if (err == nil) != c.ok || n != c.tries {
+			t.Fatalf("%s：err=%v，載入試了 %d 次", c.name, err, n)
+		}
 	}
 }
