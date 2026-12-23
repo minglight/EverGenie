@@ -233,10 +233,10 @@ func TestStuckWithoutMarkerStaysStopped(t *testing.T) {
 	}
 	_ = os.Remove(filepath.Join(w.dir, "behave-workshop"))
 	w.cli("resume")
-	w.reach(1, StateDone)
+	w.reach(1, StateRolled) // 結束碼 3：叫它繼續是退回，不是再上一次
 }
 
-// H6：硬碟突然完全寫不進去：這一支記在記憶體裡停著；重開後照留下來的部署結果再停一次，不重做部署。
+// H6：進度資料夾突然寫不進去：停下來的記號改放別的地方；重開後看得出還停著，不重做部署。連那裡也寫不進去的在 TestStopWithoutItemSurvivesRestart。
 func TestStuckOnReadOnlyDisk(t *testing.T) {
 	w := newWorld(t)
 	w.write(filepath.Join(w.dir, "behave-workshop"), "readonly")
@@ -251,7 +251,7 @@ func TestStuckOnReadOnlyDisk(t *testing.T) {
 	}
 	w.reach(1, StateDeploy)
 	serve(failLimit + 1)
-	if w.s.halted == nil {
+	if !w.s.paused().stuck() {
 		t.Fatal("記不下去也要停")
 	}
 	w.mustTell("一直走不下去")
@@ -262,8 +262,8 @@ func TestStuckOnReadOnlyDisk(t *testing.T) {
 	w.restart()
 	serve(20)
 	want(t, "重開後也不重做", w.deploys(), "workshop")
-	if w.s.halted == nil {
-		t.Error("重開後要看得出上次沒寫成")
+	if !w.s.Store.Paused().stuck() {
+		t.Error("重開後要看得出還停著")
 	}
 	for _, d := range []string{root, w.s.Store.queue()} {
 		if err := os.Chmod(d, 0o700); err != nil {
@@ -410,10 +410,14 @@ func TestErrorBurstIsSeenEarly(t *testing.T) {
 	}
 	w.one(map[string]string{"app.txt": "x\n"})
 	w.reach(1, StateSoak)
-	for i := range 20 {
-		w.errs["workshop"] = append(w.errs["workshop"], w.now.Add(time.Duration(i)*time.Second))
+	for i := range 40 { // 每 10 秒一筆，一直在噴
+		w.errs["workshop"] = append(w.errs["workshop"], w.now.Add(time.Duration(i)*10*time.Second))
 	}
+	from := w.now
 	has(t, "原因", w.reach(1, StateRolled).Failure, "錯誤紀錄變多")
+	if took := w.now.Sub(from); took > 10*time.Minute {
+		t.Errorf("要很快看得出來：%s", took)
+	}
 }
 
 // 已經是最新的家不重做：上線前有人先部署過這一版。

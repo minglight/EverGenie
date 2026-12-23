@@ -21,7 +21,8 @@ const (
 
 // ShipBeat 是心跳檔的內容。
 type ShipBeat struct {
-	At time.Time `json:"at"`
+	At   time.Time `json:"at"`
+	Mode string    `json:"mode,omitempty"` // 執行中的模式；空＝讀不懂設定檔、停著
 }
 
 // NotifyFunc 發一則通知；測試用假的。
@@ -44,7 +45,7 @@ func (s *Service) watchShip(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("讀不到上線程式的心跳：%w", err)
 	}
 	silent := s.Now().Sub(beat.At)
-	if silent <= shipSilent {
+	if silent <= shipSilent && silent >= -shipSilent { // 比現在晚很多＝時鐘往回跳過，那個時間不能當成還活著
 		s.beatSeen, s.beatTold = time.Time{}, false
 		return nil
 	}
@@ -56,7 +57,7 @@ func (s *Service) watchShip(ctx context.Context, cfg Config) error {
 		return nil
 	}
 	err = s.Notify(ctx, &sdk.NotifySendRequest{Agent: actor, Category: sdk.CategoryApprove, Urgent: true, Title: "上線程式沒有在動了",
-		Context: fmt.Sprintf("它最後一次有動靜是 %s（%d 分鐘前）。這段時間不會自動上線，已經換上去的也沒有人看著、壞了不會自動退回。", beat.At.Local().Format("01-02 15:04"), int(silent.Minutes())),
+		Context: fmt.Sprintf("它最後一次有動靜是 %s（那之後過了 %d 分鐘）。這段時間不會自動上線，已經換上去的也沒有人看著、壞了不會自動退回。", beat.At.Local().Format("01-02 15:04"), int(max(silent, 0).Minutes())),
 		Todo:    "請秘書照維運手冊「上線程式」看它為什麼停", Options: []string{"知道了"}, By: &sdk.Actor{Name: actor}})
 	s.beatTold = err == nil
 	return err

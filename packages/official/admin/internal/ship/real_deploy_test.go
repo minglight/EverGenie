@@ -41,7 +41,7 @@ func newRealWorld(t *testing.T) realWorld {
 		"EVERGENIE_DEPLOY_MINI_REPO": w.repo("mini"), "EVERGENIE_DEPLOY_OFFICE_REPO": w.repo("office"),
 		"EVERGENIE_DEPLOY_WORKSHOP_REPO": w.repo("workshop"), "EVERGENIE_DEPLOY_WORKSHOP_HOME": r.fake + "/ws",
 		"EVERGENIE_DEPLOY_MINI_DEV_REPO": w.repo("mini-dev"), "EVERGENIE_DEPLOY_MINI_DEV_HOME": r.fake + "/devhome"}
-	wrap := "#!/usr/bin/env bash\necho \"$*\" >>'" + filepath.Join(w.dir, "deploys") + "'\n"
+	wrap := "#!/usr/bin/env bash\ncase \"$1\" in --check-rollback) ;; *) echo \"$*\" >>'" + filepath.Join(w.dir, "deploys") + "' ;; esac\n"
 	for k, v := range vars {
 		wrap += "export " + k + "=\"" + v + "\"\n"
 	}

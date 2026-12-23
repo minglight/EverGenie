@@ -103,8 +103,11 @@ type Item struct {
 	Homes     map[string]*HomeRun `json:"homes,omitempty"`
 	SoakUntil time.Time           `json:"soak_until,omitzero"`
 	LastProbe time.Time           `json:"last_probe,omitzero"`
-	Bad       int                 `json:"bad,omitempty"`  // 連續幾次看起來不健康
-	Lost      int                 `json:"lost,omitempty"` // 連續幾次連不上那台
+	Bad       int                 `json:"bad,omitempty"`   // 連續幾次看起來不健康
+	Lost      int                 `json:"lost,omitempty"`  // 連續幾次連不上那台
+	Cut       int                 `json:"cut,omitempty"`   // 部署到一半連線斷了，連續幾次
+	Busy      time.Time           `json:"busy,omitzero"`   // 從什麼時候開始等另一支部署工具做完
+	Broke     string              `json:"broke,omitempty"` // 換上去沒過、也換不回去：有人處理好之後走退回，不再部署同一版
 
 	Failure string `json:"failure,omitempty"` // 為什麼退
 	ByOwner bool   `json:"by_owner,omitempty"`
@@ -129,7 +132,12 @@ type HomeRun struct {
 	Half     bool      `json:"half,omitempty"` // 部署斷在一半：執行檔可能已經換成新的，家還跑著舊的
 	Talked   bool      `json:"talked,omitempty"`
 	Skipped  string    `json:"skipped,omitempty"`
-	Repo     string    `json:"repo,omitempty"` // 部署前它的程式資料夾停在哪個 commit，退回後也要是它（官方套件直接從那裡讀）
+	TalkAt   time.Time `json:"talk_at,omitzero"` // 上次試對話有回的時間
+	Remind   []string  `json:"remind,omitempty"` // 看到的、跟這一版無關的問題，寫進完成通知
+	Looked   time.Time `json:"looked,omitzero"`  // 上次看錯誤紀錄的時間
+	Noise    int       `json:"noise,omitempty"`  // 錯誤紀錄比上線前多、而且還在增加，看到過幾次
+	Grew     time.Time `json:"grew,omitzero"`    // 上次看到還在增加的時間
+	Repo     string    `json:"repo,omitempty"`   // 部署前它的程式資料夾停在哪個 commit，退回後也要是它（官方套件直接從那裡讀）
 
 	// 退回的進度
 	Swapped  bool      `json:"swapped,omitempty"`  // 部署工具說換回了；還要自己看過才算退好
@@ -235,6 +243,12 @@ func (s Store) pausePath(kind string) string {
 func (s Store) pause(kind string) *Pause {
 	var p Pause
 	err := readJSON(s.pausePath(kind), &p)
+	if kind == pauseStuck && err != nil {
+		var spare Pause
+		if serr := readJSON(s.spareStuck(), &spare); !os.IsNotExist(serr) {
+			p, err = spare, serr
+		}
+	}
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -271,7 +285,16 @@ type resumed struct {
 
 func (s Store) resumedPath() string { return filepath.Join(s.Root, "resumed.json") }
 
-func (s Store) SetPause(p Pause) error { return writeJSON(s.pausePath(p.Kind), p) }
+// SetPause 記下停著。stuck 檔寫不成時改放 logs/（另一個資料夾）：不屬於任何一件的停下來沒有別的地方記，重開後不能忘。
+func (s Store) SetPause(p Pause) error {
+	err := writeJSON(s.pausePath(p.Kind), p)
+	if err != nil && p.Kind == pauseStuck && writeJSON(s.spareStuck(), p) == nil {
+		return nil
+	}
+	return err
+}
+
+func (s Store) spareStuck() string { return filepath.Join(s.Root, "logs", "stuck.json") }
 
 // Resume 解除一個：先解等人處理的；主人另外叫過停的話那個還在，回給呼叫的人說清楚。
 func (s Store) Resume() (left *Pause, err error) {
@@ -294,8 +317,14 @@ func (s Store) Resume() (left *Pause, err error) {
 			return nil, err
 		}
 	}
-	if err := os.Remove(s.pausePath(now.Kind)); err != nil && !os.IsNotExist(err) {
-		return nil, err
+	paths := []string{s.pausePath(now.Kind)}
+	if now.Kind == pauseStuck {
+		paths = append(paths, s.spareStuck())
+	}
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
 	}
 	return s.Paused(), nil
 }

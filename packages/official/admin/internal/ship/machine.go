@@ -36,6 +36,8 @@ type Ship struct {
 	flushAt time.Time // 送不出去的下次什麼時候再試
 	loose   []Message // 寫不進 outbox 的通知（硬碟滿了）；這時最需要說話
 	step    atomic.Int64
+	netWait time.Duration // 測試用：git 連網路最多等多久
+	mode    atomic.Value  // 執行中的模式，寫進心跳用
 }
 
 // New 用正式的零件組一支；self 是這支執行檔的位置（引擎放在它旁邊）。
@@ -63,7 +65,7 @@ const (
 )
 
 func (s *Ship) logs() string    { return filepath.Join(s.Store.Root, "logs") }
-func (s *Ship) checkout() repo  { return repo{s.Cfg.Checkout} }
+func (s *Ship) checkout() repo  { return repo{dir: s.Cfg.Checkout, wait: s.netWait} }
 func (s *Ship) toolDir() string { return filepath.Join(s.Store.Root, "work", "tools") }
 
 func (s *Ship) logf(format string, args ...any) {
@@ -80,6 +82,10 @@ func (s *Ship) Serve(ctx context.Context) error {
 	}
 	defer unlock()
 	s.logf("上線程式開始，模式 %s", s.Cfg.Mode)
+	s.mode.Store(s.Cfg.Mode)
+	if why := s.Cfg.lonely(); why != "" {
+		s.logf("%s", why)
+	}
 	stopBeat := s.startBeat(ctx)
 	defer stopBeat()
 	pruned := ""
@@ -121,7 +127,8 @@ func (s *Ship) startBeat(ctx context.Context) (stop func()) {
 		if at := s.step.Load(); at != 0 && time.Since(time.Unix(0, at)) > limit {
 			return
 		}
-		if err := writeJSON(filepath.Join(s.Store.Root, run.ShipBeatName), run.ShipBeat{At: s.Now()}); err != nil {
+		mode, _ := s.mode.Load().(string)
+		if err := writeJSON(filepath.Join(s.Store.Root, run.ShipBeatName), run.ShipBeat{At: s.Now(), Mode: mode}); err != nil {
 			s.logf("寫不了心跳：%v", err)
 		}
 	}
@@ -273,6 +280,7 @@ func (s *Ship) look(ctx context.Context) bool {
 	}
 	if err != nil {
 		s.Cfg.Mode = ""
+		s.mode.Store("")
 		why := tilde("設定檔有問題，不知道現在是哪個模式，先不往下做：" + err.Error())
 		if now := s.paused(); !now.stuck() || !strings.Contains(now.Reason, why) {
 			s.stop(ctx, nil, why)
@@ -282,6 +290,7 @@ func (s *Ship) look(ctx context.Context) bool {
 	if s.Cfg.Mode != c.Mode {
 		s.logf("模式是 %s", c.Mode)
 		s.Cfg.Mode = c.Mode
+		s.mode.Store(c.Mode)
 	}
 	return true
 }
@@ -412,7 +421,9 @@ func (s *Ship) merging(ctx context.Context, it *Item) error {
 		return s.mergeUndo(ctx, it)
 	}
 	ref := fmt.Sprintf("refs/ship/%d", it.ID)
-	if _, err := r.run(ctx, "fetch", "-q", "--no-tags", it.Repo, "+refs/heads/"+it.Branch+":"+ref); err != nil {
+	if _, err := r.net(ctx, "fetch", "-q", "--no-tags", it.Repo, "+refs/heads/"+it.Branch+":"+ref); isLater(err) {
+		return err
+	} else if err != nil {
 		return s.giveBack(ctx, it, "抓不到交件的分支："+err.Error())
 	}
 	if ok, err := r.ancestor(ctx, it.SHA, ref); err != nil || !ok {
@@ -870,6 +881,9 @@ func (s *Ship) jobResult(name, what string, rc int, err error) (why string, _ er
 		s.jobs.forget(name)
 		_ = os.RemoveAll(filepath.Join(s.logs(), name+".d"))
 		return "", errors.New(what + "一直等不到別的測試跑完")
+	case (errors.Is(err, errJobTimeout) || err == nil && rc != 0) && s.jobs.slept(name):
+		s.jobs.forget(name)
+		return "", errors.New(what + "跑到一半電腦睡著過，結果不準，重跑一次")
 	case errors.Is(err, errJobTimeout):
 		return fmt.Sprintf("%s超過 %d 分鐘還沒跑完", what, s.Cfg.Check.TimeoutMinutes), nil
 	case err != nil:
@@ -985,7 +999,7 @@ func (s *Ship) askOwner(ctx context.Context, it *Item) error {
 
 // askedOwner 看等主人點頭的那一件有沒有結果；moved＝有往前。
 func (s *Ship) askedOwner(ctx context.Context, it *Item) (moved bool, err error) {
-	if s.Now().Sub(it.LastProbe) < probeEvery {
+	if s.since(it.LastProbe) < probeEvery {
 		return false, nil
 	}
 	it.LastProbe = s.Now()
@@ -1087,6 +1101,9 @@ func (s *Ship) finish(ctx context.Context, it *Item) error {
 				notes = append(notes, h.Name+"："+run.Skipped)
 			} else if !run.Baseline.Talk {
 				notes = append(notes, h.Name+"：上線前測試對話就沒有回，這次沒辦法拿它確認")
+			}
+			for _, note := range run.Remind {
+				notes = append(notes, h.Name+"："+note)
 			}
 		}
 	}

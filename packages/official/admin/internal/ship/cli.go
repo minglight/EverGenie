@@ -165,7 +165,7 @@ func submit(ctx context.Context, s *Ship, it *Item, out io.Writer) error {
 		return errors.New("--repo 要寫分支所在的 repo 資料夾")
 	}
 	it.Repo = path
-	r := repo{path}
+	r := repo{dir: path}
 	if it.SHA, err = r.rev(ctx, "refs/heads/"+it.Branch); err != nil {
 		return fmt.Errorf("在 %s 找不到分支 %s", path, it.Branch)
 	}
@@ -278,7 +278,7 @@ func status(s *Ship, asJSON, history bool, out io.Writer) error {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(map[string]any{"mode": s.Cfg.Mode, "running": running, "paused": s.Store.Paused(), "streak": memo.Streak, "publish": memo.PublishResult, "items": show,
-			"beat": beat.At, "unsent": waiting, "unsendable": bad})
+			"beat": beat.At, "running_mode": beat.Mode, "warning": s.Cfg.lonely(), "unsent": waiting, "unsendable": bad})
 	}
 	state := "在跑"
 	if !running {
@@ -287,6 +287,16 @@ func status(s *Ship, asJSON, history bool, out io.Writer) error {
 	fmt.Fprintf(out, "上線程式%s；模式 %s；連續 %d 件上線沒退版\n", state, s.Cfg.Mode, memo.Streak)
 	if !beat.At.IsZero() {
 		fmt.Fprintln(out, "最後心跳："+beat.At.In(s.Cfg.loc).Format("01-02 15:04"))
+	}
+	if running && beat.Mode != s.Cfg.Mode {
+		now := beat.Mode
+		if now == "" {
+			now = "不知道（它讀不懂設定檔，先停著）"
+		}
+		fmt.Fprintf(out, "執行中的那支現在的模式：%s（設定剛改的話，它下一步就會換；心跳一分鐘才更新一次）\n", now)
+	}
+	if why := s.Cfg.lonely(); why != "" {
+		fmt.Fprintln(out, why)
 	}
 	if waiting > 0 {
 		fmt.Fprintf(out, "有 %d 則通知送不出去，會一直試（每個家都送不到：%s）\n", waiting, tilde(s.outbox()))

@@ -289,6 +289,7 @@ func TestLostDeployChecksVersionBeforeRedoing(t *testing.T) {
 				t.Fatal(err)
 			}
 			if c.swapped {
+				w.git(w.repo("workshop"), "pull", "-q", "--ff-only")
 				w.write(filepath.Join(w.dir, "homes", "workshop"), "1.0.0-9-g"+it.Merge[:8])
 			}
 			w.restart()

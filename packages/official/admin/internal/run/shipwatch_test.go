@@ -57,4 +57,7 @@ func TestShipSilenceIsReported(t *testing.T) {
 	round(time.Minute, 1, "好了")
 	round(20*time.Minute, 1, "又停")
 	round(5*time.Minute, 2, "再說一次")
+	beat()
+	round(-2*time.Hour, 2, "時鐘往回跳，第一次看到")
+	round(5*time.Minute, 3, "心跳還停在未來的那個時間＝沒有在動")
 }

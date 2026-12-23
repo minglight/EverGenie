@@ -121,7 +121,7 @@ func DefaultConfig() Config {
 		Publish:  PublishConfig{Weekday: 1, Time: "10:00"},
 		Review:   ReviewConfig{Effort: "high", TimeoutSeconds: 1200, ChunkBytes: 160_000, MaxChunks: 4},
 		Check:    CheckConfig{Command: []string{"scripts/release-check.sh"}, TimeoutMinutes: 180, DeployMinutes: 15},
-		SSH:      []string{"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"},
+		SSH:      []string{"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"},
 	}
 }
 
@@ -263,6 +263,14 @@ func (c *Config) notifyHomes() []Home {
 		}
 	}
 	return out
+}
+
+// lonely：收得到通知的家只有一個時要說的警告；它自己壞了的話，停下來、退回都沒有人知道。
+func (c *Config) lonely() string {
+	if len(c.notifyHomes()) > 1 {
+		return ""
+	}
+	return "注意：設定裡能收通知的家只有一個，它壞了就沒有人會知道這支停下來；homes 要把每個家都列上"
 }
 
 // located 補上這台的家的 socket、看板與紀錄位置；每次用的時候才讀那個家的設定（它可能剛改過 port）。

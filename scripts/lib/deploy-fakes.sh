@@ -11,9 +11,25 @@ mkfakes() {
   cat >"$f/ssh" <<'EOF'
 #!/usr/bin/env bash
 # 假 ssh：記下呼叫，只認 test-mini（測試設定檔給的 mini），把最後的指令在本機跑
+opts=""; while [ "$1" = -o ]; do opts="$opts $2"; shift 2; done
+echo "$opts" >>"$EVERGENIE_FAKE/ssh-opts.log"
 echo "ssh $*" >>"$EVERGENIE_FAKE/ssh.log"
 host="$1"; shift
 [ "$host" = test-mini ] || { echo "假 ssh：不認得的主機 $host" >&2; exit 255; }
+# 斷線：cut 檔第一行是哪一支指令（字串）、第二行怎麼斷（before＝沒送到；after＝做完了才斷；background＝那台還在做、這邊先斷）、
+# 第三行之後連不上幾次（down 檔）。只斷一次。
+if [ "$(cat "$EVERGENIE_FAKE/down" 2>/dev/null || echo 0)" -gt 0 ]; then echo $(($(cat "$EVERGENIE_FAKE/down") - 1)) >"$EVERGENIE_FAKE/down"; exit 255; fi
+what="$(sed -n 1p "$EVERGENIE_FAKE/cut" 2>/dev/null)"
+if [ -n "$what" ]; then
+  case "$*" in *"$what"*)
+    how="$(sed -n 2p "$EVERGENIE_FAKE/cut")"; sed -n 3p "$EVERGENIE_FAKE/cut" >"$EVERGENIE_FAKE/down"; rm -f "$EVERGENIE_FAKE/cut"
+    case "$how" in
+      after) (eval "$*") >/dev/null 2>&1 ;;
+      background) (eval "$*") >/dev/null 2>&1 & sleep 0.3 ;;
+    esac
+    echo "假 ssh：斷線" >&2; exit 255 ;;
+  esac
+fi
 eval "$*"
 EOF
   cat >"$f/make" <<'EOF'
@@ -21,11 +37,15 @@ EOF
 echo "make $* (in $PWD)" >>"$EVERGENIE_FAKE/make.log"
 v="$(scripts/version.sh)"
 mkdir -p bin
+# slow-make：編很久（連線斷了它還在那台編）；編到一半的執行檔看得出來
+if [ -e "$EVERGENIE_FAKE/slow-make" ]; then echo partial >bin/evergenie; sleep 3; echo "make done" >>"$EVERGENIE_FAKE/make.log"; fi
 if [ "$(cat "$EVERGENIE_FAKE/mode" 2>/dev/null)" = build ] && [ "$v" = "$(cat "$EVERGENIE_FAKE/bad-version" 2>/dev/null)" ]; then
   echo partial >bin/evergenie
   echo "假 make：編不過" >&2
   exit 2
 fi
+# build255：編譯的指令自己回 255（ssh 斷線也是 255，兩件事要分得開）
+if [ "$(cat "$EVERGENIE_FAKE/mode" 2>/dev/null)" = build255 ] && [ "$v" = "$(cat "$EVERGENIE_FAKE/bad-version" 2>/dev/null)" ]; then exit 255; fi
 echo "built:$v" >bin/evergenie
 EOF
   cat >"$f/evergenie" <<'EOF'
@@ -82,6 +102,17 @@ case "$1 $2" in
     if [ "$mode" = doctor-ws ] && isbad && [ "${EVERGENIE_HOME##*/}" = ws ]; then echo "【資料】"; echo "  ✗ 工坊的資料庫打不開"; echo "1 項要處理"; exit 1; fi
     # slow：剛重開時新程式還沒起來，第一次 doctor 說沒在跑
     if [ "$mode" = slow ] && isbad && [ ! -e "$EVERGENIE_FAKE/slow-doctor" ]; then : >"$EVERGENIE_FAKE/slow-doctor"; echo "  ✗ evergenie 沒在跑"; echo "1 項要處理"; exit 1; fi
+    # doctor-data／doctor-mixed：跟版本無關的紅字（主人的一筆資料寫壞）；mixed 另外還有一項真的壞了。--json 才看得到項目代號
+    case "$mode" in doctor-data | doctor-mixed)
+      if [ "$2" = --json ]; then
+        printf '{"checks":[{"id":"config.version","group":"config","ok":true,"severity":"ok","detail":"核心版本：%s"},{"id":"data.invalid","group":"data","ok":false,"severity":"error","detail":"task X-1 {壞了}"}' "$running"
+        [ "$mode" = doctor-data ] || printf ',{"id":"packages.broken","group":"packages","ok":false,"severity":"error","detail":"y"}'
+        printf ']}\n'
+      else
+        echo "  ✓ 核心版本：$running"; echo "  ✗ task X-1 {壞了}"; echo "1 項要處理"
+      fi
+      exit 1 ;;
+    esac
     if [ "$mode" = doctor ] && isbad; then echo "【資料】"; echo "  ✗ 資料庫打不開"; echo "1 項要處理"; exit 1; fi
     # doctor-dev：只有 mini 開發家在新版有紅字
     if [ "$mode" = doctor-dev ] && isbad && [ "${EVERGENIE_HOME:-}" = "$EVERGENIE_FAKE/devhome" ]; then echo "【資料】"; echo "  ✗ 開發家的資料庫打不開"; echo "1 項要處理"; exit 1; fi
@@ -106,7 +137,12 @@ case "$1 $2" in
     echo "report ${EVERGENIE_HOME:-}" >>"$EVERGENIE_FAKE/data.log"; echo "主人自己的套件都正常，沒有要交給秘書的" ;;
   "upgrade --status")
     if [ "$mode" = nostatus ]; then echo "當掉了" >&2; exit 1; fi
-    if [ "$mode" = migrated ]; then echo '{"current":"x","awaiting_accept":{"from":"a","to":"b","migrations":["pkg.health.v2"]}}'; else echo '{"current":"x"}'; fi ;;
+    # migrated：現在這一版整理過資料；migrated-before：整理資料的是更早的版本；migrated-odd：看不出是哪一版
+    case "$mode" in
+      migrated) to="$running" ;; migrated-before) to=更早的版本 ;; migrated-odd) to="" ;;
+      *) echo "{\"current\":\"$running\"}"; exit 0 ;;
+    esac
+    echo "{\"awaiting_accept\":{\"from\":\"a\",\"to\":\"$to\",\"migrations\":[\"pkg.health.v2\"]},\"check\":{\"current\":\"別的\",\"list\":[{\"current\":\"別的\"}]},\"current\":\"$running\",\"state\":{\"current\":\"別的\"}}" ;;
   *) echo "假 evergenie：不認得 $*" >&2; exit 64 ;;
 esac
 EOF
@@ -145,8 +181,8 @@ EOF
 
 fakestate() {
   local d="$1"
-  : >"$d/ssh.log"; : >"$d/restarts.log"; : >"$d/make.log"; : >"$d/curl.log"; : >"$d/doctor.log"; : >"$d/launchctl.log"; : >"$d/say.log"
-  rm -f "$d/mode" "$d/bad-version" "$d/launchctl-fail" "$d/dev-stopped" "$d/dev-wrong-service" "$d/say-fail" "$d/pushed"
+  : >"$d/ssh.log"; : >"$d/restarts.log"; : >"$d/make.log"; : >"$d/curl.log"; : >"$d/doctor.log"; : >"$d/launchctl.log"; : >"$d/say.log"; : >"$d/ssh-opts.log"
+  rm -f "$d/mode" "$d/bad-version" "$d/launchctl-fail" "$d/dev-stopped" "$d/dev-wrong-service" "$d/say-fail" "$d/pushed" "$d/cut" "$d/down" "$d/slow-make"
   echo agent.family.tick >"$d/timers"
   rm -rf "$d/home"; mkdir -p "$d/home/Library/LaunchAgents"
   printf '775\t0\tagent.family.tailscale\n-\t0\tagent.family.tick\n761\t0\tagent.family.board\n501\t0\tcom.evergenie.serve\n' >"$d/launchctl"

@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -50,21 +52,67 @@ type Homes interface {
 
 var errUnreachable = errors.New("連不到那台電腦")
 
-// worse 拿現在跟上線前比，回哪裡變差（空＝沒有變差）。上線前就有的問題不怪這一件。
-func (p Probe) worse(before Probe) string {
+// 健康檢查裡跟跑哪一版無關的紅字：主人某一筆資料寫壞、某個排程寫錯。退回去也不會好，所以只提醒。
+var notOurs = map[string]string{"data.invalid": "有資料寫壞（data.invalid）", "schedule.jobs": "有排程要處理（schedule.jobs）"}
+
+// stuckCheck：有對話卡住；每個卡住的對話一條。一個可能只是剛好（問題很大、模型慢），要別的證據才算這一版的錯。
+const (
+	stuckCheck = "sessions.stuck"
+	stuckMany  = 2 // 上線前沒有、現在一次卡住這麼多個，就算這一版的錯
+)
+
+// ours 是跟版本有關的紅字。
+func (p Probe) ours() (ids []string) {
+	for _, id := range p.Errors {
+		if notOurs[id] == "" && id != stuckCheck {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func (p Probe) count(id string) (n int) {
+	for _, e := range p.Errors {
+		if e == id {
+			n++
+		}
+	}
+	return n
+}
+
+// compared 是拿現在跟上線前比的結果。
+type compared struct {
+	bad   string   // 變差了（空＝沒有）
+	stuck bool     // 上線前沒有、現在有一個對話卡住：測試對話也不通才算壞
+	notes []string // 跟這一版無關，只提醒
+}
+
+// compare 拿現在跟上線前比。上線前就有的問題不怪這一件；錯誤紀錄另外看（louder）。
+func (p Probe) compare(before Probe) (c compared) {
 	var bad []string
 	if p.Down {
-		return "家沒有回應"
+		c.bad = "家沒有回應"
+		return c
 	}
 	known := map[string]bool{}
 	for _, id := range before.Errors {
 		known[id] = true
 	}
 	var fresh []string
-	for _, id := range p.Errors {
+	for _, id := range p.ours() {
 		if !known[id] {
 			fresh = append(fresh, id)
 		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(notOurs)) {
+		if p.count(id) > 0 {
+			c.notes = append(c.notes, notOurs[id]+"，跟這一版無關，請負責的秘書處理")
+		}
+	}
+	if n := p.count(stuckCheck); before.count(stuckCheck) == 0 && n >= stuckMany {
+		bad = append(bad, fmt.Sprintf("上線前沒有對話卡住，現在卡住 %d 個", n))
+	} else {
+		c.stuck = n > 0 && before.count(stuckCheck) == 0
 	}
 	if len(fresh) > 0 {
 		bad = append(bad, "健康檢查多了要處理的："+strings.Join(fresh, "、"))
@@ -72,17 +120,61 @@ func (p Probe) worse(before Probe) string {
 	if !p.Board && before.Board {
 		bad = append(bad, "看板打不開")
 	}
-	// 照一樣長的時間比：換上才 10 分鐘就只跟上線前那 10 分鐘比，不然壞了也要等到快一小時才看得出來
-	old, span := 0, p.At.Sub(p.Since)
-	for _, at := range before.Logs {
-		if before.At.Sub(at) <= span {
-			old++
+	c.bad = strings.Join(bad, "；")
+	return c
+}
+
+// usual 是上線前最後 span 這麼長的時間裡有幾筆錯誤紀錄。
+func (p Probe) usual(span time.Duration) (n int) {
+	for _, at := range p.Logs {
+		if p.At.Sub(at) <= span {
+			n++
 		}
 	}
-	if len(p.Logs) > old+logSlack {
-		bad = append(bad, fmt.Sprintf("錯誤紀錄變多（一樣長的時間裡，上線前 %d 筆，上線後 %d 筆）", old, len(p.Logs)))
+	return n
+}
+
+// louder：錯誤紀錄是不是比上線前多。照一樣長的時間比：換上才 10 分鐘就只跟上線前那 10 分鐘比，不然壞了也要等到快一小時才看得出來。
+func (p Probe) louder(before Probe) string {
+	if old := before.usual(p.At.Sub(p.Since)); len(p.Logs) > old+logSlack {
+		return fmt.Sprintf("錯誤紀錄變多（一樣長的時間裡，上線前 %d 筆，上線後 %d 筆）", old, len(p.Logs))
 	}
-	return strings.Join(bad, "；")
+	return ""
+}
+
+const calmAfter = 5 * time.Minute // 這麼久沒有再增加，就不算一直在噴
+
+// hear 記下這次看到的錯誤紀錄；比上線前多、而且從上次看之後又增加了，才多算一次（run.Noise）。
+// 重開時噴的那一批會一直留在要看的時間裡，不能讓同一批每看一次就算一次。
+func (run *HomeRun) hear(p Probe) (why string) {
+	why, seen := p.louder(run.Baseline), run.Looked
+	run.Looked = p.At
+	if why == "" {
+		run.Noise = 0
+		return ""
+	}
+	fresh := 0
+	for _, at := range p.Logs {
+		if at.After(seen) {
+			fresh++
+		}
+	}
+	if fresh > run.Baseline.usual(p.At.Sub(seen)) || seen.IsZero() {
+		run.Noise, run.Grew = run.Noise+1, p.At
+	} else if p.At.Sub(run.Grew) >= calmAfter {
+		run.Noise = 0
+	}
+	if run.Noise == 0 {
+		return ""
+	}
+	return why
+}
+
+// remind 記一條要寫進完成通知的提醒，同一條只記一次。
+func (run *HomeRun) remind(note string) {
+	if !slices.Contains(run.Remind, note) {
+		run.Remind = append(run.Remind, note)
+	}
 }
 
 func orUnknown(v string) string {

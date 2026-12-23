@@ -195,11 +195,11 @@ func TestProbeWorse(t *testing.T) {
 		"家沒有回應":   {Probe{Down: true}, "沒有回應"},
 		"原本的問題好了": {Probe{Board: true}, ""},
 	} {
-		if got := c.p.worse(before); (got == "") != (c.bad == "") || !strings.Contains(got, c.bad) {
+		if got := c.p.compare(before).bad + c.p.louder(before); (got == "") != (c.bad == "") || !strings.Contains(got, c.bad) {
 			t.Errorf("%s：%q", name, got)
 		}
 	}
-	if (Probe{}).worse(Probe{}) != "" {
+	if (Probe{}).compare(Probe{}).bad != "" {
 		t.Error("上線前看板就打不開的，不怪這一件")
 	}
 }

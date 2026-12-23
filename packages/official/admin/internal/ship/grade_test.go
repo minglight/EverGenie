@@ -155,7 +155,7 @@ func TestWeakenedTestsAreRed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			w.branch("b", c.files)
-			r, ctx := repo{w.dev}, context.Background()
+			r, ctx := repo{dir: w.dev}, context.Background()
 			files, err := changes(ctx, r, "live/main", "HEAD")
 			if err != nil {
 				t.Fatal(err)
@@ -199,7 +199,7 @@ func TestFileModesAreRed(t *testing.T) {
 
 func (w *world) gradeHead(base string) *Item {
 	w.t.Helper()
-	ctx, r, it := context.Background(), repo{w.dev}, &Item{}
+	ctx, r, it := context.Background(), repo{dir: w.dev}, &Item{}
 	files, err := changes(ctx, r, base, "HEAD")
 	if err != nil {
 		w.t.Fatal(err)
@@ -341,7 +341,7 @@ func TestReviewersSeeEveryReadableFile(t *testing.T) {
 	w.commit("a", map[string]string{"long.go": "package app\n\n" + long + "\t// 甲\n}\n"})
 	base := w.git(w.dev, "rev-parse", "HEAD")
 	w.commit("b", map[string]string{"long.go": "package app\n\n" + long + "\t// 乙\n}\n"})
-	ctx, r := context.Background(), repo{w.dev}
+	ctx, r := context.Background(), repo{dir: w.dev}
 	files, err := changes(ctx, r, base, "HEAD")
 	if err != nil {
 		t.Fatal(err)

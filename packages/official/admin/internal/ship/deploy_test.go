@@ -114,6 +114,11 @@ func TestDeployTroubleStopsQueue(t *testing.T) {
 				t.Fatal(err)
 			}
 			w.cli("resume")
+			if behave == "stuck" { // 換上去沒過的，處理好之後是退回，不再上同一版；後面的照走
+				w.reach(1, StateRolled)
+				w.reach(2, StateDone)
+				return
+			}
 			w.reach(1, StateDone)
 		})
 	}
@@ -223,22 +228,33 @@ func TestUndoWhileUnreachableStops(t *testing.T) {
 }
 
 // 部署斷在一半（執行檔換了、家還跑舊的）：重做之前先換回，不然唯一的退路會被半新的執行檔蓋掉；叫退也一樣要換回。
+// 換上去沒過、又換不回去的（stuck，結束碼 3）是這一版不好：處理好之後走退回，不再部署同一版。
 func TestHalfDoneDeployKeepsWayBack(t *testing.T) {
 	bins := func(w *world, f string) string {
 		data, _ := os.ReadFile(filepath.Join(w.dir, "bins", f))
 		return strings.TrimSpace(string(data))
 	}
-	for _, ask := range []string{"resume", "undo"} {
-		t.Run(ask, func(t *testing.T) {
+	for _, c := range [][2]string{{"half", "resume"}, {"half", "undo"}, {"stuck", "resume"}, {"stuck", "undo"}} {
+		behave, ask := c[0], c[1]
+		t.Run(behave+" "+ask, func(t *testing.T) {
 			w := newWorld(t)
 			before := w.version("workshop")
-			w.write(filepath.Join(w.dir, "behave-workshop"), "stuck")
+			w.write(filepath.Join(w.dir, "behave-workshop"), behave)
 			w.branch("b1", map[string]string{"app.txt": "x\n"})
 			w.submit("b1")
 			w.stuck(1)
 			want(t, "退路", bins(w, "workshop.prev"), before)
-			w.cli("resume") // 還沒好就叫它繼續，又停在同一個地方：斷在一半的記號不能掉
-			w.stuck(1)
+			if behave == "stuck" && ask == "resume" {
+				w.cli("resume")
+				w.reach(1, StateRolled)
+				want(t, "退回，不再部署同一版", w.deploys(), "workshop、--rollback workshop")
+				want(t, "執行檔", bins(w, "workshop"), before)
+				return
+			}
+			if behave == "half" {
+				w.cli("resume") // 還沒好就叫它繼續，又停在同一個地方：斷在一半的記號不能掉
+				w.stuck(1)
+			}
 			if err := os.Remove(filepath.Join(w.dir, "behave-workshop")); err != nil {
 				t.Fatal(err)
 			}

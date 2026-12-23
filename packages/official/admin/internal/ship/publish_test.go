@@ -56,7 +56,7 @@ func TestPublishBlocksPrivateWordOnlyInHistory(t *testing.T) {
 	w.branch("p", map[string]string{"notes.txt": "住在藍莓小鎮\n"})
 	w.commit("remove", map[string]string{"notes.txt": ""})
 	w.git(w.dev, "push", "-q", "live", "HEAD:main")
-	if err := scanDir(context.Background(), repo{w.dev}, w.dev); err != nil {
+	if err := scanDir(context.Background(), repo{dir: w.dev}, w.dev); err != nil {
 		t.Fatalf("最後的樹本身是乾淨的：%v", err)
 	}
 	w.refuse("還在歷史裡")

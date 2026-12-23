@@ -18,7 +18,7 @@ import (
 
 var (
 	errJobLost    = errors.New("做到一半不見了（電腦重開或行程被關掉），沒有留下結束碼")
-	errJobTimeout = errors.New("等太久還沒做完")
+	errJobTimeout = errors.New("等太久還沒做完，那支指令還在跑")
 )
 
 // Job 是一個可以接著等的指令。Name 要在整個隊伍裡唯一。
@@ -35,9 +35,35 @@ type Job struct {
 
 const startGrace = 2 * time.Second
 
+// sleptGap：看一次到下一次之間，牆上的時鐘多走了這麼久，就是電腦睡過（或時鐘被調過）。
+const sleptGap = 2 * time.Minute
+
 type jobs struct {
 	dir  string // logs/
 	poll time.Duration
+	wall func() time.Time // 牆上的時鐘；空＝time.Now
+}
+
+func (j jobs) clock() time.Time {
+	if j.wall != nil {
+		return j.wall()
+	}
+	return time.Now().Round(0) // 不帶單調時鐘：它在電腦睡著時不走，看不出睡過
+}
+
+// slept：這個指令跑的時候電腦睡過，它的逾時或失敗可能是睡醒造成的。
+func (j jobs) slept(name string) bool {
+	_, err := os.Stat(j.path(name, ".slept"))
+	return err == nil
+}
+
+// busy：開始過、還沒留下結束碼、行程也還在。
+func (j jobs) busy(name string) bool {
+	if _, done := j.exit(name); done || !j.started(name) {
+		return false
+	}
+	_, alive := j.alive(name)
+	return alive
 }
 
 func (j jobs) path(name, ext string) string { return filepath.Join(j.dir, name+ext) }
@@ -51,7 +77,7 @@ func (j jobs) started(name string) bool {
 // forget 讓同一個名字可以重做；舊的輸出留成 .old.log。
 func (j jobs) forget(name string) {
 	_ = os.Rename(j.path(name, ".log"), j.path(name, ".old.log"))
-	for _, ext := range []string{".start", ".pid", ".rc"} {
+	for _, ext := range []string{".start", ".pid", ".rc", ".slept"} {
 		_ = os.Remove(j.path(name, ext))
 	}
 }
@@ -63,22 +89,33 @@ func (j jobs) run(ctx context.Context, job Job) (int, error) {
 			return 0, err
 		}
 	}
-	began := time.Now()
+	began := j.clock()
 	if info, err := os.Stat(j.path(job.Name, ".start")); err == nil {
 		began = info.ModTime()
 	}
-	missing := 0
+	from := func(t time.Time) { // 改從 t 開始算；重開後接著等也從這裡算
+		began = t
+		_ = os.Chtimes(j.path(job.Name, ".start"), t, t)
+	}
+	missing, last := 0, j.clock()
 	for n := 0; ; n++ {
+		now := j.clock()
+		if gap := now.Sub(last); gap > sleptGap { // 睡著的時間不算在時限裡
+			from(began.Add(gap))
+			_ = os.WriteFile(j.path(job.Name, ".slept"), nil, 0o600)
+		}
+		if last = now; began.After(now) { // 時鐘往回跳：不然會多等一大段
+			from(now)
+		}
 		if rc, ok := j.exit(job.Name); ok {
 			return rc, nil
 		}
 		if job.Waiting != nil && n%10 == 0 && job.Waiting() {
-			began = time.Now()
-			_ = os.Chtimes(j.path(job.Name, ".start"), began, began) // 重開後接著等也從這裡算
+			from(now)
 		}
 		pid, alive := j.alive(job.Name)
 		if !alive {
-			if missing++; missing > 3 && time.Since(began) > startGrace { // 剛開始還沒寫 pid 不算不見
+			if missing++; missing > 3 && now.Sub(began) > startGrace { // 剛開始還沒寫 pid 不算不見
 				if rc, ok := j.exit(job.Name); ok {
 					return rc, nil
 				}
@@ -87,7 +124,7 @@ func (j jobs) run(ctx context.Context, job Job) (int, error) {
 		} else {
 			missing = 0
 		}
-		if alive && job.Max > 0 && time.Since(began) > job.Max {
+		if alive && job.Max > 0 && now.Sub(began) > job.Max {
 			if job.Kill {
 				_ = syscall.Kill(-pid, syscall.SIGKILL)
 			}
@@ -123,6 +160,8 @@ func (j jobs) start(job Job) error {
 	if err := writeAtomic(j.path(job.Name, ".start"), nil, 0o600); err != nil {
 		return err
 	}
+	began := j.clock()
+	_ = os.Chtimes(j.path(job.Name, ".start"), began, began)
 	if err := cmd.Start(); err != nil {
 		j.forget(job.Name)
 		return fmt.Errorf("開不起來：%w", err)

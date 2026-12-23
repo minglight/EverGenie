@@ -105,7 +105,7 @@ func (s *Ship) Publish(ctx context.Context, dry bool) (PublishResult, error) {
 	if err != nil {
 		return res, err
 	}
-	if _, err := r.run(ctx, "fetch", "-q", "--no-tags", s.Cfg.Public, "+refs/heads/main:refs/ship/public"); err != nil {
+	if _, err := r.net(ctx, "fetch", "-q", "--no-tags", s.Cfg.Public, "+refs/heads/main:refs/ship/public"); err != nil {
 		return res, fmt.Errorf("抓不到公開的那份：%w", err)
 	}
 	public, err := r.rev(ctx, "refs/ship/public")

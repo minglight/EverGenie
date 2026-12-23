@@ -2,6 +2,7 @@ package ship
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/minglight/evergenie/sdk"
 )
@@ -24,7 +27,10 @@ var gitArgs = []string{"-c", "user.name=EverGenie", "-c", "user.email=noreply@" 
 	"-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.quotepath=false"}
 
 // repo 是一個 git 資料夾；不吃使用者的 hook 與簽章設定。
-type repo struct{ dir string }
+type repo struct {
+	dir  string
+	wait time.Duration // 連網路的指令最多等多久；0＝netWait
+}
 
 func (r repo) cmd(ctx context.Context, args ...string) *exec.Cmd {
 	c := exec.CommandContext(ctx, "git", append(append([]string(nil), gitArgs...), args...)...)
@@ -35,6 +41,25 @@ func (r repo) cmd(ctx context.Context, args ...string) *exec.Cmd {
 
 func (r repo) run(ctx context.Context, args ...string) (string, error) {
 	return output(r.cmd(ctx, args...), "git "+args[0])
+}
+
+// netWait 是連網路的 git 指令最多等多久；沒有時限的話，半死的連線會讓整個隊伍（和退回）一直卡著。
+const netWait = 5 * time.Minute
+
+// net 跑要連出去的 git 指令（fetch、push、ls-remote）。逾時是連線的問題，等一下再試，不能怪哪一件。
+func (r repo) net(ctx context.Context, args ...string) (string, error) {
+	wait := cmp.Or(r.wait, netWait)
+	call, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	c := r.cmd(call, args...)
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // git 會再開 ssh，要一起關
+	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
+	c.WaitDelay = 5 * time.Second
+	out, err := output(c, "git "+args[0])
+	if err != nil && call.Err() != nil && ctx.Err() == nil {
+		return "", later(fmt.Sprintf("git %s 等了 %s 沒有回應（連線有問題）", args[0], wait))
+	}
+	return out, err
 }
 
 func output(c *exec.Cmd, what string) (string, error) {
@@ -72,7 +97,7 @@ func (r repo) ancestor(ctx context.Context, a, b string) (bool, error) {
 
 // live 抓最新的正本，回它的 main。
 func (r repo) live(ctx context.Context) (string, error) {
-	if _, err := r.run(ctx, "fetch", "-q", "--no-tags", "origin", "+refs/heads/main:"+liveRef); err != nil {
+	if _, err := r.net(ctx, "fetch", "-q", "--no-tags", "origin", "+refs/heads/main:"+liveRef); err != nil {
 		return "", fmt.Errorf("抓不到私人正本 live：%w", err)
 	}
 	return r.rev(ctx, liveRef)
@@ -80,7 +105,7 @@ func (r repo) live(ctx context.Context) (string, error) {
 
 // remoteMain 直接問那個網址現在的 main，不靠本機記得的。
 func (r repo) remoteMain(ctx context.Context, url string) (string, error) {
-	out, err := r.run(ctx, "ls-remote", url, "refs/heads/main")
+	out, err := r.net(ctx, "ls-remote", url, "refs/heads/main")
 	if err != nil {
 		return "", err
 	}
@@ -97,7 +122,7 @@ func (r repo) push(ctx context.Context, url, sha string, land bool) error {
 	if land {
 		args = append(args, "--receive-pack="+landFlag+" git-receive-pack")
 	}
-	_, err := r.run(ctx, append(args, url, sha+":refs/heads/main")...)
+	_, err := r.net(ctx, append(args, url, sha+":refs/heads/main")...)
 	return err
 }
 
@@ -193,7 +218,7 @@ func (r repo) squash(ctx context.Context, base, tip string) (string, error) {
 
 // worktree 讓 dir 停在 sha（沒有就建）。給「目前 live 那一版的腳本」用，跟要檢查的那份分開。
 func (r repo) worktree(ctx context.Context, dir, sha string) (repo, error) {
-	w := repo{dir}
+	w := repo{dir: dir}
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		_, _ = r.run(ctx, "worktree", "prune")
 		if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {

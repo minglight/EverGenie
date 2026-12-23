@@ -157,7 +157,7 @@ func (s *Ship) notice(ctx context.Context, id string) (*sdk.Notification, error)
 // flush 送 outbox 裡的；送不到就留著，一分鐘後再送。
 func (s *Ship) flush(ctx context.Context) {
 	files, _ := filepath.Glob(filepath.Join(s.outbox(), "*.json"))
-	if len(files) == s.held && s.Now().Before(s.flushAt) { // 剛試過都送不到，也沒有新的
+	if len(files) == s.held && s.Now().Before(s.flushAt) && s.flushAt.Sub(s.Now()) <= probeEvery { // 剛試過都送不到，也沒有新的
 		return
 	}
 	s.held = 0

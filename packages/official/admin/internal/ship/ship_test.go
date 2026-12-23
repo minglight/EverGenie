@@ -42,6 +42,7 @@ type world struct {
 	errs              map[string][]time.Time // 家 → 錯誤紀錄的時間
 	notifySick        map[string]bool        // 收不到通知的家
 	onTalk            func(key string)       // 試對話時順便做的事
+	heads             map[string]string      // 家 → 設定裡的程式資料夾停在哪（設定寫錯時跟真的不一樣）
 }
 
 const updateHook = `#!/bin/sh
@@ -56,11 +57,21 @@ fi
 // 換回只能用一次；已經是最新就不重做。behave-<家>、behave-rollback-<家> 檔決定它怎麼出事。真的那支在 real_deploy_test.go 跑。
 const fakeDeploy = `#!/bin/sh
 d="$PWD"; while [ ! -d "$d/homes" ]; do d="$(dirname "$d")"; done
+if [ "$1" = --check-rollback ]; then
+  echo "$2" >>"$d/canreturn"
+  rc="$(cat "$d/behave-return-$2" 2>/dev/null)"; [ -z "$rc" ] || { echo "以前的更新整理過資料格式，但比不出是不是現在這一版"; exit "$rc"; }
+  exit 0
+fi
+# busy＝有另一支部署工具在動，什麼都沒做；檔裡寫還要忙幾次
+n="$(cat "$d/busy" 2>/dev/null || echo 0)"
+if [ "$n" -gt 0 ]; then echo $((n-1)) >"$d/busy"; echo "這台電腦上已經有另一支部署工具在動"; exit 6; fi
 echo "$*" >>"$d/deploys"
+echo "$EVERGENIE_DEPLOY_EXPECT" >>"$d/expect"
 mkdir -p "$d/bins"
 back() { git -C "$d/repos/$1" reset -q --keep "$(sed 's/.*-g//' "$d/bins/$1")" && echo "  已把 repo 的內容退回"; }
 if [ "$1" = --rollback ]; then
   how="$(cat "$d/behave-rollback-$2" 2>/dev/null)"
+  if [ "$how" = cut ]; then rm -f "$d/behave-rollback-$2"; echo "✗ 部署沒過：跟那台的連線斷了"; exit 5; fi
   case "$how" in ""|content|oldtool) ;; *) echo "✗ 換不回去"; exit "$how" ;; esac
   [ -f "$d/bins/$2.prev" ] || { echo "✗ 部署沒過：沒有可以換回的上一版"; exit 1; }
   mv "$d/bins/$2.prev" "$d/bins/$2"; cp "$d/bins/$2" "$d/homes/$2"
@@ -72,11 +83,17 @@ pull() { git -C "$d/repos/$1" pull -q --ff-only origin main || exit 1; main="$(g
 keep() { [ -f "$d/bins/$1" ] || cp "$d/homes/$1" "$d/bins/$1"; cp "$d/bins/$1" "$d/bins/$1.prev"; echo "  已留下 bin.prev/"; echo "1.0.0-9-g$main" >"$d/bins/$1"; }
 put() { pull "$1"; keep "$1"; cp "$d/bins/$1" "$d/homes/$1"; }
 swap() { pull "$1"; keep "$1"; echo "✗ 部署後檢查沒過"; echo "→ 自動換回上一版："; mv "$d/bins/$1.prev" "$d/bins/$1"; back "$1"; }
-case "$(cat "$d/behave-$1" 2>/dev/null)" in
+how="$(cat "$d/behave-$1" 2>/dev/null)"
+case "$how" in cut*) n="$(cat "$d/cuts" 2>/dev/null || echo 0)"; echo $((n+1)) >"$d/cuts"; [ "$n" -lt "$(cat "$d/cut-times" 2>/dev/null || echo 1)" ] || how="" ;; esac
+case "$how" in
+  cut) pull "$1"; keep "$1"; echo "✗ 部署沒過：跟那台的連線斷了"; exit 5 ;;
+  cutdone) put "$1"; echo "✗ 部署沒過：跟那台的連線斷了"; exit 5 ;;
+  slow) pull "$1"; keep "$1"; while [ -f "$d/hold-deploy" ]; do sleep 0.05; done; cp "$d/bins/$1" "$d/homes/$1"; exit 0 ;;
   swapped) swap "$1"; exit 1 ;;
   dirty) echo "repo 裡有沒提交的改動，先不部署"; exit 1 ;;
   readonly) pull "$1"; keep "$1"; echo "✗ 換不回去"; chmod 500 "$d/home/.evergenie-release/ship" "$d/home/.evergenie-release/ship/queue"; exit 3 ;;
   stuck) pull "$1"; keep "$1"; echo "✗ 換不回去"; exit 3 ;;
+  half) pull "$1"; keep "$1"; exit 77 ;;
   guard) put "$1"; echo "!!! 要守的服務少了"; exit 4 ;;
   odd) exit 77 ;;
   liar) exit 0 ;;
@@ -97,6 +114,7 @@ cd "$(dirname "$0")/.." || exit 2
 d="$(cd .. && pwd)"
 git rev-parse HEAD >>"$d/checked"
 [ -z "$(env | grep '^EVERGENIE_HOME')" ] || { echo "環境沒有清乾淨"; exit 1; }
+if [ -f "$d/fail-once" ]; then sleep 0.3; rm -f "$d/fail-once"; echo "等太久了"; exit 1; fi
 while [ -f "$d/hold" ]; do sleep 0.05; done
 while [ -f "$d/lock-wait" ]; do echo "等另一個測試跑完：PID 1，已等 5 秒"; sleep 0.05; done
 if [ -f "$d/lock-busy" ]; then echo "等了 1800 秒（上限 EVERGENIE_HEAVY_WAIT=1800）還是沒拿到鎖，放棄。"; exit 5; fi
@@ -292,7 +310,7 @@ func (w *world) Probe(_ context.Context, h Home, since time.Time) (Probe, error)
 		if why == "down" {
 			return Probe{Down: true}, nil
 		}
-		p.Errors = append(p.Errors, why)
+		p.Errors = append(p.Errors, strings.Split(why, ",")...)
 	}
 	if m := versionSHA.FindStringSubmatch(p.Version); m != nil {
 		broken, known := w.broken[m[1]]
@@ -322,6 +340,9 @@ func (w *world) repo(target string) string { return filepath.Join(w.dir, "repos"
 func (w *world) Head(_ context.Context, h Home) (string, error) {
 	if w.sick[h.Target] == "unreachable" {
 		return "", errUnreachable
+	}
+	if head := w.heads[h.Target]; head != "" {
+		return head, nil
 	}
 	return w.git(w.repo(h.Target), "rev-parse", "HEAD"), nil
 }

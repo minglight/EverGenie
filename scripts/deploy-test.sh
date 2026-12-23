@@ -17,6 +17,8 @@ EVERGENIE_DEPLOY_MINI_HOST=test-mini
 EVERGENIE_DEPLOY_MINI_GUARD='agent[.]family[.]|[.]family$'
 EOF
 export EVERGENIE_DEPLOY_ENV="$BASE/deploy.env"
+# 整份測試都用假的家：部署工具的鎖放在 ~/.evergenie-release/，忘了給 HOME 的那幾次呼叫也不能寫到真的那裡
+export HOME="$BASE/home"; mkdir -p "$HOME"
 pass=0; fail=0
 ok() { echo "PASS  $1"; pass=$((pass + 1)); }
 bad() { echo "FAIL  $1"; fail=$((fail + 1)); }
@@ -626,6 +628,112 @@ check "22k 工坊手動換回：內容一起退、結束碼 0" "[ $RC = 0 ] && [
 env22; newdev; echo doctor-dev >"$T/mode"; echo "$NEWV" >"$T/bad-version"
 deploy mini
 check "22l mini 開發家沒過：只退開發家的內容，正式家留在新版" "[ $RC = 1 ] && [ \"\$(content22 '$T/devrepo')\" = old ] && [ \"\$(content22 '$T/repo')\" = new ]"
+
+# 23. 跟版本無關的紅字（主人的一筆資料寫壞、排程寫錯、本來就卡住的對話）：列出來，不因此換回；另外還有真的壞了就照舊換回
+newenv; newcommit; echo doctor-data >"$T/mode"
+deploy mini
+check "23a 只有資料寫壞的紅字：部署完成、留在新版、印「注意」與是哪一項" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$NEWV' ] && grep -q '注意 健康檢查有跟這一版無關的紅字（data.invalid）' <<<\"\$OUT\" && grep -q 'OK doctor 沒有這一版的紅字，核心版本 $NEWV' <<<\"\$OUT\""
+newenv; newcommit; echo doctor-mixed >"$T/mode"
+deploy mini
+check "23b 資料寫壞之外還有別的紅字：照舊算沒過、換回" "[ $RC != 0 ] && [ \"\$(binv)\" = 'built:$OLDV' ] && grep -q 'FAIL evergenie doctor' <<<\"\$OUT\" && ! grep -q '沒有因此換回' <<<\"\$OUT\""
+
+# 24. 連線斷了不怪這一版：結束碼 5、重連後等那台上一支指令結束、看清楚再換回；連不回去就說不知道做到哪
+export EVERGENIE_DEPLOY_LINK_SLEEP=0 EVERGENIE_DEPLOY_LINK_TRIES=3
+cut() { printf '%s\n%s\n%s\n' "$1" "$2" "$3" >"$T/cut"; }
+newenv; newcommit
+deploy mini
+check "24a ssh 不問密碼、連不上與斷線都有時限" "grep -q 'BatchMode=yes ConnectTimeout=[0-9]* ServerAliveInterval=[0-9]* ServerAliveCountMax=[0-9]*' '$T/ssh-opts.log' && ! grep -qv BatchMode '$T/ssh-opts.log'"
+newenv; newcommit; cut 'make build' before 2; HEAD0="$(git -C "$T/repo" rev-parse HEAD)"
+deploy mini
+check "24b 編譯那一步斷線：結束碼 5、說連線斷了（不說編不過）、重連後換回舊版、內容退回、沒重開" "[ $RC = 5 ] && grep -q '的連線斷了' <<<\"\$OUT\" && grep -q '連回來了' <<<\"\$OUT\" && [ \"\$(binv)\" = 'built:$OLDV' ] && [ \"\$(git -C '$T/repo' rev-parse HEAD)\" = '$HEAD0' ] && [ \"\$(restarts)\" = 0 ] && [ ! -d '$T/repo/bin.prev' ]"
+newenv; newcommit; cut 'make build' background 1; touch "$T/slow-make"
+deploy mini
+check "24c 斷線時那台還在編：等它編完才換回，不會換回之後又被蓋掉" "[ $RC = 5 ] && grep -q '還在跑，等它結束' <<<\"\$OUT\" && grep -q 'make done' '$T/make.log' && sleep 1 && [ \"\$(binv)\" = 'built:$OLDV' ] && [ ! -e '$T/repo/.git/evergenie-deploy-step' ]"
+newenv; newcommit; cut 'service restart' after 0
+deploy mini
+check "24d 重開那一步做完才斷：結束碼 5、換回舊版並重開回去" "[ $RC = 5 ] && [ \"\$(binv)\" = 'built:$OLDV' ] && [ \"\$(cat '$T/running')\" = '$OLDV' ] && grep -q '舊版已重開' <<<\"\$OUT\""
+newenv; newcommit; cut 'make build' before 99
+deploy mini
+check "24e 連不回去：結束碼 5、說不知道做到哪與怎麼收、不亂換" "[ $RC = 5 ] && grep -q '不知道做到哪' <<<\"\$OUT\" && grep -q 'deploy.sh --rollback mini' <<<\"\$OUT\" && [ -d '$T/repo/bin.prev' ]"
+rm -f "$T/down"; deploy --rollback mini
+check "24f 之後連得到：--rollback 換得回來" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$OLDV' ]"
+newenv; newcommit; cut 'git merge --ff-only' before 0
+deploy mini
+check "24g 還沒動到 bin/ 就斷線：結束碼 5、bin/ 沒動、沒留 bin.prev/" "[ $RC = 5 ] && [ \"\$(binv)\" = 'built:$OLDV' ] && [ ! -d '$T/repo/bin.prev' ] && [ \"\$(restarts)\" = 0 ]"
+newenv; newcommit; echo build255 >"$T/mode"; echo "$NEWV" >"$T/bad-version"
+deploy mini
+check "24h 遠端的指令自己回 255（不是斷線）：結束碼 1、說編不過" "[ $RC = 1 ] && grep -q '編不過' <<<\"\$OUT\" && ! grep -q '連線斷了' <<<\"\$OUT\""
+newenv; newcommit; cut 'doctor' before 1
+deploy mini
+check "24i 檢查那一步斷線、連得回去：重看一次就好，部署完成" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$NEWV' ] && grep -q '✓ mini 部署完成' <<<\"\$OUT\""
+newenv; newcommit; deploy mini; cut 'service restart' before 1
+deploy --rollback mini
+check "24j 換回時重開那一步斷線：重連接著做完" "[ $RC = 0 ] && [ \"\$(cat '$T/running')\" = '$OLDV' ] && [ ! -e '$T/repo/bin/.commit' ]"
+unset EVERGENIE_DEPLOY_LINK_SLEEP EVERGENIE_DEPLOY_LINK_TRIES
+
+# 25. 退不退得回來：整理資料的是現在這一版才擋（3d-5）；更早的版本整理過不擋；比不出來照舊擋。--check-rollback 先問、什麼都不動
+newenv; newcommit; deploy mini; echo migrated-before >"$T/mode"; deploy --rollback mini
+check "25a 整理資料的是更早的版本：--rollback 照換" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$OLDV' ]"
+newenv; newcommit; deploy mini; echo migrated-odd >"$T/mode"; deploy --rollback mini
+check "25b 比不出是哪一版整理的：照舊先不換回" "[ $RC = 1 ] && grep -q '比不出' <<<\"\$OUT\" && [ \"\$(binv)\" = 'built:$NEWV' ]"
+newenv; newcommit; HEAD0="$(git -C "$T/repo" rev-parse HEAD)"; echo migrated >"$T/mode"; deploy --check-rollback mini
+check "25c --check-rollback：以前整理過資料、看得出是哪一版：結束碼 0、什麼都沒動" "[ $RC = 0 ] && grep -q '退得回來' <<<\"\$OUT\" && [ \"\$(git -C '$T/repo' rev-parse HEAD)\" = '$HEAD0' ] && [ ! -d '$T/repo/bin.prev' ] && [ \"\$(restarts)\" = 0 ] && [ ! -s '$T/make.log' ]"
+echo migrated-odd >"$T/mode"; deploy --check-rollback mini
+check "25d --check-rollback：比不出是哪一版整理的：結束碼 1、講原因" "[ $RC = 1 ] && grep -q '比不出' <<<\"\$OUT\" && grep -q '什麼都沒動' <<<\"\$OUT\""
+rm -f "$T/mode"; git -C "$T/repo" checkout -q -b other; deploy --check-rollback mini
+check "25e --check-rollback：repo 不在 main：結束碼 1、講原因" "[ $RC = 1 ] && grep -q '不是 main' <<<\"\$OUT\""
+newenv; newcommit; rm -rf "$T/repo/bin"; deploy --check-rollback mini
+check "25f --check-rollback：沒有 bin/ 可以留成上一版：結束碼 1、講原因" "[ $RC = 1 ] && grep -q '沒有可以留成上一版的執行檔' <<<\"\$OUT\""
+newenv; deploy --check-rollback mini-dev
+check "25g --check-rollback mini-dev：那個家不會換，結束碼 0" "[ $RC = 0 ] && grep -q '不會換' <<<\"\$OUT\""
+
+newenv; newdev; git -C "$T/devrepo" checkout -q -b other; deploy --check-rollback mini-dev
+check "25h --check-rollback mini-dev：它的 repo 有人在別的分支做事：這次不會換它，結束碼 0" "[ $RC = 0 ] && grep -q '不在 main' <<<\"\$OUT\""
+
+# 26. 只部署檢查過的那個 commit
+newenv; newcommit; HEAD0="$(git -C "$T/repo" rev-parse HEAD)"; WANT="$(git -C "$T/dev" rev-parse HEAD)"; newcommit
+EVERGENIE_DEPLOY_EXPECT="$WANT" deploy mini
+check "26a origin/main 已經不是要部署的那個 commit：結束碼 1、說先不動、沒快轉、沒編" "[ $RC = 1 ] && grep -q '不是要部署的' <<<\"\$OUT\" && [ \"\$(git -C '$T/repo' rev-parse HEAD)\" = '$HEAD0' ] && [ ! -s '$T/make.log' ]"
+EVERGENIE_DEPLOY_EXPECT="$(git -C "$T/dev" rev-parse HEAD)" deploy mini
+check "26b 是同一個 commit：照樣部署" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$NEWV' ]"
+
+# 27. 換回做到一半被中斷（執行檔換了，內容、重開、檢查還沒做）：再跑 --rollback 接著做完
+env22; deploy mini
+rm -rf "$T/repo/bin.failed"; mv "$T/repo/bin" "$T/repo/bin.failed"; mv "$T/repo/bin.prev" "$T/repo/bin"; : >"$T/restarts.log"
+deploy --rollback mini
+check "27a 接著做：結束碼 0、內容退回、重開、有檢查、記號拿掉" "[ $RC = 0 ] && grep -q '接著做' <<<\"\$OUT\" && [ \"\$(head22 '$T/repo')\" = 'main $OLDC' ] && [ \"\$(content22 '$T/repo')\" = old ] && [ \"\$(restarts)\" = 1 ] && grep -q 'OK doctor' <<<\"\$OUT\" && [ ! -e '$T/repo/bin/.commit' ]"
+deploy --rollback mini
+check "27b 做完之後再跑一次：說沒有上一版，不會又退一次" "[ $RC = 1 ] && grep -q '沒有 bin.prev' <<<\"\$OUT\" && [ \"\$(restarts)\" = 1 ]"
+env22; deploy mini; echo doctor >"$T/mode"; echo "$OLDV" >"$T/bad-version"; deploy --rollback mini
+check "27c 換回之後檢查沒過：記號留著，修好之後再跑接著做完" "[ $RC = 3 ] && [ -e '$T/repo/bin/.commit' ]"
+rm -f "$T/mode"; deploy --rollback mini
+check "27d 接著做完" "[ $RC = 0 ] && [ ! -e '$T/repo/bin/.commit' ] && [ \"\$(cat '$T/running')\" = '$OLDV' ]"
+
+env22; C1="$(git -C "$T/dev" rev-parse HEAD)"
+OUT="$(EVERGENIE_DEPLOY_LINK_SLEEP=0 EVERGENIE_DEPLOY_LINK_TRIES=1; export EVERGENIE_DEPLOY_LINK_SLEEP EVERGENIE_DEPLOY_LINK_TRIES; printf 'doctor\nbefore\n99\n' >"$T/cut"; deploy mini; echo "rc=$RC")"
+rm -f "$T/down"; newofficial third; deploy mini
+check "27e 部署到一半就斷（新版在跑、還沒記下版本）：下次部署記的上一版是那個新版的 commit，不是更早的" "[ $RC = 0 ] && [ \"\$(cat '$T/repo/bin.prev/.commit')\" = '$C1' ]"
+
+# 28. 同一台電腦上同時只有一支部署工具在動；持有的行程不在了、或那個號碼已經是別的程式，鎖自己解開
+lockf() { mkdir -p "$T/home/.evergenie-release"; echo "$1" >"$T/home/.evergenie-release/deploy.lock"; }
+newenv; newcommit
+bash -c 'exec -a scripts/deploy.sh sleep 60' & other=$!
+sleep 0.2; lockf "$other"
+deploy mini
+check "28a 另一支在動：結束碼 6、說什麼都沒做、沒 ssh、鎖還是它的" "[ $RC = 6 ] && grep -q '另一支部署工具在動' <<<\"\$OUT\" && [ ! -s '$T/ssh.log' ] && [ \"\$(cat '$T/home/.evergenie-release/deploy.lock')\" = $other ]"
+deploy --rollback mini
+check "28b 手動換回也一樣要等" "[ $RC = 6 ] && [ ! -s '$T/ssh.log' ]"
+deploy --dry-run mini
+check "28c dry-run 不用等" "[ $RC = 0 ]"
+kill "$other"; wait "$other" 2>/dev/null
+deploy mini
+check "28d 持有的行程不在了：照樣部署，做完放掉鎖" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$NEWV' ] && [ ! -e '$T/home/.evergenie-release/deploy.lock' ]"
+newenv; newcommit
+sleep 60 & other=$!
+lockf "$other"
+deploy mini
+check "28e 那個號碼現在是別的程式：鎖解開、照樣部署" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$NEWV' ]"
+kill "$other"; wait "$other" 2>/dev/null
 
 echo
 echo "通過 ${pass}，失敗 $fail"
