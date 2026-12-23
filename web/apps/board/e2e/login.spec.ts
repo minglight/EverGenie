@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
@@ -6,7 +6,8 @@ import { expect, test } from "./fixtures";
 // 看板登入（DEV-178）：home.toml 的 [web] login 開了之後，名單外的瀏覽器開頁導到 /login、/api 回 401；
 // 打對密碼回到原頁，只對這個分頁有效：新開分頁要再登、cookie 關掉瀏覽器就沒（伺服器那邊 24 小時失效由 Go 測試驗）；連續打錯被擋。
 // 信任裝置（WhoIs）要真的 Tailscale，由 Go 測試（board/login_test.go）與開發家真機驗。
-// 會改家的 home.toml：結束一定還原（同一個 worker 的下一個 spec 不受影響；密碼檔留著沒關係，沒開登入時不看它）。
+// 會改家的 home.toml：結束一定還原，設過的密碼也刪掉（同一個 worker 的下一個 spec 不受影響：
+// 沒開登入時設定頁照樣看有沒有設過密碼，留著的話「設密碼」會變成「換密碼」）。
 // 限速以來源位址算，e2e 全從 127.0.0.1 來：打錯太多次那段放最後。
 
 const PASSWORD = "e2e-moon-light";
@@ -19,6 +20,7 @@ test.beforeAll(({ hgServer }) => {
 });
 test.afterAll(({ hgServer }) => {
   writeFileSync(path.join(hgServer.home, "home.toml"), homeToml);
+  rmSync(path.join(hgServer.home, "secrets", "web-login.json"), { force: true });
 });
 
 function setLogin(home: string, on: boolean) {
