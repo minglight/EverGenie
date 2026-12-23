@@ -15,9 +15,9 @@ import (
 // TestDeployScriptStillSaysTheseWords 守著那支腳本還這樣說。
 const (
 	saidSwappedBack = "→ 自動換回上一版"
-	saidKeptPrev    = "已留下 bin.prev/"        // 之後 bin/ 就可能是新的了
-	saidNoPrev      = "沒有可以換回的上一版"           // 已經換回過，或還沒動
-	saidRestored    = "已把 bin.prev/ 換回 bin/" // 執行檔真的換回了，後面沒過的是檢查
+	saidKeptPrev    = "已留下 bin.prev/" // 之後 bin/ 就可能是新的了
+	saidNoPrev      = "沒有可以換回的上一版"    // 已經換回過，或還沒動
+	saidStuckSwap   = "換不回去"          // 換上去沒過，換回也沒做完
 )
 
 // stage 是第幾批要自己部署的家：0＝先上去觀察的那一個，1＝其他的（只有 all 模式才有）。
@@ -50,15 +50,26 @@ func (s *Ship) soakFor(it *Item) time.Duration {
 	return time.Duration(s.Cfg.Soak.Other) * time.Minute
 }
 
-// stageNeed 是上這一批要留多久：部署、觀察，再加壞了退回來的時間；這整段都不能碰到安靜時段。
+// stageNeed 是把 homes 上完要留多久：每個家的部署（連同跟著一起換的那個，它要另外編一次）、觀察，再加壞了退回來的時間；
+// 這整段都不能碰到安靜時段。
 func (s *Ship) stageNeed(it *Item, homes []Home, soak time.Duration) time.Duration {
 	n := 0
 	for _, h := range homes {
-		if run := it.Homes[h.Target]; run == nil || !run.Changed {
-			n++
+		for _, m := range s.group(h.Target) {
+			if run := it.Homes[m.Target]; run == nil || !run.Changed && run.Skipped == "" {
+				n++
+			}
 		}
 	}
 	return time.Duration(n)*time.Duration(s.Cfg.Check.DeployMinutes)*time.Minute + soak + rollBuffer
+}
+
+// batch 是 target 所在的那一批，與那一批上完要觀察多久。
+func (s *Ship) batch(it *Item, target string) ([]Home, time.Duration) {
+	if list := s.stage(0); target == list[0].Target {
+		return list, s.soakFor(it)
+	}
+	return s.stage(1), time.Duration(s.Cfg.Soak.Final) * time.Minute
 }
 
 func (s *Ship) deployScript(ctx context.Context, sha string) (string, error) {
@@ -69,22 +80,61 @@ func (s *Ship) deployScript(ctx context.Context, sha string) (string, error) {
 // deployEnv：用手上這份（上線前那一版）部署工具，不要它自己換成剛推上去的那一份。
 var deployEnv = []string{"EVERGENIE_DEPLOY_SELF_UPDATE=0"}
 
-// deploying 部署到 Target。正在換的一定等它換完；還沒開始的，暫停或安靜時段就先不開始，但這一件已經換過的家照樣看著。
-func (s *Ship) deploying(ctx context.Context, it *Item, paused bool) (bool, error) {
+// later 是「現在還不能說好不好，等一下再看」：連不到、還沒起來。試幾次都這樣才找人。
+type later string
+
+func (l later) Error() string { return string(l) }
+
+func isLater(err error) bool {
+	var l later
+	return errors.As(err, &l) || errors.Is(err, errUnreachable)
+}
+
+// lost 記下這次連不到，一分鐘後再試；連續 lostLimit 次才停下來找人。回有沒有停。
+func (s *Ship) lost(ctx context.Context, it *Item, why string) (stopped bool, err error) {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	it.LastProbe = s.Now()
+	if it.Lost++; it.Lost >= lostLimit {
+		it.Lost = 0
+		s.stop(ctx, it, why)
+		return true, nil
+	}
+	return false, s.waiting(it, fmt.Sprintf("%s（第 %d 次，等一下再試）", why, it.Lost))
+}
+
+// resting：剛試過連不到，還沒到再試的時間。
+func (s *Ship) resting(it *Item) bool {
+	return it.Lost > 0 && s.Now().Sub(it.LastProbe) < probeEvery
+}
+
+// deploying 部署到 Target。正在換的一定等它換完；還沒開始的，停著、安靜時段或時間不夠就先不開始，但這一件已經換過的家照樣看著。
+func (s *Ship) deploying(ctx context.Context, it *Item, held *Pause) (bool, error) {
+	if s.resting(it) {
+		return false, nil
+	}
 	if s.jobs.started(deployJob(it)) {
-		return true, s.deployOne(ctx, it)
+		return s.deployOne(ctx, it)
 	}
 	hold := ""
-	if paused {
+	list, soak := s.batch(it, it.Target)
+	for i, h := range list {
+		if h.Target == it.Target {
+			list = list[i:]
+			break
+		}
+	}
+	if held != nil {
 		hold = "暫停中"
-	} else if until, quiet := s.Cfg.quietUntil(s.Now()); quiet {
-		hold = "安靜時段不重開家，等到 " + until.Format("01-02 15:04")
+	} else if until, ok := s.Cfg.room(s.Now(), s.stageNeed(it, list, soak)); !ok { // 每個家開始前都重算：上一個家可能拖很久，也可能停了很久才繼續
+		hold = "離不重開家的時段太近，等到 " + until.Format("01-02 15:04")
 	}
 	if hold == "" {
-		return true, s.deployOne(ctx, it)
+		return s.deployOne(ctx, it)
 	}
 	if s.Now().Sub(it.LastProbe) >= probeEvery {
-		_ = s.trace(ctx, it)
+		s.trace(ctx, it)
 		if moved, _, err := s.watch(ctx, it); moved || err != nil {
 			return moved, err
 		}
@@ -94,46 +144,132 @@ func (s *Ship) deploying(ctx context.Context, it *Item, paused bool) (bool, erro
 
 func deployJob(it *Item) string { return fmt.Sprintf("%04d-deploy-%s", it.ID, it.Target) }
 
-// trace 查還沒確定的家真的跑哪一版（部署斷在中間時，紀錄可能還沒寫）。回看不出來的原因，空＝都查到了。
-func (s *Ship) trace(ctx context.Context, it *Item) (missing string) {
+// ours：那個家跑的是這一件換上去的版本。
+func (run *HomeRun) ours(it *Item, p Probe) bool {
+	return !p.Down && runs(p.Version, it.Merge) && !runs(run.Before, it.Merge)
+}
+
+// silent：家沒有回應，或看不出版本；這時不能推翻之前記的「換過了」。
+func (p Probe) silent() bool { return p.Down || p.Version == "" }
+
+// trace 查還沒確定的家真的跑哪一版（部署斷在中間時，紀錄可能還沒寫）。
+func (s *Ship) trace(ctx context.Context, it *Item) {
 	for _, h := range s.Cfg.Homes {
-		run := it.Homes[h.Target]
-		if run == nil || run.Changed {
-			continue
-		}
-		p, err := s.Homes.Probe(ctx, h, s.Now())
-		switch {
-		case err == nil && !p.Down && p.Version != "":
-			if runs(p.Version, it.Merge) && !runs(run.Before, it.Merge) {
+		if run := it.Homes[h.Target]; run != nil && !run.Changed {
+			if p, err := s.Homes.Probe(ctx, h, s.Now()); err == nil && run.ours(it, p) {
 				run.Changed, run.Half, run.At = true, false, s.Now()
 			}
-		case run.Skipped != "": // 部署前就看不到的家，看不到不擋路
-		case err != nil:
-			missing = h.Name + "：" + err.Error()
-		default:
-			missing = h.Name + "：家沒有回應，看不出跑哪一版"
 		}
 	}
-	return missing
 }
 
-// markHalf 記下斷在哪個家：部署工具照順序換，每換一個家先說一次「已留下 bin.prev/」，最後說的那個就是斷掉時正在換的。
+// swappedTo：部署工具照順序換一群家，每換一個先說一次「已留下 bin.prev/」。回它動過幾個。
+func swappedTo(log string) int { return strings.Count(log, saidKeptPrev) }
+
+// markHalf 記下斷在哪個家：最後說「已留下 bin.prev/」的那個就是斷掉時正在換的。
 func (s *Ship) markHalf(it *Item, h Home, log string) {
-	n := 0
-	for _, m := range s.group(h.Target) {
-		if n++; n == strings.Count(log, saidKeptPrev) {
-			if run := it.Homes[m.Target]; run != nil && !run.Changed {
-				run.Half = true
+	for i, m := range s.group(h.Target) {
+		if run := it.Homes[m.Target]; i+1 == swappedTo(log) && run != nil && !run.Changed {
+			run.Half = true
+		}
+	}
+}
+
+// before 是部署一個家之前要弄清楚的：第一次來就記下上線前的樣子；停下來之後再繼續的，先看現在跑的是哪一版。
+// ok＝可以往下部署；不行的話狀態或等待的原因已經記好了。
+func (s *Ship) before(ctx context.Context, it *Item, m Home) (ok bool, err error) {
+	run := it.Homes[m.Target]
+	if run != nil && run.Skipped != "" {
+		return true, nil
+	}
+	if run == nil {
+		return s.firstLook(ctx, it, m)
+	}
+	p, err := s.Homes.Probe(ctx, m, s.Now())
+	if err != nil {
+		_, err = s.lost(ctx, it, m.Name+"："+err.Error())
+		return false, err
+	}
+	switch {
+	case !p.silent():
+		run.Changed = run.ours(it, p)
+	case run.Changed: // 換過了、現在沒回應：這就是壞了，要退，不能當成沒換過又部署一次（會把唯一的退路蓋掉）
+		return false, s.fail(ctx, it, m.Name+"換成這一版之後沒有回應", false)
+	case !run.Half:
+		s.stop(ctx, it, m.Name+"沒有回應，看不出跑的是哪一版，先不重做部署")
+		return false, nil
+	}
+	if run.Half = run.Half && !run.Changed; !run.Half {
+		return true, nil
+	}
+	// 斷在一半的先換回：直接重做的話，部署工具會拿半新的執行檔蓋掉唯一的退路
+	why, err := s.swapBack(ctx, it, m)
+	if err == nil && why == "" {
+		if p, err = s.Homes.Probe(ctx, m, s.Now()); err == nil {
+			why, err = s.wentBack(ctx, it, m, p)
+		}
+	}
+	switch {
+	case ctx.Err() != nil:
+		return false, ctx.Err()
+	case isLater(err):
+		_, err = s.lost(ctx, it, err.Error())
+		return false, err
+	case err != nil:
+		return false, err
+	case why != "":
+		s.stop(ctx, it, why)
+		return false, nil
+	}
+	run.Half = false
+	return true, s.Store.Save(it)
+}
+
+func (s *Ship) firstLook(ctx context.Context, it *Item, m Home) (ok bool, err error) {
+	p, err := baseline(ctx, s.Homes, m, s.Now(), fmt.Sprintf("ship-%d-before-%s-%d", it.ID, m.Target, s.Now().Unix()))
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	run, why := &HomeRun{Before: p.Version, Baseline: p}, ""
+	switch {
+	case errors.Is(err, errUnreachable) && m.Follows == "":
+		_, err = s.lost(ctx, it, m.Name+"："+err.Error()+"，還沒動它")
+		return false, err
+	case err != nil:
+		why = "部署前就有問題（" + err.Error() + "）"
+	case p.Down:
+		why = "部署前就有問題（家沒有回應）"
+	case len(p.Errors) > 0: // 部署工具看到任何紅字都會換回，換了也留不住，還會怪到這一件
+		why = "健康檢查本來就有要處理的（" + strings.Join(p.Errors, "、") + "），先修好再上"
+	}
+	if err == nil {
+		if run.Repo, err = s.Homes.Head(ctx, m); err != nil {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			if errors.Is(err, errUnreachable) && m.Follows == "" {
+				_, err = s.lost(ctx, it, m.Name+"："+err.Error()+"，還沒動它")
+				return false, err
+			}
+			if why == "" {
+				why = "的程式資料夾看不出停在哪個 commit，壞了會不知道有沒有退乾淨（" + err.Error() + "）"
 			}
 		}
 	}
+	if why != "" && m.Follows == "" { // 還沒動就不好：不能怪這一件，也不能拿來當比較的標準
+		s.stop(ctx, it, m.Name+why+"；還沒動它")
+		return false, nil
+	}
+	run.Skipped = why
+	it.Homes[m.Target], it.Lost = run, 0
+	return true, nil
 }
 
-func (s *Ship) deployOne(ctx context.Context, it *Item) error {
+func (s *Ship) deployOne(ctx context.Context, it *Item) (busy bool, err error) {
 	h, ok := s.Cfg.home(it.Target)
 	if !ok {
 		s.stop(ctx, it, "設定裡沒有「"+it.Target+"」這個家了")
-		return nil
+		return false, nil
 	}
 	name := deployJob(it)
 	if it.Homes == nil {
@@ -141,108 +277,73 @@ func (s *Ship) deployOne(ctx context.Context, it *Item) error {
 	}
 	if !s.jobs.started(name) {
 		for _, m := range s.group(h.Target) {
-			run := it.Homes[m.Target]
-			if run != nil && run.Skipped != "" {
-				continue
+			if ok, err := s.before(ctx, it, m); !ok || err != nil {
+				return it.State != StateDeploy, err
 			}
-			if run != nil { // 停下來之後再繼續：重做前先看現在跑的是哪一版
-				p, err := s.Homes.Probe(ctx, m, s.Now())
-				if err != nil {
-					s.stop(ctx, it, m.Name+"："+err.Error())
-					return nil
-				}
-				run.Changed = runs(p.Version, it.Merge) && !runs(run.Before, it.Merge)
-				if run.Half = run.Half && !run.Changed; run.Half { // 不先換回就重做，部署工具會拿半新的執行檔蓋掉唯一的退路
-					if ok, err := s.swapBack(ctx, it, m); !ok || err != nil {
-						return err
-					}
-					run.Half = false
-					if err := s.Store.Save(it); err != nil {
-						return err
-					}
-				}
-				continue
-			}
-			p, err := baseline(ctx, s.Homes, m, s.Now(), fmt.Sprintf("ship-%d-before-%s", it.ID, m.Target))
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if err != nil || p.Down { // 還沒動就不好：不能怪這一件，也不能拿來當比較的標準
-				why := "家沒有回應"
-				if err != nil {
-					why = err.Error()
-				}
-				if m.Follows != "" {
-					it.Homes[m.Target] = &HomeRun{Before: p.Version, Baseline: p, Skipped: "部署前就" + why}
-					continue
-				}
-				s.stop(ctx, it, m.Name+"部署前就有問題（"+why+"），還沒動它")
-				return nil
-			}
-			if len(p.Errors) > 0 { // 部署工具看到任何紅字都會換回，換了也留不住，還會怪到這一件
-				why := "健康檢查本來就有要處理的（" + strings.Join(p.Errors, "、") + "）"
-				if m.Follows != "" {
-					it.Homes[m.Target] = &HomeRun{Before: p.Version, Baseline: p, Skipped: why}
-					continue
-				}
-				s.stop(ctx, it, m.Name+why+"，先修好再上；還沒動它")
-				return nil
-			}
-			it.Homes[m.Target] = &HomeRun{Before: p.Version, Baseline: p}
 		}
 		if err := s.Store.Save(it); err != nil {
-			return err
+			return false, err
 		}
 		if run := it.Homes[h.Target]; run.Changed || runs(run.Before, it.Merge) {
-			if run.Changed {
-				s.noteUnchanged(it, h)
-			}
-			return s.deployed(ctx, it, h)
+			return true, s.deployed(ctx, it, h)
 		}
 	}
 	script, err := s.deployScript(ctx, it.Base)
 	if err != nil {
-		return err
+		return false, err
 	}
 	rc, err := s.jobs.run(ctx, Job{Name: name, Dir: s.toolDir(), Env: deployEnv, Argv: []string{script, h.Target}, Max: 3 * time.Duration(s.Cfg.Check.DeployMinutes) * time.Minute})
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return false, ctx.Err()
 	}
 	log := s.jobs.log(name)
 	if err != nil {
 		if errors.Is(err, errJobLost) {
 			s.markHalf(it, h, log)
+			if err := s.enter(it, StateDeploy, h.Name+"：部署做到一半斷了，查過版本再接著做"); err != nil {
+				return false, err
+			}
 			s.jobs.forget(name) // 重做前會先查各家現在跑的版本
-			return s.enter(it, StateDeploy, h.Name+"：部署做到一半斷了，查過版本再接著做")
+			return true, nil
 		}
 		s.stop(ctx, it, h.Name+"部署："+err.Error())
-		return nil
+		return false, nil
 	}
-	if err := s.seen(ctx, it, h); err != nil {
+	if err := s.seen(ctx, it, h, log); err != nil {
+		if stopped, err := s.lost(ctx, it, "部署之後"+err.Error()); !stopped || err != nil {
+			return false, err
+		}
 		s.markHalf(it, h, log)
-		s.jobs.forget(name)
-		s.stop(ctx, it, "部署之後"+err.Error())
-		return nil
+		return false, s.redoLater(it, name)
 	}
 	main := it.Homes[h.Target]
 	switch {
 	case rc == 0 && main.Changed:
-		return s.deployed(ctx, it, h)
+		return true, s.deployed(ctx, it, h)
 	case rc == 1 && strings.Contains(log, saidSwappedBack) && !(main.Changed && s.onlySkipped(it, h)):
-		return s.fail(ctx, it, h.Name+"換上新版後檢查沒過，部署工具已經把它換回：\n"+tail(log, 12), false)
+		return true, s.fail(ctx, it, h.Name+"換上新版後檢查沒過，部署工具已經把它換回：\n"+tail(log, 12), false)
 	case rc == 1 && main.Changed: // 只有跟著換的家沒換成（例如它的資料夾有人改到一半）：不是這一件的錯
-		s.noteUnchanged(it, h)
-		return s.deployed(ctx, it, h)
+		return true, s.deployed(ctx, it, h)
 	}
 	s.markHalf(it, h, log)
-	s.jobs.forget(name) // 有人處理好、叫它繼續時要重做
 	what := map[int]string{0: "部署工具說好了，但" + h.Name + "跑的不是這一版", 1: h.Name + "還沒動就停了（不是這一件的錯）", 2: h.Name + "的部署用法或設定不對",
 		3: h.Name + "換上新版沒過，而且換不回去", 4: h.Name + "那台上要守著的服務少了"}[rc]
 	if what == "" {
 		what = fmt.Sprintf("%s的部署工具回了不認得的結束碼 %d", h.Name, rc)
 	}
-	s.stop(ctx, it, what+"：\n"+tail(log, 12))
-	return nil
+	if s.stop(ctx, it, what+"：\n"+tail(log, 12)) {
+		return false, s.redoLater(it, name)
+	}
+	return false, nil
+}
+
+// redoLater：有人處理好、叫它繼續時要重做這次部署。停下來的事真的記住了才能這樣（記不住的話，留著結束碼，重開後會照它再停一次）。
+func (s *Ship) redoLater(it *Item, name string) error {
+	err := s.Store.Save(it)
+	if err == nil {
+		s.jobs.forget(name)
+	}
+	return err
 }
 
 // onlySkipped：沒換成的都是部署前就有問題的家。
@@ -264,8 +365,9 @@ func (s *Ship) noteUnchanged(it *Item, h Home) {
 }
 
 // seen 部署完去看每個家真的跑哪一版，不只信部署工具說的。部署前就有問題的也看：工具照樣可能換了它，退的時候要一起退。
-func (s *Ship) seen(ctx context.Context, it *Item, h Home) error {
-	for _, m := range s.group(h.Target) {
+// 沒回應的不猜：部署工具換過它的執行檔、又沒說換回，就當成換過了（接下來的觀察會發現它沒回應而退）。
+func (s *Ship) seen(ctx context.Context, it *Item, h Home, log string) error {
+	for i, m := range s.group(h.Target) {
 		run := it.Homes[m.Target]
 		p, err := s.Homes.Probe(ctx, m, s.Now())
 		if err != nil {
@@ -274,18 +376,21 @@ func (s *Ship) seen(ctx context.Context, it *Item, h Home) error {
 			}
 			return fmt.Errorf("看不到%s的狀況：%w", m.Name, err)
 		}
-		run.Changed = runs(p.Version, it.Merge) && !runs(run.Before, it.Merge)
+		if !p.silent() {
+			run.Changed = run.ours(it, p)
+		} else if n := swappedTo(log); i+1 < n || i+1 == n && !strings.Contains(log, saidSwappedBack) && !strings.Contains(log, saidStuckSwap) {
+			run.Changed = true
+		}
 		run.At = s.Now()
 	}
+	it.Lost = 0
 	return s.Store.Save(it)
 }
 
 // deployed：這個家好了，換同一批的下一個；都好了就開始觀察。
 func (s *Ship) deployed(ctx context.Context, it *Item, h Home) error {
-	list, soak := s.stage(0), s.soakFor(it)
-	if h.Target != list[0].Target {
-		list, soak = s.stage(1), time.Duration(s.Cfg.Soak.Final)*time.Minute
-	}
+	s.noteUnchanged(it, h)
+	list, soak := s.batch(it, h.Target)
 	for i, m := range list {
 		if m.Target == h.Target && i+1 < len(list) {
 			it.Target = list[i+1].Target
@@ -296,16 +401,17 @@ func (s *Ship) deployed(ctx context.Context, it *Item, h Home) error {
 	return s.enter(it, StateSoak, "看到 "+it.SoakUntil.In(s.Cfg.loc).Format("15:04"))
 }
 
-// watch 看一次換過的家：比上線前差、連續幾次都差就退回。moved＝狀態變了或停下來了；ok＝這次每個家都好。
+// watch 看一次換過的家：比上線前差、連續幾次都差就退回。moved＝開始退回或停下來了；ok＝這次每個家都好。
+// 有的家連不到、有的家壞了：壞的照算，不等連不到的那個。
 func (s *Ship) watch(ctx context.Context, it *Item) (moved, ok bool, err error) {
 	now := s.Now()
-	bad, lost := "", ""
+	var bad, lost, odd string
 	for _, h := range s.Cfg.Homes {
 		run := it.Homes[h.Target]
 		if run == nil || !run.Changed || run.Skipped != "" { // 部署前就有問題的家沒有可以比的標準
 			continue
 		}
-		since := now.Add(-time.Hour) // 跟上線前一樣看一小時，觀察過夜時才不會越積越多
+		since := now.Add(-time.Hour) // 最多看一小時，觀察過夜時才不會越積越多
 		if run.At.After(since) {
 			since = run.At
 		}
@@ -317,19 +423,18 @@ func (s *Ship) watch(ctx context.Context, it *Item) (moved, ok bool, err error) 
 			lost = h.Name + "：" + err.Error()
 			continue
 		}
-		if !p.Down && !runs(p.Version, it.Merge) { // 有人繞過這支、直接部署了別的：不知道要退回哪裡，交給人
-			s.stop(ctx, it, h.Name+"跑的不是這一件的版本（"+orUnknown(p.Version)+"），有人直接部署或換回過")
-			return true, false, nil
+		if !p.silent() && !runs(p.Version, it.Merge) { // 有人繞過這支、直接部署了別的：不知道要退回哪裡，交給人
+			odd = h.Name + "跑的不是這一件的版本（" + p.Version + "），有人直接部署或換回過"
+			continue
 		}
 		why := p.worse(run.Baseline)
 		if why == "" && !run.Talked && run.Baseline.Talk {
-			if err := s.Homes.Talk(ctx, h, fmt.Sprintf("ship-%d-after-%s-%d", it.ID, h.Target, it.Bad)); err != nil {
-				if ctx.Err() != nil {
-					return false, false, ctx.Err()
-				}
-				why = "測試對話：" + err.Error()
-			} else {
-				run.Talked = true
+			var unsure string
+			if why, unsure, err = s.tryTalk(ctx, it, h); err != nil {
+				return false, false, err
+			}
+			if unsure != "" {
+				lost = unsure
 			}
 		}
 		if why != "" {
@@ -349,6 +454,9 @@ func (s *Ship) watch(ctx context.Context, it *Item) (moved, ok bool, err error) 
 	switch {
 	case it.Bad >= badLimit:
 		return true, false, s.fail(ctx, it, "上線後"+bad, false)
+	case odd != "":
+		s.stop(ctx, it, odd)
+		return true, false, nil
 	case it.Lost >= lostLimit:
 		s.stop(ctx, it, "觀察到一半看不到狀況了，不知道好不好（"+lost+"）")
 		return true, false, nil
@@ -356,8 +464,56 @@ func (s *Ship) watch(ctx context.Context, it *Item) (moved, ok bool, err error) 
 	return false, it.Bad == 0 && it.Lost == 0, s.Store.Save(it)
 }
 
+// tryTalk 跟剛換過的家試一句話。沒回的話，再找一個對照的家（還沒換的，或換過而且回過的）試：它有回＝是這個家的問題（why）；
+// 它也不回＝多半是模型服務斷線，分不出來（unsure），不能怪這一件。
+func (s *Ship) tryTalk(ctx context.Context, it *Item, h Home) (why, unsure string, err error) {
+	key := func(who string, m Home) string {
+		return fmt.Sprintf("ship-%d-%s-%s-%d", it.ID, who, m.Target, s.Now().Unix())
+	}
+	terr := s.Homes.Talk(ctx, h, key("after", h))
+	if ctx.Err() != nil {
+		return "", "", ctx.Err()
+	}
+	if terr == nil {
+		it.Homes[h.Target].Talked = true
+		return "", "", nil
+	}
+	if errors.Is(terr, errUnreachable) {
+		return "", h.Name + "：" + terr.Error(), nil
+	}
+	var fresh, talked []Home
+	for _, m := range s.Cfg.Homes {
+		switch run := it.Homes[m.Target]; {
+		case m.Target == h.Target:
+		case run == nil || !run.Changed && run.Baseline.Talk:
+			fresh = append(fresh, m)
+		case run.Changed && run.Talked:
+			talked = append(talked, m)
+		}
+	}
+	quiet := ""
+	for i, m := range append(fresh, talked...) {
+		if i == 2 { // 一次最多等 6 分鐘，不一個一個問完
+			break
+		}
+		cerr := s.Homes.Talk(ctx, m, key("control", m))
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
+		if cerr == nil {
+			quiet = ""
+			break
+		}
+		quiet = m.Name
+	}
+	if quiet != "" {
+		return "", h.Name + "的測試對話沒有回，但拿來對照的" + quiet + "也沒有回，可能是模型服務斷線：" + terr.Error(), nil
+	}
+	return "測試對話：" + terr.Error(), "", nil
+}
+
 // soaking 觀察：時間到、都好，就上其他家或走完。
-func (s *Ship) soaking(ctx context.Context, it *Item, paused bool) (bool, error) {
+func (s *Ship) soaking(ctx context.Context, it *Item, held *Pause) (bool, error) {
 	now := s.Now()
 	if now.Sub(it.LastProbe) < probeEvery {
 		return false, nil
@@ -366,7 +522,7 @@ func (s *Ship) soaking(ctx context.Context, it *Item, paused bool) (bool, error)
 	if moved || err != nil {
 		return moved, err
 	}
-	if !ok || now.Before(it.SoakUntil) {
+	if !ok || now.Before(it.SoakUntil) || held.stuck() {
 		return false, nil
 	}
 	var left []Home
@@ -378,7 +534,7 @@ func (s *Ship) soaking(ctx context.Context, it *Item, paused bool) (bool, error)
 	if len(left) == 0 {
 		return true, s.finish(ctx, it)
 	}
-	if paused {
+	if held != nil {
 		return false, s.waiting(it, "暫停中：開發家看過沒事，還沒上其他家")
 	}
 	if until, ok := s.Cfg.room(now, s.stageNeed(it, left, time.Duration(s.Cfg.Soak.Final)*time.Minute)); !ok {
@@ -398,52 +554,101 @@ func (s *Ship) soaking(ctx context.Context, it *Item, paused bool) (bool, error)
 
 // fail 開始退回：換過的家全部換回去，再把正本上的這一件撤掉。
 func (s *Ship) fail(ctx context.Context, it *Item, why string, byOwner bool) error {
-	it.Failure, it.ByOwner, it.Traced, it.Lost, it.LastProbe = tilde(why), byOwner, false, 0, time.Time{}
-	if until, quiet := s.Cfg.quietUntil(s.Now()); quiet && s.toRestore(it) != nil {
+	it.Failure, it.ByOwner, it.Asked, it.Lost, it.LastProbe = tilde(why), byOwner, false, 0, time.Time{}
+	moved := false
+	for _, run := range it.Homes {
+		run.Swapped, run.Restored, run.Tries, run.Tried, run.Gave = false, false, 0, time.Time{}, ""
+		moved = moved || run.Changed || run.Half
+	}
+	until, quiet := s.Cfg.quietUntil(s.Now())
+	switch {
+	case !moved || byOwner:
+	case quiet:
 		s.post(Message{Key: fmt.Sprintf("ship-%d-late", it.ID), Kind: sdk.CategoryApprove, Urgent: true, Task: it.Task, Title: it.title() + "上線後有問題，早上才會退回",
 			Body: it.Failure + "\n現在是不重開任何家的時段，" + until.Format("15:04") + " 會自動退回。", Todo: "急著要好的話，請秘書現在就退", Options: []string{optSeen}})
+	case s.Store.Paused().stuck():
+		s.post(Message{Key: fmt.Sprintf("ship-%d-worse", it.ID), Kind: sdk.CategoryApprove, Urgent: true, Task: it.Task, Title: it.title() + "停著的時候又變差了，正在退回",
+			Body: it.Failure + "\n連得到的家會自己退回上線前的版本；之前停下來的原因還沒解除，仍然要看。", Todo: "請秘書看一下", Options: []string{optSeen}})
 	}
 	return s.enter(it, StateRolling, it.Failure)
 }
 
-// toRestore 是下一個要換回去的家（照上線的反順序）；沒有就 nil。
-func (s *Ship) toRestore(it *Item) *Home {
-	for i := len(s.Cfg.Homes) - 1; i >= 0; i-- {
-		h := s.Cfg.Homes[i]
-		if run := it.Homes[h.Target]; run != nil && (run.Changed || run.Half) && !run.Restored {
-			return &h
-		}
-	}
-	return nil
-}
-
-func (s *Ship) rolling(ctx context.Context, it *Item) (bool, error) {
-	if !it.Traced { // 不只信紀錄：剛換好、還沒記下來就出事的家也要退
-		if s.Now().Sub(it.LastProbe) < probeEvery {
+// rolling 退回：照上線的反順序把每個家換回去。連不到的先跳過、過一下再試，不擋別的家；每個家都有結果之後，
+// 有退不回去的才停下來找人（說清楚哪些退了、哪些沒有），都好了才撤正本。
+func (s *Ship) rolling(ctx context.Context, it *Item, held *Pause) (bool, error) {
+	if it.Asked {
+		if held.stuck() {
 			return false, nil
 		}
-		missing := s.trace(ctx, it)
-		if ctx.Err() != nil {
-			return false, ctx.Err()
+		it.Asked = false // 有人處理過、叫它繼續了
+		for _, run := range it.Homes {
+			run.Tries, run.Gave = 0, ""
 		}
-		it.Traced, it.LastProbe = missing == "", s.Now()
-		if !it.Traced {
-			if it.Lost++; it.Lost >= lostLimit {
-				it.Lost = 0
-				s.stop(ctx, it, "要退，但不知道換到哪了（"+missing+"）")
-				return false, nil
-			}
-		}
-		return it.Traced, s.Store.Save(it)
 	}
-	if h := s.toRestore(it); h != nil {
-		if until, quiet := s.Cfg.quietUntil(s.Now()); quiet {
-			return false, s.waiting(it, "安靜時段不重開家，等到 "+until.Format("01-02 15:04")+" 再退回")
+	if s.resting(it) {
+		return false, nil
+	}
+	pending := false
+	for i := len(s.Cfg.Homes) - 1; i >= 0; i-- {
+		h := s.Cfg.Homes[i]
+		run := it.Homes[h.Target]
+		if run == nil || run.Restored || run.Gave != "" {
+			continue
 		}
-		return true, s.restore(ctx, it, *h)
+		if run.Tries > 0 && s.Now().Sub(run.Tried) < probeEvery {
+			pending = true
+			continue
+		}
+		why, err := s.restore(ctx, it, h)
+		switch {
+		case ctx.Err() != nil:
+			return false, ctx.Err()
+		case errors.Is(err, errQuiet):
+			until, _ := s.Cfg.quietUntil(s.Now())
+			return false, s.waiting(it, "安靜時段不重開家，等到 "+until.Format("01-02 15:04")+" 再退回")
+		case isLater(err):
+			run.Tried = s.Now()
+			if run.Tries++; run.Tries >= lostLimit {
+				run.Gave = err.Error()
+			} else {
+				pending = true
+			}
+			s.logf("%s：%s 還沒退好（第 %d 次）：%v", it.title(), h.Name, run.Tries, err)
+			if err := s.Store.Save(it); err != nil {
+				return false, err
+			}
+			continue
+		case err != nil:
+			return false, err
+		case why != "":
+			run.Gave = why
+		default:
+			run.Restored, run.Half = true, false
+			s.logf("%s：%s 是上線前的 %s", it.title(), h.Name, orUnknown(run.Before))
+		}
+		return true, s.Store.Save(it)
+	}
+	if pending {
+		return false, nil
+	}
+	var good, left []string
+	for _, h := range s.Cfg.Homes {
+		if run := it.Homes[h.Target]; run != nil && run.Gave != "" {
+			left = append(left, h.Name+"："+run.Gave)
+		} else if run != nil && run.Swapped {
+			good = append(good, h.Name)
+		}
+	}
+	if len(left) > 0 {
+		it.Asked = true
+		if len(good) == 0 {
+			good = []string{"沒有"}
+		}
+		s.stop(ctx, it, "要退回，但有的家退不好。\n已經退好的："+strings.Join(good, "、")+"\n還沒退好的：\n"+strings.Join(left, "\n")+"\n正本還沒撤，等這幾個家處理好再繼續。")
+		return false, nil
 	}
 	if ok, err := s.dropFromLive(ctx, it); err != nil || !ok {
-		return true, err
+		return err == nil && !s.resting(it) && !s.Store.Paused().stuck(), err
 	}
 	m := s.Store.Memo()
 	to, title := StateUndone, "照你說的退掉了"
@@ -454,8 +659,8 @@ func (s *Ship) rolling(ctx context.Context, it *Item) (bool, error) {
 			s.logf("記不下連續幾件：%v", err)
 		}
 	}
-	s.post(Message{Key: fmt.Sprintf("ship-%d-rolled", it.ID), Kind: sdk.CategoryDone, Task: it.Task, Title: it.title() + title,
-		Body: it.Failure + "\n換過的家都回到上線前的版本，正本裡的這一件也撤掉了；後面的件照常排隊。"})
+	s.post(Message{Key: fmt.Sprintf("ship-%d-rolled", it.ID), Kind: sdk.CategoryDone, Routine: true, Task: it.Task, Title: it.title() + title,
+		Body: it.Failure + "\n換過的家都回到上線前的樣子（版本、程式資料夾與健康檢查都看過），正本裡的這一件也撤掉了；後面的件照常排隊。"})
 	if !it.ByOwner {
 		s.post(Message{Key: fmt.Sprintf("ship-%d-rolled-agent", it.ID), ToAgent: true, Task: it.Task, Title: it.title() + "上線後壞了，已退回",
 			Body: it.Failure + "\n要再上的話：修好、從現在的 live/main 重做一個分支（原本的 commit 已經被撤掉，直接重交合不進去）再交。"})
@@ -463,72 +668,109 @@ func (s *Ship) rolling(ctx context.Context, it *Item) (bool, error) {
 	return true, s.enter(it, to, it.Failure)
 }
 
-// restore 把一個家換回上一版。
-func (s *Ship) restore(ctx context.Context, it *Item, h Home) error {
+var errQuiet = errors.New("安靜時段不重開家")
+
+// restore 讓一個家回到上線前的樣子。都空＝好了；why＝退不回去，要人處理；isLater(err)＝現在看不出來，等一下再試。
+// 每次都先看家現在跑哪一版，不只信紀錄：剛換好、還沒記下來就出事的家也要退；已經換回的不能再換一次（bin.prev 只有一份）。
+func (s *Ship) restore(ctx context.Context, it *Item, h Home) (why string, err error) {
 	run := it.Homes[h.Target]
-	if !s.jobs.started(rollbackJob(it, h)) { // 重做前先查版本：bin.prev 只有一份，換回兩次會換錯
-		p, err := s.Homes.Probe(ctx, h, s.Now())
+	p, err := s.Homes.Probe(ctx, h, s.Now())
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	untouched := run.Skipped != "" && !run.Changed && !run.Half // 部署前就有問題、也沒換它的家，看不到不擋路
+	if err != nil {
+		if untouched {
+			return "", nil
+		}
+		return "", later(err.Error())
+	}
+	if !run.Swapped && !s.jobs.started(rollbackJob(it, h)) {
+		switch {
+		case run.ours(it, p):
+			run.Changed = true
+		case run.Half:
+		case p.silent() && run.Changed:
+		case p.silent() && untouched:
+			return "", nil
+		case p.silent():
+			return "", later("家沒有回應，看不出跑的是哪一版")
+		case p.Version == run.Before || run.Before == "": // 還沒換到它，或部署工具已經自己換回
+			return s.wentBack(ctx, it, h, p)
+		default:
+			return "跑的不是這一件的版本（" + p.Version + "），有人直接部署或換回過", nil
+		}
+		if _, quiet := s.Cfg.quietUntil(s.Now()); quiet {
+			return "", errQuiet
+		}
+	}
+	if !run.Swapped {
+		if why, err := s.swapBack(ctx, it, h); why != "" || err != nil {
+			return why, err
+		}
+		run.Swapped = true
+		if err := s.Store.Save(it); err != nil {
+			return "", err
+		}
+		if p, err = s.Homes.Probe(ctx, h, s.Now()); err != nil {
+			return "", later("換回了，但" + err.Error())
+		}
+	}
+	return s.wentBack(ctx, it, h, p)
+}
+
+// wentBack 看一個家是不是真的回到上線前：版本、程式資料夾的內容（官方套件直接從那裡讀）、健康狀況都要對。
+func (s *Ship) wentBack(ctx context.Context, it *Item, h Home, p Probe) (why string, err error) {
+	run := it.Homes[h.Target]
+	switch {
+	case p.silent():
+		return "", later("換回上一版了，但家沒有回應")
+	case p.Version != run.Before && (run.Before != "" || run.ours(it, p)):
+		return fmt.Sprintf("退回之後跑的是「%s」，不是上線前的「%s」", p.Version, orUnknown(run.Before)), nil
+	}
+	if run.Repo != "" {
+		head, err := s.Homes.Head(ctx, h)
 		if err != nil {
-			s.stop(ctx, it, "要退回"+h.Name+"，但"+err.Error())
-			return nil
+			return "", later("看不出程式資料夾有沒有退回：" + err.Error())
 		}
-		if p.Version == run.Before && p.Version != "" && !run.Half {
-			run.Restored = true
-			return s.Store.Save(it)
-		}
-		if !p.Down && p.Version != run.Before && !runs(p.Version, it.Merge) {
-			s.stop(ctx, it, "要退回"+h.Name+"，但它跑的不是這一件的版本（"+orUnknown(p.Version)+"），有人直接部署或換回過")
-			return nil
+		if head != run.Repo && !runs(run.Before, head) {
+			return fmt.Sprintf("執行檔是上線前那一版了，但程式資料夾的內容（官方套件、看板檔）停在 %s，不是上線前的 %s", short(head), short(run.Repo)), nil
 		}
 	}
-	if ok, err := s.swapBack(ctx, it, h); !ok || err != nil {
-		return err
+	if run.Skipped == "" {
+		if bad := p.worse(run.Baseline); bad != "" {
+			return "", later("換回上一版了，但還是有問題（" + bad + "）")
+		}
 	}
-	run.Restored, run.Half = true, false
-	s.logf("%s：%s 換回 %s", it.title(), h.Name, run.Before)
-	return s.Store.Save(it)
+	return "", nil
 }
 
 func rollbackJob(it *Item, h Home) string { return fmt.Sprintf("%04d-rollback-%s", it.ID, h.Target) }
 
-// swapBack 用部署工具換回上一版；ok＝家好好地跑著上線前那一版。不是就停下來找人。
-// 看家真的怎樣，不只看結束碼：前端有改時，工具會拿新的打包檔名去比換回的舊看板，好好的也說沒過；已經換回過的它也說失敗。
-func (s *Ship) swapBack(ctx context.Context, it *Item, h Home) (ok bool, err error) {
-	run, name := it.Homes[h.Target], rollbackJob(it, h)
+// swapBack 用部署工具換回上一版。why 空＝工具說換回了（或本來就沒有東西可以換回），呼叫的人還要自己看過才算。
+func (s *Ship) swapBack(ctx context.Context, it *Item, h Home) (why string, err error) {
+	name := rollbackJob(it, h)
 	script, err := s.deployScript(ctx, it.Base)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	rc, err := s.jobs.run(ctx, Job{Name: name, Dir: s.toolDir(), Env: deployEnv, Argv: []string{script, "--rollback", h.Target}, Max: 3 * time.Duration(s.Cfg.Check.DeployMinutes) * time.Minute})
 	if ctx.Err() != nil {
-		return false, ctx.Err()
+		return "", ctx.Err()
 	}
 	log := s.jobs.log(name)
 	if !errors.Is(err, errJobTimeout) {
 		s.jobs.forget(name)
 	}
-	if errors.Is(err, errJobLost) {
-		return false, nil // 下一輪先查版本再決定要不要重做
+	switch {
+	case errors.Is(err, errJobLost):
+		return "", later("換回做到一半斷了") // 下一次先查版本再決定要不要重做
+	case err != nil:
+		return "換回上一版：" + err.Error(), nil
+	case rc != 0 && !(rc == 1 && strings.Contains(log, saidNoPrev)):
+		return fmt.Sprintf("退不回上一版（結束碼 %d），現在可能還跑著有問題的版本：\n%s", rc, tail(log, 12)), nil
 	}
-	failed := fmt.Sprintf("%s退不回上一版（結束碼 %d），現在可能還跑著有問題的版本：\n%s", h.Name, rc, tail(log, 12))
-	if err != nil || rc != 0 && !(rc == 1 && strings.Contains(log, saidNoPrev)) && !(rc == 3 && strings.Contains(log, saidRestored)) {
-		s.stop(ctx, it, failed)
-		return false, nil
-	}
-	p, err := s.Homes.Probe(ctx, h, s.Now())
-	if err != nil {
-		s.stop(ctx, it, failed+"\n"+err.Error())
-		return false, nil
-	}
-	if back := p.Version == run.Before && p.Version != "" || run.Before == "" && !p.Down && !runs(p.Version, it.Merge); !back {
-		s.stop(ctx, it, fmt.Sprintf("%s退回之後跑的是「%s」，不是上線前的「%s」", h.Name, orUnknown(p.Version), orUnknown(run.Before)))
-		return false, nil
-	}
-	if why := p.worse(run.Baseline); rc != 0 && run.Skipped == "" && why != "" {
-		s.stop(ctx, it, h.Name+"換回上一版了，但還是有問題（"+why+"）：\n"+tail(log, 12))
-		return false, nil
-	}
-	return true, nil
+	return "", nil
 }
 
 // dropFromLive 把這一件從正本撤掉、推到複本；ok＝正本已經沒有這一件的東西。
@@ -546,8 +788,11 @@ func (s *Ship) dropFromLive(ctx context.Context, it *Item) (ok bool, err error) 
 	if it.Revert != "" {
 		if in, err := r.ancestor(ctx, it.Revert, live); err == nil && in {
 			if err := s.mirror(ctx, live); err != nil {
-				s.stop(ctx, it, "正本撤掉了，但另一台的複本推不到："+err.Error())
-				return false, nil
+				it.Asked, err = s.lost(ctx, it, "正本撤掉了，但另一台的複本推不到："+err.Error())
+				if it.Asked && err == nil {
+					err = s.Store.Save(it)
+				}
+				return false, err
 			}
 			return true, nil
 		}
@@ -563,6 +808,7 @@ func (s *Ship) dropFromLive(ctx context.Context, it *Item) (ok bool, err error) 
 		}
 		rev, err := r.revert(ctx, it.Merge, fmt.Sprintf("撤掉第 %d 件：%s\n\n%s\n\nThis reverts commit %s.", it.ID, it.Summary, "上線後有問題或主人要退，由上線程式撤掉。", it.Merge))
 		if err != nil {
+			it.Asked = true
 			s.stop(ctx, it, "家都換回了，但正本撤不乾淨："+err.Error())
 			return false, nil
 		}
@@ -572,12 +818,13 @@ func (s *Ship) dropFromLive(ctx context.Context, it *Item) (ok bool, err error) 
 		}
 	}
 	if !r.sameTree(ctx, it.Revert, it.Base) { // 中間隔了別的東西：撤完的樣子沒有人測過
-		why, err := s.runCheck(ctx, name, func() error { return r.clean(ctx, it.Revert) })
+		why, err := s.runCheck(ctx, it, name, func() error { return r.clean(ctx, it.Revert) })
 		if err != nil {
 			return false, err
 		}
 		if why != "" {
 			s.jobs.forget(name)
+			it.Asked = true
 			s.stop(ctx, it, "家都換回了，但撤掉之後的正本檢查沒過，還沒推："+why)
 			return false, nil
 		}
@@ -604,7 +851,10 @@ func (s *Ship) requests(ctx context.Context, items []*Item) (bool, error) {
 			return true, s.giveBack(ctx, u, fmt.Sprintf("沒有第 %d 件", u.Undo))
 		}
 		if victim.State == StateDeploy && s.jobs.started(deployJob(victim)) {
-			continue // 正在換到一半：等它換完
+			if err := s.waiting(u, "那一件正在部署到一半，等它換完"); err != nil {
+				return true, err
+			}
+			continue
 		}
 		if u.Kind == KindKeep {
 			if victim.State != StateDeploy && victim.State != StateSoak {
@@ -617,20 +867,31 @@ func (s *Ship) requests(ctx context.Context, items []*Item) (bool, error) {
 		}
 		switch {
 		case victim.State == StateDone && victim.Merge != "":
+			if p := s.Store.Paused(); p != nil { // 退已經走完的要往正本寫、再部署一輪，停著時不做
+				if err := s.waiting(u, "停著，解除之後才會退（"+p.Reason+"）"); err != nil {
+					return true, err
+				}
+			}
 			continue
 		case victim.State == StateRolling:
 			return true, s.enter(u, StateDone, "那一件已經在退回了")
 		case victim.State.final():
-			return true, s.giveBack(ctx, u, fmt.Sprintf("第 %d 件現在是「%s」，沒有東西要退", victim.ID, stateWords[victim.State]))
+			why := fmt.Sprintf("第 %d 件現在是「%s」，沒有東西要退", victim.ID, stateWords[victim.State])
+			if victim.Hand {
+				why = fmt.Sprintf("第 %d 件是人手放進正本的，找不到是哪個 commit 帶進去的，這裡退不掉，要人手退", victim.ID)
+			}
+			return true, s.giveBack(ctx, u, why)
 		case victim.State.shipped():
 			if err := s.fail(ctx, victim, "主人要退："+u.Summary, true); err != nil {
 				return true, err
 			}
 		default:
-			for _, name := range []string{"check-%s", "check-%s-old", "web-%s"} {
-				s.jobs.kill(fmt.Sprintf("%04d-"+name, victim.ID, short(victim.Merge)))
+			note := "還沒上線就取消了："
+			if victim.State == StateWaiting {
+				note = "這支沒有上它，取消了（正本裡沒看到它；如果有人把它改寫過再放進去，要人手退）："
 			}
-			if err := s.enter(victim, StateUndone, "還沒上線就取消了："+u.Summary); err != nil {
+			s.dropChecks(victim)
+			if err := s.enter(victim, StateUndone, note+u.Summary); err != nil {
 				return true, err
 			}
 		}

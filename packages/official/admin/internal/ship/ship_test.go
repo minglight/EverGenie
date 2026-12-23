@@ -27,7 +27,7 @@ type world struct {
 	s                 *Ship
 	mu                sync.Mutex
 	now               time.Time
-	sick              map[string]string // 家 → 這個家不管跑哪一版都有的狀況
+	sick              map[string]string // 家 → 這個家不管跑哪一版都有的狀況；「新版:」開頭＝只有換成新版時才有
 	talkFails         map[string]bool   // 上了新版之後測試對話不回的家
 	broken            map[string]bool   // 版本 → 內容是不是壞的（查過就記著）
 	sent              []Message
@@ -37,7 +37,10 @@ type world struct {
 	asker             func(req *sdk.EngineAskRequest) (string, error)
 	log               strings.Builder
 	notifyDown        bool
-	hideAfterDeploy   string // 這個家一換成新版就連不到（部署好了、但看不到）
+	hideAfterDeploy   string                 // 這個家一換成新版就連不到（部署好了、但看不到）
+	noModel           bool                   // 模型服務斷線：上線後誰都不回
+	errs              map[string][]time.Time // 家 → 錯誤紀錄的時間
+	notifySick        map[string]bool        // 收不到通知的家
 }
 
 const updateHook = `#!/bin/sh
@@ -47,37 +50,41 @@ if [ "$1" = refs/heads/main ] && [ "${EVERGENIE_SHIP_LAND:-}" != 1 ]; then
 fi
 `
 
-// 假的部署指令，照真的那支的順序與說法：先留 bin.prev、換執行檔、重開、檢查，沒過就換回。homes/<家>＝在跑的版本，bins/<家>＝硬碟上的執行檔。
-// 換回只能用一次；換回後拿 repo 現在的打包檔比看板，前端有改就說沒過（真的那支就是這樣）。behave-<家> 檔決定它怎麼出事。
+// 假的部署指令，照真的那支的順序與說法：程式資料夾先快轉到它的 origin（mini 的 origin 是複本）、留 bin.prev、換執行檔、重開、檢查，
+// 沒過就換回、程式資料夾的內容也退回那個 commit。homes/<家>＝在跑的版本，bins/<家>＝硬碟上的執行檔，repos/<家>＝程式資料夾（官方套件從這裡讀）。
+// 換回只能用一次；已經是最新就不重做。behave-<家>、behave-rollback-<家> 檔決定它怎麼出事。真的那支在 real_deploy_test.go 跑。
 const fakeDeploy = `#!/bin/sh
 d="$PWD"; while [ ! -d "$d/homes" ]; do d="$(dirname "$d")"; done
 echo "$*" >>"$d/deploys"
 mkdir -p "$d/bins"
-main="$(git -C "$d/live.git" rev-parse --short=8 main)"
+back() { git -C "$d/repos/$1" reset -q --keep "$(sed 's/.*-g//' "$d/bins/$1")" && echo "  已把 repo 的內容退回"; }
 if [ "$1" = --rollback ]; then
-  [ ! -f "$d/behave-rollback-$2" ] || { echo "換不回去"; exit "$(cat "$d/behave-rollback-$2")"; }
+  how="$(cat "$d/behave-rollback-$2" 2>/dev/null)"
+  case "$how" in ""|content|oldtool) ;; *) echo "✗ 換不回去"; exit "$how" ;; esac
   [ -f "$d/bins/$2.prev" ] || { echo "✗ 部署沒過：沒有可以換回的上一版"; exit 1; }
   mv "$d/bins/$2.prev" "$d/bins/$2"; cp "$d/bins/$2" "$d/homes/$2"
-  echo "已把 bin.prev/ 換回 bin/（壞的那份留在 bin.failed/）"
-  old="$(sed 's/.*-g//' "$d/homes/$2")"
-  if ! git -C "$d/live.git" diff --quiet "$old" "$main" -- internal/base/app/board/dist; then
-    echo "FAIL 看板回的頁面用的程式跟 repo 的 dist 不一致"; exit 3
-  fi
+  [ "$how" != content ] || { echo "✗ 換不回去：執行檔已換回，repo 的內容還在新版"; exit 3; }
+  [ "$how" = oldtool ] || back "$2"
   exit 0
 fi
+pull() { git -C "$d/repos/$1" pull -q --ff-only origin main || exit 1; main="$(git -C "$d/repos/$1" rev-parse --short=8 HEAD)"; }
 keep() { [ -f "$d/bins/$1" ] || cp "$d/homes/$1" "$d/bins/$1"; cp "$d/bins/$1" "$d/bins/$1.prev"; echo "  已留下 bin.prev/"; echo "1.0.0-9-g$main" >"$d/bins/$1"; }
-put() { keep "$1"; cp "$d/bins/$1" "$d/homes/$1"; }
-swap() { keep "$1"; echo "✗ 部署後檢查沒過"; echo "→ 自動換回上一版："; mv "$d/bins/$1.prev" "$d/bins/$1"; }
+put() { pull "$1"; keep "$1"; cp "$d/bins/$1" "$d/homes/$1"; }
+swap() { pull "$1"; keep "$1"; echo "✗ 部署後檢查沒過"; echo "→ 自動換回上一版："; mv "$d/bins/$1.prev" "$d/bins/$1"; back "$1"; }
 case "$(cat "$d/behave-$1" 2>/dev/null)" in
   swapped) swap "$1"; exit 1 ;;
   dirty) echo "repo 裡有沒提交的改動，先不部署"; exit 1 ;;
-  stuck) keep "$1"; echo "✗ 換不回去"; exit 3 ;;
+  readonly) pull "$1"; keep "$1"; echo "✗ 換不回去"; chmod 500 "$d/home/.evergenie-release/ship" "$d/home/.evergenie-release/ship/queue"; exit 3 ;;
+  stuck) pull "$1"; keep "$1"; echo "✗ 換不回去"; exit 3 ;;
   guard) put "$1"; echo "!!! 要守的服務少了"; exit 4 ;;
   odd) exit 77 ;;
   liar) exit 0 ;;
   devdirty) put "$1"; echo "mini 正式家已經部署好了；mini 開發家這次沒換成"; exit 1 ;;
   devswapped) put "$1"; swap mini-dev; exit 1 ;;
+  devskip) put "$1"; echo "mini 開發家的服務沒在跑，跳過"; exit 0 ;;
 esac
+git -C "$d/repos/$1" fetch -q origin
+case "$(cat "$d/homes/$1")" in *-g"$(git -C "$d/repos/$1" rev-parse --short=8 origin/main)") echo "已經是最新版：不重做"; exit 0 ;; esac
 put "$1"
 [ "$1" != mini ] || put mini-dev
 exit 0
@@ -90,8 +97,10 @@ d="$(cd .. && pwd)"
 git rev-parse HEAD >>"$d/checked"
 [ -z "$(env | grep '^EVERGENIE_HOME')" ] || { echo "環境沒有清乾淨"; exit 1; }
 while [ -f "$d/hold" ]; do sleep 0.05; done
+while [ -f "$d/lock-wait" ]; do echo "等另一個測試跑完：PID 1，已等 5 秒"; sleep 0.05; done
 if [ -f "$d/lock-busy" ]; then echo "等了 1800 秒（上限 EVERGENIE_HEAVY_WAIT=1800）還是沒拿到鎖，放棄。"; exit 5; fi
 [ "${EVERGENIE_HEAVY_WAIT:-0}" -gt 1800 ] || { echo "等鎖的時間沒有放長"; exit 1; }
+if [ -f "$d/stale" ] && [ "$(git -C "$d/live.git" rev-parse main)" != "$(git rev-parse HEAD^)" ]; then echo "正本有新的東西，這份不是疊在最新的上面"; exit 1; fi
 if grep -q FAILTEST packages/official/habits/app.txt; then echo "--- FAIL: TestApp"; exit 1; fi
 `
 
@@ -149,6 +158,7 @@ func TestMain(m *testing.M) {
 			}
 		}
 		os.Setenv("HOME", home)
+		sshPause = 5 * time.Millisecond
 		must := func(err error) {
 			if err != nil {
 				panic(err)
@@ -206,6 +216,11 @@ func makeWorld(t *testing.T, real bool) *world {
 	w.git(dir, "clone", "-q", w.live, filepath.Join(dir, "ship"))
 	for _, h := range []string{"workshop", "mini", "mini-dev", "office"} {
 		w.write(filepath.Join(dir, "homes", h), "1.0.0-1-g"+w.git(w.live, "rev-parse", "--short=8", "main")+"\n")
+		from := w.live
+		if strings.HasPrefix(h, "mini") {
+			from = w.mirror
+		}
+		w.git(dir, "clone", "-q", from, filepath.Join(dir, "repos", h))
 	}
 
 	conf := filepath.Join(dir, "home", ".evergenie-release", "ship.json")
@@ -218,7 +233,7 @@ func makeWorld(t *testing.T, real bool) *world {
 	w.asker = passAll
 	w.tasks["DEV-1"] = &sdk.Task{ID: "DEV-1", By: "owner(web)", Status: sdk.TaskStatusDoing}
 	w.restart()
-	m := Memo{PublishTried: w.now, Beat: w.now}
+	m := Memo{PublishTried: w.now}
 	if err := w.s.Store.SaveMemo(m); err != nil {
 		t.Fatal(err)
 	}
@@ -243,19 +258,28 @@ func (w *world) version(target string) string {
 }
 
 // Probe：跑的那一版的 app.txt 裡有 BROKEN，就當成那一版會讓家出問題。
-func (w *world) Probe(_ context.Context, h Home, _ time.Time) (Probe, error) {
+func (w *world) Probe(_ context.Context, h Home, since time.Time) (Probe, error) {
 	switch w.sick[h.Target] {
 	case "unreachable":
 		return Probe{}, errUnreachable
 	case "down":
 		return Probe{Down: true}, nil
 	}
-	p := Probe{Version: w.version(h.Target), Board: true, Logs: 2}
+	p := Probe{Version: w.version(h.Target), Board: true, Since: since, At: w.s.Now()}
+	for _, at := range w.errs[h.Target] {
+		if at.After(since) && !at.After(p.At) {
+			p.Logs = append(p.Logs, at)
+		}
+	}
 	if w.hideAfterDeploy == h.Target && strings.HasPrefix(p.Version, "1.0.0-9-") {
 		return Probe{}, errUnreachable
 	}
-	if w.sick[h.Target] != "" {
-		p.Errors = append(p.Errors, w.sick[h.Target])
+	why, onlyNew := strings.CutPrefix(w.sick[h.Target], "新版:")
+	if fresh := strings.HasPrefix(p.Version, "1.0.0-9-"); why != "" && (fresh || !onlyNew) {
+		if why == "down" {
+			return Probe{Down: true}, nil
+		}
+		p.Errors = append(p.Errors, why)
 	}
 	if m := versionSHA.FindStringSubmatch(p.Version); m != nil {
 		broken, known := w.broken[m[1]]
@@ -271,23 +295,41 @@ func (w *world) Probe(_ context.Context, h Home, _ time.Time) (Probe, error) {
 }
 
 func (w *world) Talk(_ context.Context, h Home, key string) error {
-	if w.talkFails[h.Target] && strings.Contains(key, "after") {
+	if w.talkFails[h.Target] && strings.Contains(key, "after") || w.noModel && !strings.Contains(key, "before") {
 		return errors.New("等了 6 分鐘，測試對話沒有回")
 	}
 	return nil
 }
 
-func (w *world) Send(_ context.Context, m Message) (string, error) {
-	if w.notifyDown {
+func (w *world) repo(target string) string { return filepath.Join(w.dir, "repos", target) }
+
+func (w *world) Head(_ context.Context, h Home) (string, error) {
+	if w.sick[h.Target] == "unreachable" {
+		return "", errUnreachable
+	}
+	return w.git(w.repo(h.Target), "rev-parse", "HEAD"), nil
+}
+
+// serves 是那個家讀到的官方套件內容（直接從程式資料夾讀，不在執行檔裡）。
+func (w *world) serves(target string) string {
+	data, _ := os.ReadFile(filepath.Join(w.repo(target), appFile))
+	return strings.TrimSpace(string(data))
+}
+
+func (w *world) Send(_ context.Context, h Home, m Message) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.notifyDown || w.notifySick[h.Target] {
 		return "", errors.New("家正在重開")
 	}
+	m.at = h.Target
 	w.sent = append(w.sent, m)
 	id := fmt.Sprintf("M-%d", len(w.sent))
 	w.notices[id] = &sdk.Notification{ID: id}
 	return id, nil
 }
 
-func (w *world) Get(_ context.Context, id string) (*sdk.Notification, error) {
+func (w *world) Get(_ context.Context, _ Home, id string) (*sdk.Notification, error) {
 	return w.notices[id], nil
 }
 
@@ -449,6 +491,11 @@ func (w *world) stuck(id int) *Pause {
 	return p
 }
 
+// notice 是第 id 件等主人點頭的那則通知。
+func (w *world) notice(id int) *sdk.Notification {
+	return w.notices[strings.TrimPrefix(w.item(id).Notice, "workshop/")]
+}
+
 func (w *world) deploys() string {
 	data, _ := os.ReadFile(filepath.Join(w.dir, "deploys"))
 	return strings.Join(strings.Split(strings.TrimSpace(string(data)), "\n"), "、")
@@ -457,6 +504,8 @@ func (w *world) deploys() string {
 func (w *world) main(bare string) string { return w.git(bare, "rev-parse", "main") }
 
 func (w *world) told(part string) *Message {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	for i, m := range w.sent {
 		if strings.Contains(m.Title+"\n"+m.Body, part) {
 			return &w.sent[i]

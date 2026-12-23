@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,6 +93,11 @@ type Item struct {
 	Approved string    `json:"approved,omitempty"` // 主人點頭的是哪個 commit（交件的那個）
 	Notice   string    `json:"notice,omitempty"`   // 等主人點頭的那則通知
 	Landed   time.Time `json:"landed,omitzero"`
+	Hand     bool      `json:"hand,omitempty"` // 由人手放進正本的，不是這支上的
+
+	StuckID  string        `json:"stuck_id,omitempty"`  // 停在這一件的那一次的代號；stuck 檔沒寫成時靠它看出來還停著
+	LockWait time.Duration `json:"lock_wait,omitempty"` // 等別人的重型測試總共等了多久
+	LockTold bool          `json:"lock_told,omitempty"`
 
 	Target    string              `json:"target,omitempty"` // 正在部署哪個家
 	Homes     map[string]*HomeRun `json:"homes,omitempty"`
@@ -102,7 +108,7 @@ type Item struct {
 
 	Failure string `json:"failure,omitempty"` // 為什麼退
 	ByOwner bool   `json:"by_owner,omitempty"`
-	Traced  bool   `json:"traced,omitempty"` // 退之前查過每個家真的跑哪一版了
+	Asked   bool   `json:"asked,omitempty"`  // 有家退不回去，已經停下來找過人；再繼續時重試那些家
 	Revert  string `json:"revert,omitempty"` // 撤掉這一件的 commit
 
 	History []Step `json:"history"`
@@ -121,9 +127,16 @@ type HomeRun struct {
 	Changed  bool      `json:"changed"` // 換成這一件了
 	At       time.Time `json:"at,omitzero"`
 	Half     bool      `json:"half,omitempty"` // 部署斷在一半：執行檔可能已經換成新的，家還跑著舊的
-	Restored bool      `json:"restored,omitempty"`
 	Talked   bool      `json:"talked,omitempty"`
 	Skipped  string    `json:"skipped,omitempty"`
+	Repo     string    `json:"repo,omitempty"` // 部署前它的程式資料夾停在哪個 commit，退回後也要是它（官方套件直接從那裡讀）
+
+	// 退回的進度
+	Swapped  bool      `json:"swapped,omitempty"`  // 部署工具說換回了；還要自己看過才算退好
+	Restored bool      `json:"restored,omitempty"` // 看過了，是上線前的樣子
+	Tries    int       `json:"tries,omitempty"`    // 連不到、還沒好，試過幾次
+	Tried    time.Time `json:"tried,omitzero"`
+	Gave     string    `json:"gave,omitempty"` // 為什麼退不回去（要人處理）
 }
 
 // Pause 是停著的記號：owner＝有人叫停（paused 檔）；stuck＝程式自己停下來等人處理（stuck 檔）。兩個分開放，誰也蓋不掉誰。
@@ -133,6 +146,8 @@ type Pause struct {
 	Item   int       `json:"item,omitempty"`
 	At     time.Time `json:"at"`
 }
+
+func (p *Pause) stuck() bool { return p != nil && p.Kind == pauseStuck }
 
 const (
 	pauseOwner = "owner"
@@ -144,7 +159,6 @@ type Memo struct {
 	Streak        int       `json:"streak"` // 連續幾件上線沒退版
 	PublishTried  time.Time `json:"publish_tried,omitzero"`
 	PublishResult string    `json:"publish_result,omitempty"`
-	Beat          time.Time `json:"beat,omitzero"` // 常駐的那支最近一次動的時間
 }
 
 // Store 是進度資料夾。交件的指令只新增檔案，之後只有常駐的那支改（所以不會互相蓋掉）；暫停是另一個檔。
@@ -236,8 +250,26 @@ func (s Store) Paused() *Pause {
 	if p := s.pause(pauseStuck); p != nil {
 		return p
 	}
+	var done resumed
+	_ = readJSON(s.resumedPath(), &done)
+	items, _ := s.List()
+	for _, it := range items { // stuck 檔沒寫成（硬碟滿、權限不對）：那一件自己也記著停過
+		if it.StuckID != "" && !slices.Contains(done.IDs, it.StuckID) {
+			return &Pause{Kind: pauseStuck, Item: it.ID, At: it.Since, Reason: strings.TrimPrefix(it.Waited, saidStuck)}
+		}
+	}
 	return s.pause(pauseOwner)
 }
+
+// saidStuck 是停下來時寫在那一件「在等什麼」的開頭。
+const saidStuck = "停下來等人處理："
+
+// resumed 記下解除過哪幾次停下來（Item.StuckID）。
+type resumed struct {
+	IDs []string `json:"ids"`
+}
+
+func (s Store) resumedPath() string { return filepath.Join(s.Root, "resumed.json") }
 
 func (s Store) SetPause(p Pause) error { return writeJSON(s.pausePath(p.Kind), p) }
 
@@ -246,6 +278,21 @@ func (s Store) Resume() (left *Pause, err error) {
 	now := s.Paused()
 	if now == nil {
 		return nil, nil
+	}
+	if now.Kind == pauseStuck {
+		items, err := s.List()
+		if err != nil {
+			return nil, err
+		}
+		var done resumed
+		for _, it := range items {
+			if it.StuckID != "" {
+				done.IDs = append(done.IDs, it.StuckID)
+			}
+		}
+		if err := writeJSON(s.resumedPath(), done); err != nil {
+			return nil, err
+		}
 	}
 	if err := os.Remove(s.pausePath(now.Kind)); err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -318,7 +365,20 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	return syncFile(dir)
+}
+
+// syncFile 把一個檔（或資料夾裡的改名）真的落到硬碟：斷電後不能忘記自己做過什麼。
+func syncFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
 }
 
 func readJSON(path string, v any) error {

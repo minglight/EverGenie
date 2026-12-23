@@ -75,10 +75,12 @@ var redPaths = []pathRule{
 	rule(Red, "登入、信任、權限、家長鎖或密鑰", `^packages/official/engine-claude/internal/claude/(lock|settings|account|hook)[^/]*$`), // 秘書能做什麼由這幾支決定
 	rule(Red, "登入、信任、權限、家長鎖或密鑰", `^(cmd|internal|sdk|web|packages)/.*(login|auth([^o/]|$)|trust|parental|permission|polic(y|ies)|secret|credential|passw|whois|keychain|vapid)[^/]*$`),
 	rule(Red, "登入、信任、權限、家長鎖或密鑰", `^(cmd|internal|sdk|web|packages)/.*(policy|permission|parental|trust|login)[^/]*/`),
-	rule(Red, "資料格式與遷移", `^(cmd|internal|sdk|web|packages)/.*migrat|^ai_docs/schemas/|(^|/)schemas/|(^|/)schema[^/]*\.go$|^internal/base/(vault|platform/(layout|install_layout|move|pointer))`),
+	rule(Red, dataWhy, `^(cmd|internal|sdk|web|packages)/.*migrat|^ai_docs/schemas/|(^|/)schemas/|(^|/)schema[^/]*\.go$|^internal/base/(vault|platform/(layout|install_layout|move|pointer))`),
 	rule(Red, "更新、備份與還原", `^internal/feature/system/(update|homebackup|gitbackup|backupsweep)/|^internal/base/(app/board|platform)/home_backup|^install\.md$`),
 	rule(Red, "把東西送出去", `^internal/feature/inbox/push/`),
 }
+
+const dataWhy = "資料格式與遷移"
 
 const outsideWhy = "不在可以自動上線的清單裡的地方"
 
@@ -187,6 +189,16 @@ func gradeMode(c change) string {
 }
 
 // gradeFiles 照路徑與檔案種類分級；同一個原因只寫一次，附前幾個檔名。
+// easeUndo：退掉一件是回到以前上過的內容，不是新東西；主人說要退就退得掉，不因為那一件本來是紅級又卡住等點頭，照黃級走。
+// 例外是資料格式：資料已經照新格式存了，只退程式的話舊版會讀不懂，仍然要人手處理。
+func (it *Item) easeUndo() {
+	if it.Grade != Red || strings.Contains(strings.Join(it.Reasons, "\n"), dataWhy) {
+		return
+	}
+	it.Grade = Yellow
+	it.Reasons = []string{gradeWords[Yellow] + "：退回以前上過的內容（那一件本來是紅級）"}
+}
+
 func (it *Item) gradeFiles(files []change) {
 	it.raise(Green, "")
 	why := reasons{}

@@ -54,11 +54,14 @@ type Home struct {
 	BoardURL string `json:"board_url"` // 看板網址；別台的家要寫
 	LogDir   string `json:"log_dir"`   // 每日紀錄的資料夾；空＝socket 旁邊的 logs
 	Agent    string `json:"agent"`     // 測試對話開在哪個職位
+	Repo     string `json:"repo"`      // 它從哪個程式資料夾部署；空＝部署工具的預設位置
 }
 
 type NotifyConfig struct {
 	Home  string `json:"home"`  // 哪個家的看板收通知（homes 的 target）；任務單也查這個家
 	Agent string `json:"agent"` // 通知掛在哪個職位、退件傳話給誰
+	// Fallback：上面那個家送不到時依序改送哪幾個家。沒寫＝開發家、office、mini（有設定的才算）
+	Fallback []string `json:"fallback"`
 }
 
 type SoakConfig struct {
@@ -93,13 +96,21 @@ type CheckConfig struct {
 	DeployMinutes  int      `json:"deploy_minutes"` // 一次部署最多等多久；也拿來算會不會碰到安靜時段
 }
 
-// DefaultConfig 是沒寫的欄位的值。資料夾照部署工具的放法：~/Workspace/<登入名>/ 底下。
-func DefaultConfig() Config {
+// targets 是部署工具認得、上線程式可以動的家，與沒寫 repo 時它從哪個資料夾部署（跟 scripts/deploy.sh 的預設一樣）。
+// 部署工具的 all、還有以後別的目標都不收：這支只能動主人答應過的這幾個家。
+var targets = map[string]string{"workshop": "", "mini-dev": "", "mini": "-deploy", "office": "-deploy"}
+
+func workBase() string {
 	name := "owner"
 	if u, err := user.Current(); err == nil && u.Username != "" {
 		name = u.Username
 	}
-	base := "~/Workspace/" + name + "/" + sdk.ProductName
+	return "~/Workspace/" + name + "/" + sdk.ProductName
+}
+
+// DefaultConfig 是沒寫的欄位的值。資料夾照部署工具的放法：~/Workspace/<登入名>/ 底下。
+func DefaultConfig() Config {
+	base := workBase()
 	return Config{
 		Mode:     ModeCheckOnly,
 		Checkout: base + "-ship",
@@ -186,6 +197,13 @@ func (c *Config) finish() error {
 		if h.Target == "" || seen[h.Target] {
 			return fmt.Errorf("設定的 homes 每一個都要有自己的 target，不能空白或重複（第 %d 個）", i+1)
 		}
+		suffix, ok := targets[h.Target]
+		if !ok {
+			return fmt.Errorf("設定的 homes：target「%s」不是可以自動上線的家，只能是 workshop、mini、mini-dev、office", h.Target)
+		}
+		if h.Repo == "" {
+			h.Repo = workBase() + suffix
+		}
 		if h.Follows != "" && !seen[h.Follows] {
 			return fmt.Errorf("設定的 homes：%s 跟著 %s，%s 要寫在它前面", h.Target, h.Follows, h.Follows)
 		}
@@ -202,13 +220,18 @@ func (c *Config) finish() error {
 			}
 			continue // 別台的路徑不在這台展開
 		}
-		h.Home, h.Socket, h.LogDir = expand(h.Home), expand(h.Socket), expand(h.LogDir)
+		h.Home, h.Socket, h.LogDir, h.Repo = expand(h.Home), expand(h.Socket), expand(h.LogDir), expand(h.Repo)
 	}
 	if c.Homes[0].Follows != "" {
 		return fmt.Errorf("設定的 homes 第一個是先上去觀察的家，不能跟著別的家")
 	}
 	if !seen[c.Notify.Home] {
 		return fmt.Errorf("設定的 notify.home「%s」不在 homes 裡", c.Notify.Home)
+	}
+	for _, t := range c.Notify.Fallback {
+		if !seen[t] {
+			return fmt.Errorf("設定的 notify.fallback「%s」不在 homes 裡", t)
+		}
 	}
 	return nil
 }
@@ -223,6 +246,23 @@ func (c *Config) home(target string) (Home, bool) {
 		}
 	}
 	return Home{}, false
+}
+
+// notifyHomes 是通知依序試哪幾個家：平常那個，送不到再換下一個。
+func (c *Config) notifyHomes() []Home {
+	order := c.Notify.Fallback
+	if order == nil {
+		order = []string{"workshop", "office", "mini"}
+	}
+	var out []Home
+	seen := map[string]bool{}
+	for _, t := range append([]string{c.Notify.Home}, order...) {
+		if h, ok := c.home(t); ok && !seen[t] {
+			seen[t] = true
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // located 補上這台的家的 socket、看板與紀錄位置；每次用的時候才讀那個家的設定（它可能剛改過 port）。

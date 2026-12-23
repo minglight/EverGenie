@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/minglight/evergenie/packages/official/admin/internal/run"
 )
 
 const usage = `用法：
@@ -222,6 +224,11 @@ func request(s *Ship, kind, arg, reason string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out, "收到，"+it.title())
+	if victim, err := s.Store.Get(id); err == nil && kind == KindUndo && victim.State == StateDone {
+		if p := s.Store.Paused(); p != nil {
+			fmt.Fprintln(out, "那一件已經走完了，退掉它要往正本寫、再部署一輪；現在停著，解除之後才會退："+pauseText(p))
+		}
+	}
 	return nil
 }
 
@@ -249,6 +256,9 @@ func status(s *Ship, asJSON, history bool, out io.Writer) error {
 		return err
 	}
 	memo := s.Store.Memo()
+	var beat run.ShipBeat
+	_ = readJSON(filepath.Join(s.Store.Root, run.ShipBeatName), &beat)
+	waiting, bad := s.unsent()
 	running := false
 	if unlock, err := s.Store.lock("serve.lock", false); errors.Is(err, errLocked) {
 		running = true
@@ -267,13 +277,23 @@ func status(s *Ship, asJSON, history bool, out io.Writer) error {
 		}
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]any{"mode": s.Cfg.Mode, "running": running, "paused": s.Store.Paused(), "streak": memo.Streak, "publish": memo.PublishResult, "items": show})
+		return enc.Encode(map[string]any{"mode": s.Cfg.Mode, "running": running, "paused": s.Store.Paused(), "streak": memo.Streak, "publish": memo.PublishResult, "items": show,
+			"beat": beat.At, "unsent": waiting, "unsendable": bad})
 	}
 	state := "在跑"
 	if !running {
 		state = "沒有在跑"
 	}
 	fmt.Fprintf(out, "上線程式%s；模式 %s；連續 %d 件上線沒退版\n", state, s.Cfg.Mode, memo.Streak)
+	if !beat.At.IsZero() {
+		fmt.Fprintln(out, "最後心跳："+beat.At.In(s.Cfg.loc).Format("01-02 15:04"))
+	}
+	if waiting > 0 {
+		fmt.Fprintf(out, "有 %d 則通知送不出去，會一直試（每個家都送不到：%s）\n", waiting, tilde(s.outbox()))
+	}
+	if bad > 0 {
+		fmt.Fprintf(out, "有 %d 則通知檔壞了，不會再送：%s/*.bad\n", bad, tilde(s.outbox()))
+	}
 	for _, kind := range []string{pauseStuck, pauseOwner} {
 		if p := s.Store.pause(kind); p != nil {
 			fmt.Fprintln(out, "停著——"+pauseText(p))

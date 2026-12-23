@@ -23,16 +23,19 @@ const (
 	versionCheck  = "config.version" // doctor 裡寫核心版本的那一條
 	versionPrefix = "核心版本："
 	logSlack      = 5 // 重開本身會多幾筆錯誤紀錄，多這麼多以內不算變差
+	keepStamps    = 500
 )
 
 // Probe 是一個家某一刻的狀況。
 type Probe struct {
-	Down    bool     `json:"down,omitempty"`    // 那台連得到，但家沒有回應
-	Version string   `json:"version,omitempty"` // 正在跑的核心版本
-	Errors  []string `json:"errors,omitempty"`  // doctor 要處理的項目代號
-	Board   bool     `json:"board"`             // 看板首頁打得開
-	Logs    int      `json:"logs"`              // 看的那段時間裡錯誤紀錄有幾筆
-	Talk    bool     `json:"talk"`              // 上線前測試對話有沒有回（沒回的話上線後就不拿它當標準）
+	Down    bool        `json:"down,omitempty"`    // 那台連得到，但家沒有回應
+	Version string      `json:"version,omitempty"` // 正在跑的核心版本
+	Errors  []string    `json:"errors,omitempty"`  // doctor 要處理的項目代號
+	Board   bool        `json:"board"`             // 看板首頁打得開
+	Logs    []time.Time `json:"logs,omitempty"`    // Since 到 At 之間每一筆錯誤紀錄的時間（最多留 keepStamps 筆）
+	Since   time.Time   `json:"since,omitzero"`
+	At      time.Time   `json:"at,omitzero"`
+	Talk    bool        `json:"talk"` // 上線前測試對話有沒有回（沒回的話上線後就不拿它當標準）
 }
 
 // Homes 看各家的狀況；正式的是 liveHomes，測試用假的。
@@ -41,6 +44,8 @@ type Homes interface {
 	Probe(ctx context.Context, h Home, since time.Time) (Probe, error)
 	// Talk 真的送一句話給測試對話、等到她回；key 一樣的不會重送。
 	Talk(ctx context.Context, h Home, key string) error
+	// Head 看那個家的程式資料夾停在哪個 commit。
+	Head(ctx context.Context, h Home) (string, error)
 }
 
 var errUnreachable = errors.New("連不到那台電腦")
@@ -67,8 +72,15 @@ func (p Probe) worse(before Probe) string {
 	if !p.Board && before.Board {
 		bad = append(bad, "看板打不開")
 	}
-	if p.Logs > before.Logs+logSlack {
-		bad = append(bad, fmt.Sprintf("錯誤紀錄變多（上線前一小時 %d 筆，上線後 %d 筆）", before.Logs, p.Logs))
+	// 照一樣長的時間比：換上才 10 分鐘就只跟上線前那 10 分鐘比，不然壞了也要等到快一小時才看得出來
+	old, span := 0, p.At.Sub(p.Since)
+	for _, at := range before.Logs {
+		if before.At.Sub(at) <= span {
+			old++
+		}
+	}
+	if len(p.Logs) > old+logSlack {
+		bad = append(bad, fmt.Sprintf("錯誤紀錄變多（一樣長的時間裡，上線前 %d 筆，上線後 %d 筆）", old, len(p.Logs)))
 	}
 	return strings.Join(bad, "；")
 }
@@ -89,8 +101,32 @@ func runs(version, sha string) bool {
 	return m != nil && sha != "" && strings.HasPrefix(sha, m[1])
 }
 
-// dial 連一個家的 API。別台的用 ssh 把它的 socket 接過來，用完就關。
+const sshTries = 3 // 斷一次線先重試，不當成連不到那台
+
+var sshPause = 2 * time.Second
+
+// pause 等一下再試；false＝要停了。
+func pause(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
+// dial 連一個家的 API。別台的用 ssh 把它的 socket 接過來，用完就關；接不起來會重試，use 開始之後的錯不重試。
 func (c *Config) dial(ctx context.Context, h Home, use func(*sdk.Client) error) error {
+	for n := 1; ; n++ {
+		began := false
+		err := c.dialOnce(ctx, h, func(cl *sdk.Client) error { began = true; return use(cl) })
+		if began || !errors.Is(err, errUnreachable) || n == sshTries || !pause(ctx, sshPause) {
+			return err
+		}
+	}
+}
+
+func (c *Config) dialOnce(ctx context.Context, h Home, use func(*sdk.Client) error) error {
 	h, err := h.located()
 	if err != nil {
 		return err
@@ -132,16 +168,23 @@ func (c *Config) dial(ctx context.Context, h Home, use func(*sdk.Client) error) 
 	}
 }
 
-// on 在那個家的電腦上跑一段 shell。
+// on 在那個家的電腦上跑一段只看不改的 shell。ssh 自己斷線（結束碼 255）會重試，還是不行才說連不到。
 func (c *Config) on(ctx context.Context, h Home, script string) (string, error) {
-	var cmd *exec.Cmd
-	if h.Host == "" {
-		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", script)
-	} else {
-		cmd = exec.CommandContext(ctx, c.SSH[0], append(append([]string(nil), c.SSH[1:]...), h.Host, script)...)
+	for n := 1; ; n++ {
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", script)
+		if h.Host != "" {
+			cmd = exec.CommandContext(ctx, c.SSH[0], append(append([]string(nil), c.SSH[1:]...), h.Host, script)...)
+		}
+		cmd.Env = cleanEnv()
+		out, err := output(cmd, "看那台電腦")
+		var exit *exec.ExitError
+		if h.Host == "" || !errors.As(err, &exit) || exit.ExitCode() != 255 {
+			return out, err
+		}
+		if n == sshTries || !pause(ctx, sshPause) {
+			return "", errUnreachable
+		}
 	}
-	cmd.Env = cleanEnv()
-	return output(cmd, "看那台電腦")
 }
 
 type liveHomes struct {
@@ -149,7 +192,24 @@ type liveHomes struct {
 	now func() time.Time
 }
 
+// Head：程式資料夾的 HEAD。
+func (l liveHomes) Head(ctx context.Context, h Home) (string, error) {
+	path := shQuote(h.Repo)
+	if rest, ok := strings.CutPrefix(h.Repo, "~/"); ok { // 別台的家目錄由那台自己展開
+		path = `"$HOME"/` + shQuote(rest)
+	}
+	return l.cfg.on(ctx, h, "git -C "+path+" rev-parse --verify HEAD")
+}
+
 func (l liveHomes) Probe(ctx context.Context, h Home, since time.Time) (Probe, error) {
+	p, err := l.probe(ctx, h, since)
+	if ctx.Err() != nil { // 是我們自己要停了，不是那個家怎麼了
+		return Probe{}, ctx.Err()
+	}
+	return p, err
+}
+
+func (l liveHomes) probe(ctx context.Context, h Home, since time.Time) (Probe, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	h, err := h.located()
@@ -161,12 +221,13 @@ func (l liveHomes) Probe(ctx context.Context, h Home, since time.Time) (Probe, e
 			return Probe{}, errUnreachable
 		}
 	}
-	var p Probe
-	err = l.cfg.dial(ctx, h, func(c *sdk.Client) error {
+	p := Probe{Since: since, At: l.now()}
+	doctor := func(c *sdk.Client) error {
 		res, err := sdk.NewSystemClient(c).Doctor(ctx, &sdk.SystemDoctorRequest{})
 		if err != nil {
 			return err
 		}
+		p.Version, p.Errors = "", nil
 		for _, d := range res.Checks {
 			if d.ID == versionCheck {
 				p.Version = strings.TrimPrefix(d.Detail, versionPrefix)
@@ -176,59 +237,70 @@ func (l liveHomes) Probe(ctx context.Context, h Home, since time.Time) (Probe, e
 			}
 		}
 		return nil
-	})
+	}
+	if err = l.cfg.dial(ctx, h, doctor); err != nil && h.Host != "" && pause(ctx, sshPause) { // 可能只是 ssh 中途斷了
+		if _, on := l.cfg.on(ctx, h, "true"); on != nil {
+			return Probe{}, errUnreachable
+		}
+		err = l.cfg.dial(ctx, h, doctor)
+	}
 	if err != nil {
 		p.Down = true
 		return p, nil
 	}
 	sort.Strings(p.Errors)
-	p.Board = l.board(ctx, h)
+	if p.Board, err = l.board(ctx, h); err != nil {
+		return p, err
+	}
 	p.Logs, err = l.logs(ctx, h, since)
 	return p, err
 }
 
 // board：看板首頁要回 200。網址是從那台自己看的（例如 http://127.0.0.1:<port>/）。
-func (l liveHomes) board(ctx context.Context, h Home) bool {
+func (l liveHomes) board(ctx context.Context, h Home) (bool, error) {
 	if h.BoardURL == "" {
-		return true // 這個家沒有看板
+		return true, nil // 這個家沒有看板
 	}
 	if h.Host != "" {
 		out, err := l.cfg.on(ctx, h, "curl -s -o /dev/null -m 10 -w '%{http_code}' "+shQuote(h.BoardURL))
-		return err == nil && out == "200"
+		if errors.Is(err, errUnreachable) {
+			return false, err
+		}
+		return err == nil && out == "200", nil
 	}
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(call, http.MethodGet, h.BoardURL, nil)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
-	return res.StatusCode == http.StatusOK
+	return res.StatusCode == http.StatusOK, nil
 }
 
-// logs 數 since 之後的錯誤紀錄。只拿每行的時間與等級，不把紀錄內容搬過來。
-func (l liveHomes) logs(ctx context.Context, h Home, since time.Time) (int, error) {
-	n := 0
+// logs 是 since 之後每一筆錯誤紀錄的時間。只拿每行的時間與等級，不把紀錄內容搬過來。
+func (l liveHomes) logs(ctx context.Context, h Home, since time.Time) (stamps []time.Time, err error) {
 	for day := since.In(l.cfg.loc); !day.After(l.now().In(l.cfg.loc).AddDate(0, 0, 1)); day = day.AddDate(0, 0, 1) {
 		name := filepath.Join(h.LogDir, day.Format("2006-01-02"))
 		files := shQuote(name+".1.jsonl") + " " + shQuote(name+".jsonl") // 太大時會輪替出 .1
 		out, err := l.cfg.on(ctx, h, `for f in `+files+`; do [ -f "$f" ] && grep '"level":"ERROR"' "$f" | cut -c1-80; done; true`)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		sc := bufio.NewScanner(strings.NewReader(out))
 		for sc.Scan() {
 			if at, ok := logTime(sc.Text()); ok && at.After(since) {
-				n++
+				stamps = append(stamps, at)
 			}
 		}
 	}
-	return n, nil
+	sort.Slice(stamps, func(i, j int) bool { return stamps[i].Before(stamps[j]) })
+	return stamps[max(0, len(stamps)-keepStamps):], nil
 }
 
 var logTimeRE = regexp.MustCompile(`"time":"([^"]+)"`)
@@ -290,7 +362,7 @@ func (l liveHomes) Talk(ctx context.Context, h Home, key string) error {
 
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// baseline 是部署前的樣子：前一小時的錯誤紀錄、doctor、看板，還有測試對話會不會回。
+// baseline 是部署前的樣子：前一小時的錯誤紀錄、doctor、看板，還有測試對話會不會回（ctx 停了不算沒有回）。
 func baseline(ctx context.Context, homes Homes, h Home, now time.Time, key string) (Probe, error) {
 	p, err := homes.Probe(ctx, h, now.Add(-time.Hour))
 	if err != nil || p.Down {

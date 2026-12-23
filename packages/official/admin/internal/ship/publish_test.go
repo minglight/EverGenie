@@ -2,6 +2,7 @@ package ship
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,6 +135,23 @@ func TestPublishStopsForNewBinaries(t *testing.T) {
 	want(t, "公開的那份", w.main(w.public), tip)
 }
 
+// 人手推之前要一個一個看：--dry-run 全部列出來。
+func TestDryRunListsEveryOpaqueFile(t *testing.T) {
+	w := newWorld(t)
+	files := map[string]string{}
+	for i := 10; i < 25; i++ {
+		files[fmt.Sprintf("p%d.png", i)] = fmt.Sprintf("\x89PNG\x00%d", i)
+	}
+	w.branch("p", files)
+	w.git(w.dev, "push", "-q", "live", "HEAD:main")
+	_, err := w.s.Publish(context.Background(), true)
+	for f := range files {
+		if err == nil || !strings.Contains(err.Error(), f) {
+			t.Errorf("少了 %s：%v", f, err)
+		}
+	}
+}
+
 func TestPublishBlocksWhilePausedOrShipping(t *testing.T) {
 	w := newWorld(t)
 	w.branch("b1", map[string]string{"app.txt": "x\n"})
@@ -163,7 +181,9 @@ func TestWeeklyPublish(t *testing.T) {
 	want(t, "星期一十點前", w.main(w.public), before)
 	step(time.Date(2026, 3, 9, 12, 0, 0, 0, time.UTC))
 	want(t, "十點後", w.main(w.public), w.main(w.live))
-	w.mustTell("公開推送做好了")
+	if m := w.mustTell("公開推送做好了"); !m.Routine {
+		t.Error("例行報告不推手機")
+	}
 
 	w.land("p2", map[string]string{"notes.txt": "藍莓小鎮\n"})
 	step(time.Date(2026, 3, 17, 12, 0, 0, 0, time.UTC))

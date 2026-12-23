@@ -8,9 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/minglight/evergenie/packages/official/admin/internal/run"
 	"github.com/minglight/evergenie/sdk"
 )
 
@@ -26,8 +29,13 @@ type Ship struct {
 	Now    func() time.Time
 	Log    io.Writer
 
-	jobs  jobs
-	fails int // 連續幾次因為環境問題（連不上、寫不進去）沒走成
+	jobs    jobs
+	fails   int       // 連續幾次因為環境問題（連不上、寫不進去）沒走成
+	halted  *Pause    // 停下來的記號寫不進硬碟時先記在這裡：這一支不再動任何家，直到寫得進去
+	held    int       // 上次有幾則通知送不出去
+	flushAt time.Time // 送不出去的下次什麼時候再試
+	loose   []Message // 寫不進 outbox 的通知（硬碟滿了）；這時最需要說話
+	step    atomic.Int64
 }
 
 // New 用正式的零件組一支；self 是這支執行檔的位置（引擎放在它旁邊）。
@@ -72,13 +80,17 @@ func (s *Ship) Serve(ctx context.Context) error {
 	}
 	defer unlock()
 	s.logf("上線程式開始，模式 %s", s.Cfg.Mode)
+	stopBeat := s.startBeat(ctx)
+	defer stopBeat()
 	pruned := ""
 	for {
 		if day := s.Now().Format("2006-01-02"); day != pruned {
 			pruned = day
 			s.prune()
 		}
+		s.step.Store(time.Now().UnixNano())
 		busy, err := s.Step(ctx)
+		s.step.Store(0)
 		if ctx.Err() != nil {
 			s.logf("上線程式停下；做到一半的下次接著做")
 			return nil
@@ -93,15 +105,42 @@ func (s *Ship) Serve(ctx context.Context) error {
 				wait = loopEvery
 			}
 		}
-		if m := s.Store.Memo(); s.Now().Sub(m.Beat) > time.Minute {
-			m.Beat = s.Now()
-			_ = s.Store.SaveMemo(m)
-		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(wait):
 		}
 	}
+}
+
+// startBeat 每分鐘寫一次心跳；開發家的 admin 套件看到它停了會通知主人（run.ShipBeat）。一次完整檢查可以跑幾個小時，
+// 所以不能等走完一步才寫；但一步卡得比最長的檢查還久，就不再寫，讓人來看。
+func (s *Ship) startBeat(ctx context.Context) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	limit := 5 * s.checkMax()
+	beat := func() {
+		if at := s.step.Load(); at != 0 && time.Since(time.Unix(0, at)) > limit {
+			return
+		}
+		if err := writeJSON(filepath.Join(s.Store.Root, run.ShipBeatName), run.ShipBeat{At: s.Now()}); err != nil {
+			s.logf("寫不了心跳：%v", err)
+		}
+	}
+	beat()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				beat()
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
 }
 
 const keepLogs = 30 * 24 * time.Hour
@@ -127,13 +166,29 @@ func (s *Ship) trouble(ctx context.Context, err error) {
 // Step 推進一步；busy＝還有事可以馬上接著做。
 func (s *Ship) Step(ctx context.Context) (busy bool, err error) {
 	defer s.flush(ctx) // 這一步要說的、之前沒送到的，存好狀態之後一起送
+	if s.halted != nil && s.Store.SetPause(*s.halted) == nil {
+		s.halted = nil
+	}
 	pause := s.Store.Paused()
-	if pause != nil && pause.Kind == pauseStuck {
-		return false, nil
+	if s.halted != nil {
+		pause = s.halted
 	}
 	items, err := s.Store.List()
 	if err != nil {
+		if pause.stuck() {
+			return false, nil
+		}
 		return false, err
+	}
+	if !pause.stuck() {
+		for _, it := range items { // 有人叫它繼續了：上次停下來的記號不用再留
+			if it.StuckID != "" {
+				it.StuckID = ""
+				if err := s.Store.Save(it); err != nil {
+					return false, err
+				}
+			}
+		}
 	}
 	if done, err := s.requests(ctx, items); done || err != nil {
 		return true, err
@@ -147,7 +202,7 @@ func (s *Ship) Step(ctx context.Context) (busy bool, err error) {
 				return true, err
 			}
 		case it.State != StateQueued:
-			if active == nil || (it.State.shipped() && !active.State.shipped()) { // 已經動到家的先做完，後來才點頭的紅級不能插隊
+			if active == nil || it.rank() > active.rank() {
 				active = it
 			}
 		case next == nil || (it.Kind == KindUndo && next.Kind != KindUndo): // 要退的先做
@@ -167,8 +222,23 @@ func (s *Ship) Step(ctx context.Context) (busy bool, err error) {
 		return true, s.enter(next, StateMerging, "")
 	}
 	if pause != nil && active.State != StateDeploy && active.State != StateSoak && active.State != StateRolling { // 已經上去的還是要看著、壞了還是要退
+		if pause.stuck() {
+			return false, nil
+		}
 		return false, s.waiting(active, "暫停中")
 	}
+	if pause == nil && next != nil && next.Kind == KindUndo && active.rank() == 0 { // 主人要退的先做；還沒動到家的那一件之後重來
+		if err := s.yield(active); err != nil {
+			return true, err
+		}
+		return true, s.enter(next, StateMerging, "")
+	}
+	before := active.State
+	defer func() {
+		if pause.stuck() { // 停著時只看、只退，沒有往前走就不要一直轉
+			busy = active.State != before
+		}
+	}()
 	switch active.State {
 	case StateMerging:
 		return true, s.merging(ctx, active)
@@ -177,28 +247,57 @@ func (s *Ship) Step(ctx context.Context) (busy bool, err error) {
 	case StateGraded:
 		return s.graded(ctx, active)
 	case StateLanding:
-		return true, s.landing(ctx, active)
+		return s.landing(ctx, active)
 	case StateDeploy:
-		return s.deploying(ctx, active, pause != nil)
+		return s.deploying(ctx, active, pause)
 	case StateSoak:
-		return s.soaking(ctx, active, pause != nil)
+		return s.soaking(ctx, active, pause)
 	case StateRolling:
-		return s.rolling(ctx, active)
+		return s.rolling(ctx, active, pause)
 	}
 	return false, fmt.Errorf("第 %d 件的狀態「%s」不認得", active.ID, active.State)
+}
+
+// rank：同時有好幾件在做時先做哪個。已經動到正本或家的先做完（後來才點頭的紅級不能插隊），再來是主人要退的。
+func (it *Item) rank() int {
+	switch {
+	case it.State.shipped():
+		return 2
+	case it.Kind == KindUndo:
+		return 1
+	}
+	return 0
+}
+
+// yield 讓還沒動到家的這一件先停，checkout 讓給要退的那一件；之後從合併重來。
+func (s *Ship) yield(it *Item) error {
+	s.dropChecks(it)
+	return s.enter(it, StateMerging, "主人要退別件，先讓那一件做")
+}
+
+// dropChecks 關掉這一件還在跑的檢查。
+func (s *Ship) dropChecks(it *Item) {
+	for _, name := range []string{"check-%s", "check-%s-old", "web-%s"} {
+		name = fmt.Sprintf("%04d-"+name, it.ID, short(it.Merge))
+		s.jobs.kill(name)
+		s.jobs.forget(name)
+	}
 }
 
 // enter 換到下一步並存檔。
 func (s *Ship) enter(it *Item, to State, note string) error {
 	now := s.Now()
-	it.State, it.Since, it.Note, it.Waited = to, now, note, ""
+	it.State, it.Since, it.Note, it.Waited, it.Lost = to, now, note, "", 0
 	it.History = append(it.History, Step{At: now, State: to, Note: note})
 	s.logf("%s：%s %s", it.title(), stateWords[to], note)
 	return s.Store.Save(it)
 }
 
-// waiting 記下在等什麼（給 status 看），沒變就不寫。
+// waiting 記下在等什麼（給 status 看），沒變就不寫。停在這一件時不蓋掉停下來的原因。
 func (s *Ship) waiting(it *Item, why string) error {
+	if it.StuckID != "" {
+		return s.Store.Save(it)
+	}
 	if it.Waited == why {
 		return nil
 	}
@@ -216,28 +315,51 @@ func (s *Ship) giveBack(ctx context.Context, it *Item, why string) error {
 	return s.enter(it, StateReturned, why)
 }
 
-// stop 停下整個隊伍等人處理；it 停在原來那一步，resume 之後從那裡接著做。
-func (s *Ship) stop(ctx context.Context, it *Item, why string) {
-	p := Pause{Kind: pauseStuck, Reason: tilde(why), At: s.Now()}
+// stop 停下整個隊伍等人處理；it 停在原來那一步，resume 之後從那裡接著做。停著時又發現別的，補在原因後面、再通知一次；
+// 同一個原因只說一次。回有沒有真的停（ctx 取消＝我們自己要停了，看不到東西不能怪家，也不能停隊伍）。
+func (s *Ship) stop(ctx context.Context, it *Item, why string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	why = tilde(why)
+	p := Pause{Kind: pauseStuck, Reason: why, At: s.Now()}
 	title := "自動上線停下來了，要看一下"
 	if it != nil {
 		p.Item = it.ID
 		title += "：" + it.title()
 	}
-	s.post(Message{Key: fmt.Sprintf("ship-stuck-%d-%d", p.Item, s.Now().UnixNano()), Kind: sdk.CategoryApprove, Urgent: true, Title: title, Body: p.Reason,
-		Todo: "請秘書照維運手冊「上線程式」處理，處理好再叫它繼續（evergenie-ship resume）", Options: []string{optSeen}})
+	known := false
+	now := s.Store.Paused()
+	if s.halted != nil {
+		now = s.halted
+	}
+	if now.stuck() {
+		if known = strings.Contains(now.Reason, why); known {
+			p = *now
+		} else {
+			p.Item, p.At, p.Reason = now.Item, now.At, now.Reason+"\n後來又發現："+why
+		}
+	}
+	if !known {
+		s.post(Message{Key: fmt.Sprintf("ship-stuck-%d-%d", p.Item, s.Now().UnixNano()), Kind: sdk.CategoryApprove, Urgent: true, Title: title, Body: why,
+			Todo: "請秘書照維運手冊「上線程式」處理，處理好再叫它繼續（evergenie-ship resume）", Options: []string{optSeen}})
+		s.logf("停下來：%s", why)
+	}
 	if it != nil {
-		it.Waited = "停下來等人處理：" + p.Reason
+		it.Waited, it.StuckID = saidStuck+p.Reason, strconv.FormatInt(s.Now().UnixNano(), 36)
 		if err := s.Store.Save(it); err != nil { // 原因一樣也要存：這一步剛查到的（換到哪、斷在哪）不能掉
 			s.logf("記不下停在哪：%v", err)
 		}
 	}
 	if err := s.Store.SetPause(p); err != nil {
-		s.logf("寫不了停下來的記號：%v", err)
+		s.logf("寫不了停下來的記號，這一支先不動任何家：%v", err)
+		s.halted = &p
+	} else {
+		s.halted = nil
 	}
 	s.fails = 0
-	s.logf("停下來：%s", why)
 	s.flush(ctx)
+	return true
 }
 
 // ---- 合併 ----
@@ -249,7 +371,7 @@ func (s *Ship) merging(ctx context.Context, it *Item) error {
 		return err
 	}
 	it.Base, it.Merge, it.SameTree, it.Scanned, it.Checked, it.Reviews, it.Opaque = live, "", false, false, false, nil, nil
-	it.Grade, it.Reasons = "", nil
+	it.Grade, it.Reasons, it.LockWait, it.LockTold = "", nil, 0, false
 	if it.Kind == KindUndo {
 		return s.mergeUndo(ctx, it)
 	}
@@ -366,7 +488,13 @@ func (s *Ship) mergeUndo(ctx context.Context, it *Item) error {
 	if err := r.clean(ctx, it.Base); err != nil {
 		return err
 	}
-	rev, err := r.revert(ctx, victim.Merge, fmt.Sprintf("退掉第 %d 件：%s\n\n%s\n\nThis reverts commit %s.\nShip-Item: %d", victim.ID, victim.Summary, it.Summary, victim.Merge, it.ID))
+	target := victim.Merge
+	if victim.Hand && victim.Merge == victim.SHA { // 人手直接快轉進正本的：整條分支當成一件來撤
+		if target, err = r.squash(ctx, victim.Base, victim.SHA); err != nil {
+			return err
+		}
+	}
+	rev, err := r.revert(ctx, target, fmt.Sprintf("退掉第 %d 件：%s\n\n%s\n\nThis reverts commit %s.\nShip-Item: %d", victim.ID, victim.Summary, it.Summary, victim.Merge, it.ID))
 	if err != nil {
 		_ = r.clean(ctx, it.Base)
 		return s.giveBack(ctx, it, "後來的改動跟這一件纏在一起，退不乾淨，要人手改："+err.Error())
@@ -412,6 +540,7 @@ func (s *Ship) checking(ctx context.Context, it *Item) error {
 		it.raise(Red, "有程式與審查都看不到內容的檔（"+strings.Join(firstFew(it.Opaque, 3), "、")+"），公開前也要人看過")
 	}
 	if it.Kind == KindUndo {
+		it.easeUndo()
 		if it.SameTree {
 			it.Checked = true
 			return s.enter(it, StateGraded, "退完跟那一件上線前一模一樣，不用重測")
@@ -435,12 +564,17 @@ func (s *Ship) checking(ctx context.Context, it *Item) error {
 		check   bool
 		err     error
 	}
+	work, stopWork := context.WithCancelCause(ctx) // 主人要退東西時不等檢查跑完
+	defer stopWork(nil)
+	if it.Kind == KindChange {
+		go s.watchUndo(work, it.ID, stopWork)
+	}
 	results := make(chan result, 2)
 	pending := 0
 	if !it.Checked {
 		pending++
 		go func() {
-			why, err := s.fullCheck(ctx, it, files)
+			why, err := s.fullCheck(work, it, files)
 			results <- result{why: why, check: true, err: err}
 		}()
 	}
@@ -452,7 +586,7 @@ func (s *Ship) checking(ctx context.Context, it *Item) error {
 		} else {
 			pending++
 			go func() {
-				rs, err := s.reviewAll(ctx, it, parts)
+				rs, err := s.reviewAll(work, it, parts)
 				results <- result{reviews: rs, err: err}
 			}()
 		}
@@ -478,6 +612,9 @@ func (s *Ship) checking(ctx context.Context, it *Item) error {
 			reviews = got.reviews
 		}
 	}
+	if errors.Is(context.Cause(work), errYield) && ctx.Err() == nil {
+		return s.yield(it)
+	}
 	it.Checked = it.Checked || checked && oldFail == ""
 	if reviews != nil {
 		maskReviews(ctx, tools, reviews)
@@ -492,6 +629,15 @@ func (s *Ship) checking(ctx context.Context, it *Item) error {
 	if oldFail != "" {
 		it.raise(Red, oldFail)
 	}
+	if len(fails) > 0 { // 檢查跑很久，正本可能已經換了：沒過不一定是這一件的錯，重新合併再測，不退件、不算次數
+		live, err := r.live(ctx)
+		if err != nil {
+			return err
+		}
+		if live != it.Base {
+			return s.enter(it, StateMerging, "檢查沒過，但檢查的時候正本換了，重新合併再測")
+		}
+	}
 	if why := it.applyReviews(it.Reviews); why != "" {
 		fails = append(fails, why)
 	}
@@ -500,6 +646,28 @@ func (s *Ship) checking(ctx context.Context, it *Item) error {
 	}
 	it.Checked = true
 	return s.enter(it, StateGraded, "等級 "+gradeWords[it.Grade])
+}
+
+var errYield = errors.New("主人要退別件")
+
+// watchUndo：隊伍裡有要退的（退已經走完的、或取消正在檢查的這一件）就叫停檢查。
+func (s *Ship) watchUndo(ctx context.Context, self int, stop context.CancelCauseFunc) {
+	for pause(ctx, 10*s.jobs.poll) {
+		if s.Store.Paused() != nil {
+			continue
+		}
+		items, _ := s.Store.List()
+		done := map[int]bool{self: true}
+		for _, o := range items {
+			done[o.ID] = done[o.ID] || o.State == StateDone && o.Merge != ""
+		}
+		for _, u := range items {
+			if u.Kind == KindUndo && u.State == StateQueued && done[u.Undo] {
+				stop(errYield)
+				return
+			}
+		}
+	}
 }
 
 const oldCheck = "用原本的檢查工具沒過"
@@ -512,7 +680,7 @@ func (s *Ship) fullCheck(ctx context.Context, it *Item, files []change) (string,
 	if why, err := s.checkDist(ctx, it, files); err != nil || why != "" {
 		return why, err
 	}
-	why, err := s.runCheck(ctx, name, func() error { return r.clean(ctx, it.Merge) })
+	why, err := s.runCheck(ctx, it, name, func() error { return r.clean(ctx, it.Merge) })
 	if err != nil || why != "" {
 		return why, err
 	}
@@ -523,7 +691,7 @@ func (s *Ship) fullCheck(ctx context.Context, it *Item, files []change) (string,
 	if !touched {
 		return "", nil
 	}
-	why, err = s.runCheck(ctx, name+"-old", func() error { return s.withOldTools(ctx, it) })
+	why, err = s.runCheck(ctx, it, name+"-old", func() error { return s.withOldTools(ctx, it) })
 	if err == nil && why != "" {
 		why = oldCheck + "（檢查可能被改鬆了）：\n" + why
 	}
@@ -547,7 +715,7 @@ func (s *Ship) checkDist(ctx context.Context, it *Item, files []change) (string,
 			return "", err
 		}
 	}
-	rc, err := s.jobs.run(ctx, Job{Name: name, Dir: r.dir, Argv: []string{"make", "web", "FORCE=1"}, Env: s.heavyWait(), Max: s.checkMax(), Kill: true})
+	rc, err := s.jobs.run(ctx, Job{Name: name, Dir: r.dir, Argv: []string{"make", "web", "FORCE=1"}, Env: s.heavyWait(), Max: s.checkMax(), Kill: true, Waiting: s.inLine(ctx, it, name)})
 	if why, err := s.jobResult(name, "看板重新打包", rc, err); err != nil || why != "" {
 		return why, err
 	}
@@ -590,6 +758,67 @@ func (s *Ship) lockBusy(name string) bool {
 		}
 	}
 	return false
+}
+
+// lockWaiting：現在正在排隊等鎖。鎖的腳本每幾秒說一次，所以只看最新的那份輸出、而且要剛寫過的。
+func (s *Ship) lockWaiting(name string) bool {
+	files, _ := filepath.Glob(filepath.Join(s.logs(), name+".d", "*"))
+	newest, at := "", time.Now().Add(-time.Minute)
+	for _, f := range append(files, s.jobs.path(name, ".log")) {
+		if info, err := os.Stat(f); err == nil && !info.IsDir() && info.ModTime().After(at) {
+			newest, at = f, info.ModTime()
+		}
+	}
+	return newest != "" && strings.Contains(tail(lastBytes(newest, 4096), 1), saidLockWaiting)
+}
+
+func lastBytes(path string, n int64) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Size() > n {
+		_, _ = f.Seek(-n, io.SeekEnd)
+	}
+	data, _ := io.ReadAll(io.LimitReader(f, n))
+	return string(data)
+}
+
+const (
+	lockSay  = time.Hour     // 等別人的測試等超過這麼久，寫進「在等什麼」
+	lockTell = 3 * time.Hour // 超過這麼久就通知（一次）
+)
+
+// inLine 給 Job.Waiting：在不在排隊等鎖，順便記總共等了多久（好幾次加起來算，重新排隊不歸零）。
+func (s *Ship) inLine(ctx context.Context, it *Item, name string) func() bool {
+	var last time.Time
+	return func() bool {
+		now := s.Now()
+		if !s.lockWaiting(name) {
+			last = time.Time{}
+			return false
+		}
+		if !last.IsZero() {
+			before := it.LockWait
+			it.LockWait += now.Sub(last)
+			if it.LockWait/(10*time.Minute) != before/(10*time.Minute) {
+				if it.LockWait >= lockSay {
+					it.Waited = fmt.Sprintf("等這台別的測試跑完，加起來已經等超過 %d 小時", int(it.LockWait.Hours()))
+				}
+				if it.LockWait >= lockTell && !it.LockTold {
+					it.LockTold = true
+					s.tell(ctx, Message{Key: fmt.Sprintf("ship-%d-lock-%d", it.ID, now.Unix()), Kind: sdk.CategoryApprove, Task: it.Task, Title: it.title() + "一直等不到輪它測試",
+						Body: "這台一次只跑一個重型測試，它" + strings.TrimPrefix(it.Waited, "等這台別的測試跑完，") + "。可能是哪個測試卡死了沒放手。", Todo: "請秘書看是誰占著", Options: []string{optSeen}})
+				}
+				if err := s.Store.Save(it); err != nil {
+					s.logf("記不下等了多久：%v", err)
+				}
+			}
+		}
+		last = now
+		return true
+	}
 }
 
 // jobResult 把檢查類指令的結果分成：過了（都空）、這一件的錯（why）、環境的問題（err，等一下重跑）。
@@ -635,13 +864,13 @@ func (s *Ship) withOldTools(ctx context.Context, it *Item) error {
 	return err
 }
 
-func (s *Ship) runCheck(ctx context.Context, name string, prepare func() error) (string, error) {
+func (s *Ship) runCheck(ctx context.Context, it *Item, name string, prepare func() error) (string, error) {
 	if !s.jobs.started(name) { // 開始過了就接著等，不能動它正在用的資料夾
 		if err := prepare(); err != nil {
 			return "", err
 		}
 	}
-	rc, err := s.jobs.run(ctx, Job{Name: name, Dir: s.Cfg.Checkout, Argv: s.Cfg.Check.Command, Max: s.checkMax(), Kill: true,
+	rc, err := s.jobs.run(ctx, Job{Name: name, Dir: s.Cfg.Checkout, Argv: s.Cfg.Check.Command, Max: s.checkMax(), Kill: true, Waiting: s.inLine(ctx, it, name),
 		Env: append(s.heavyWait(), "EVERGENIE_RELEASE_CHECK_LOGS="+filepath.Join(s.logs(), name+".d"))})
 	return s.jobResult(name, "完整檢查", rc, err)
 }
@@ -722,13 +951,17 @@ func (s *Ship) askedOwner(ctx context.Context, it *Item) (moved bool, err error)
 	r := s.checkout()
 	if live, err := r.live(ctx); err == nil && it.SHA != "" {
 		if in, err := r.ancestor(ctx, it.SHA, live); err == nil && in {
-			return true, s.enter(it, StateDone, "主人點頭後由秘書人手上線了")
+			it.Hand, it.Merge = true, ""
+			if it.Merge, it.Base, err = r.broughtBy(ctx, it.SHA, it.Base, live); err != nil {
+				s.logf("%s：找不到是正本的哪個 commit 帶進去的：%v", it.title(), err)
+			}
+			return true, s.enter(it, StateDone, "已由人手放進正本（沒有核對主人同意）")
 		}
 	}
 	if it.Notice == "" {
 		return false, nil
 	}
-	n, err := s.Notify.Get(ctx, it.Notice)
+	n, err := s.notice(ctx, it.Notice)
 	if err != nil {
 		return false, nil // 那個家可能正在重開，下次再看
 	}
@@ -746,37 +979,40 @@ func (s *Ship) askedOwner(ctx context.Context, it *Item) (moved bool, err error)
 	return true, s.enter(it, StateGraded, "主人點頭了")
 }
 
-func (s *Ship) landing(ctx context.Context, it *Item) error {
+func (s *Ship) landing(ctx context.Context, it *Item) (bool, error) {
+	if s.resting(it) {
+		return false, nil
+	}
 	r := s.checkout()
 	live, err := r.live(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	switch live {
 	case it.Merge: // 上次推完還沒記下就被關掉
 	case it.Base:
 		if err := r.push(ctx, "origin", it.Merge, true); err != nil {
-			return err
+			return false, err
 		}
 	default:
 		if in, err := r.ancestor(ctx, it.Merge, live); err != nil || in {
 			s.stop(ctx, it, "推上正本之後，有別的東西直接接在後面，不知道現在的正本測過沒有")
-			return nil
+			return false, nil
 		}
-		return s.enter(it, StateMerging, "正本有新的東西，重新合併再測")
+		return true, s.enter(it, StateMerging, "正本有新的東西，重新合併再測")
 	}
 	if it.Landed.IsZero() {
 		it.Landed = s.Now()
 		if err := s.Store.Save(it); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if err := s.mirror(ctx, it.Merge); err != nil {
-		s.stop(ctx, it, "正本推好了，但另一台的複本推不到，還沒有動任何家："+err.Error())
-		return nil
+		_, err = s.lost(ctx, it, "正本推好了，但另一台的複本推不到，還沒有動任何家："+err.Error())
+		return false, err
 	}
 	it.Target = s.stage(0)[0].Target
-	return s.enter(it, StateDeploy, s.stage(0)[0].Name)
+	return true, s.enter(it, StateDeploy, s.stage(0)[0].Name)
 }
 
 func (s *Ship) mirror(ctx context.Context, sha string) error {
@@ -820,7 +1056,7 @@ func (s *Ship) finish(ctx context.Context, it *Item) error {
 	if len(notes) > 0 {
 		body += "\n要注意：\n" + strings.Join(notes, "\n")
 	}
-	s.post(Message{Key: fmt.Sprintf("ship-%d-done", it.ID), Kind: sdk.CategoryDone, Task: it.Task, Shot: it.shot(), Title: it.title() + "上線了",
+	s.post(Message{Key: fmt.Sprintf("ship-%d-done", it.ID), Kind: sdk.CategoryDone, Routine: true, Task: it.Task, Shot: it.shot(), Title: it.title() + "上線了",
 		Body: body + fmt.Sprintf("\n想退掉就跟秘書說「退掉第 %d 件」。", it.ID)})
 	if err := s.enter(it, StateDone, strings.Join(names, "、")); err != nil {
 		return err

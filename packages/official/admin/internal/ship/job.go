@@ -29,6 +29,8 @@ type Job struct {
 	Argv []string
 	Max  time.Duration
 	Kill bool // 逾時就關掉它（檢查可以關，部署不行：關到一半比慢還糟）
+	// Waiting：現在是不是在排隊等別人（重型測試的鎖）。等的時間不算在 Max 裡。
+	Waiting func() bool
 }
 
 const startGrace = 2 * time.Second
@@ -66,9 +68,13 @@ func (j jobs) run(ctx context.Context, job Job) (int, error) {
 		began = info.ModTime()
 	}
 	missing := 0
-	for {
+	for n := 0; ; n++ {
 		if rc, ok := j.exit(job.Name); ok {
 			return rc, nil
+		}
+		if job.Waiting != nil && n%10 == 0 && job.Waiting() {
+			began = time.Now()
+			_ = os.Chtimes(j.path(job.Name, ".start"), began, began) // 重開後接著等也從這裡算
 		}
 		pid, alive := j.alive(job.Name)
 		if !alive {
@@ -113,7 +119,8 @@ func (j jobs) start(job Job) error {
 	cmd.Dir = job.Dir
 	cmd.Env = append(cleanEnv(), job.Env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := os.WriteFile(j.path(job.Name, ".start"), nil, 0o600); err != nil {
+	// 先落到硬碟再開始：斷電後要知道這件事開始過，不能當成沒做又做一次
+	if err := writeAtomic(j.path(job.Name, ".start"), nil, 0o600); err != nil {
 		return err
 	}
 	if err := cmd.Start(); err != nil {
@@ -130,7 +137,13 @@ func (j jobs) exit(name string) (int, bool) {
 		return 0, false
 	}
 	rc, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	return rc, err == nil
+	if err != nil {
+		return 0, false
+	}
+	for _, p := range []string{j.path(name, ".log"), j.path(name, ".rc"), j.dir} { // 照結果往下做之前先落到硬碟
+		_ = syncFile(p)
+	}
+	return rc, true
 }
 
 // alive：pid 還在，而且真的是我們開的那個（重開機後同一個號碼可能是別人）。

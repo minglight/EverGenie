@@ -113,7 +113,7 @@ func TestPauseStillWatchesAndRollsBack(t *testing.T) {
 		w.advance(time.Minute)
 	}
 	want(t, "暫停時不上其他家", w.deploys(), "workshop")
-	w.sick["workshop"] = "app.broken"
+	w.sick["workshop"] = "新版:app.broken"
 	w.until("退回", func() bool { return w.item(1).State == StateRolled })
 	want(t, "退回", w.deploys(), "workshop、--rollback workshop")
 }
@@ -146,7 +146,7 @@ func TestPauseBetweenHomesStillWatches(t *testing.T) {
 	w.cli("pause")
 	w.idleFor(30)
 	want(t, "還沒上 office", w.deploys(), "workshop、mini")
-	w.sick["mini"] = "app.broken"
+	w.sick["mini"] = "新版:app.broken"
 	w.until("退回", func() bool { return w.item(1).State == StateRolled })
 	want(t, "換過的都退", w.deploys(), "workshop、mini、--rollback mini-dev、--rollback mini、--rollback workshop")
 }
@@ -195,7 +195,7 @@ func TestApprovedRedDoesNotOvertakeSoaking(t *testing.T) {
 	w.reach(1, StateWaiting)
 	w.submit("green")
 	w.reach(2, StateSoak)
-	w.notices[w.item(1).Notice].Answer = &sdk.Answer{Text: optShip}
+	w.notice(1).Answer = &sdk.Answer{Text: optShip}
 	w.until("第二件走完", func() bool {
 		if w.item(1).State.shipped() {
 			t.Fatal("第一件插隊了")
@@ -379,11 +379,10 @@ func TestOwnerConsentFailsClosed(t *testing.T) {
 			t.Error("按了不算數就不要給這個按鈕")
 		}
 	}
-	id := w.item(1).Notice
-	if id == "" {
+	if w.item(1).Notice == "" {
 		t.Fatal("沒記下通知編號")
 	}
-	w.notices[id].Answer = &sdk.Answer{Text: optShip, Via: sdk.AnswerViaButton}
+	w.notice(1).Answer = &sdk.Answer{Text: optShip, Via: sdk.AnswerViaButton}
 	for range 10 {
 		if _, err := w.s.Step(context.Background()); err != nil {
 			t.Fatal(err)
@@ -394,7 +393,7 @@ func TestOwnerConsentFailsClosed(t *testing.T) {
 	want(t, "狀態", string(it.State), "waiting_owner")
 	has(t, "在等什麼", it.Waited, "不算數")
 	want(t, "部署", w.deploys(), "")
-	w.notices[id].Answer.Text = optDrop
+	w.notice(1).Answer.Text = optDrop
 	has(t, "退件原因", w.reach(1, StateReturned).Note, "主人說不要上")
 }
 
@@ -415,7 +414,7 @@ func TestProvenOwnerConsentShips(t *testing.T) {
 	if m := w.mustTell("要你點頭才上"); m.Options[0] != optShip {
 		t.Errorf("按鈕：%v", m.Options)
 	}
-	w.notices[w.item(1).Notice].Answer = &sdk.Answer{Text: optShip}
+	w.notice(1).Answer = &sdk.Answer{Text: optShip}
 	for range 5 {
 		if _, err := w.s.Step(context.Background()); err != nil {
 			t.Fatal(err)

@@ -69,7 +69,7 @@ func Received(message Message) {
 `
 
 func TestDrillBadChanges(t *testing.T) {
-	loose := strings.Replace(fakeCheck, "exit 1; fi\n", "exit 0; fi\n", 1)
+	loose := strings.Replace(fakeCheck, "TestApp\"; exit 1", "TestApp\"; exit 0", 1)
 	token := "gh" + "p_" + strings.Repeat("a1B2c3", 6) // 拆開寫，這支測試本身才過得了公開前檢查
 	for name, c := range map[string]struct {
 		files map[string]string

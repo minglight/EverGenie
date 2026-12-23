@@ -178,20 +178,7 @@ func TestFollowerWithOldTroubleDoesNotBlameChange(t *testing.T) {
 	want(t, "不退", w.deploys(), "workshop、mini、office")
 }
 
-// 改到前端的件：換回後部署工具拿新的打包檔比舊看板、說沒過（結束碼 3），但家真的好好跑著上一版，就當退好了。
-func TestFrontendChangeRollsBackWithoutHelp(t *testing.T) {
-	w := newWorld(t)
-	shot := filepath.Join(w.dir, "s.png")
-	w.write(shot, "png")
-	before := w.version("workshop")
-	w.branch("web", map[string]string{"app.txt": "BROKEN\n", "web/src/b.ts": "b\n", distDir + "index.html": "dist a b \n"})
-	w.submit("web", "--shot", shot)
-	w.reach(1, StateRolled)
-	want(t, "開發家", w.version("workshop"), before)
-	want(t, "正本", w.git(w.live, "show", "main:"+appFile), "hello")
-}
-
-// 換回之後家還是壞的（不只是打包檔對不上）：停下來找人。
+// 換回之後家還是壞的：停下來找人，不說「退好了」。
 func TestRollbackToSickHomeStops(t *testing.T) {
 	w := newWorld(t)
 	shot := filepath.Join(w.dir, "s.png")
@@ -230,7 +217,7 @@ func TestUndoWhileUnreachableStops(t *testing.T) {
 	w.stuck(1)
 	w.cli("undo", "1")
 	w.cli("resume")
-	has(t, "原因", w.stuck(1).Reason, "不知道換到哪了")
+	has(t, "原因", w.stuck(1).Reason, "還沒退好的：\n開發家：連不到")
 	want(t, "還在退", string(w.item(1).State), "rolling_back")
 	want(t, "正本還沒撤", w.git(w.live, "show", "main:"+appFile), "x")
 }
@@ -349,7 +336,7 @@ func TestOvernightFailureWaitsForMorning(t *testing.T) {
 	w.branch("b1", map[string]string{"app.txt": "x\n"})
 	w.submit("b1")
 	w.until("過了十點", func() bool { return w.now.Hour() == 22 })
-	w.sick["workshop"] = "app.broken"
+	w.sick["workshop"] = "新版:app.broken"
 	w.until("發現壞了", func() bool { return w.item(1).State == StateRolling })
 	w.mustTell("早上才會退回")
 	want(t, "半夜不動", w.deploys(), "workshop")
@@ -436,7 +423,7 @@ func TestUndoInFlightAndQueued(t *testing.T) {
 // 部署工具的這幾句話是判斷依據：它改了說法，這裡要先紅，不能默默判錯。
 func TestDeployScriptStillSaysTheseWords(t *testing.T) {
 	for file, words := range map[string][]string{
-		"deploy.sh":     {saidSwappedBack, saidKeptPrev, saidNoPrev, saidRestored, "EVERGENIE_DEPLOY_SELF_UPDATE", "  scripts/deploy.sh --rollback [--dry-run] <mini|office|workshop|mini-dev>"},
+		"deploy.sh":     {saidSwappedBack, saidKeptPrev, saidNoPrev, saidStuckSwap, "EVERGENIE_DEPLOY_SELF_UPDATE", "  scripts/deploy.sh --rollback [--dry-run] <mini|office|workshop|mini-dev>"},
 		"heavy-lock.sh": {saidLockWaiting, saidLockGaveUp, "EVERGENIE_HEAVY_WAIT"},
 	} {
 		data, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", file))

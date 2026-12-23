@@ -3,6 +3,7 @@ package ship
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -156,6 +157,38 @@ func (r repo) revert(ctx context.Context, sha, message string) (string, error) {
 		return "", err
 	}
 	return r.rev(ctx, "HEAD")
+}
+
+// broughtBy 找 sha 是由正本主線上的哪個 commit 帶進來的（base 之後最早一個包含它的），回那個 commit 與它帶進來之前的正本。
+func (r repo) broughtBy(ctx context.Context, sha, base, live string) (by, before string, err error) {
+	line, err := r.lines(ctx, "rev-list", "--first-parent", "--reverse", base+".."+live)
+	if err != nil {
+		return "", base, err
+	}
+	before = base
+	for _, c := range line {
+		in, err := r.ancestor(ctx, sha, c)
+		if err != nil {
+			return "", base, err
+		}
+		if !in {
+			if inside, err := r.ancestor(ctx, c, sha); err != nil || inside { // 快轉進去的：sha 自己前面那幾個也是這一件的
+				if err != nil {
+					return "", base, err
+				}
+				continue
+			}
+			before = c
+			continue
+		}
+		return c, before, nil
+	}
+	return "", base, errors.New("主線上沒有一個 commit 帶著它")
+}
+
+// squash 做一個「從 base 直接變成 tip 的樣子」的 commit（不在任何分支上），撤掉一整條分支時用它當對象。
+func (r repo) squash(ctx context.Context, base, tip string) (string, error) {
+	return r.run(ctx, "commit-tree", tip+"^{tree}", "-p", base, "-m", "整條分支")
 }
 
 // worktree 讓 dir 停在 sha（沒有就建）。給「目前 live 那一版的腳本」用，跟要檢查的那份分開。

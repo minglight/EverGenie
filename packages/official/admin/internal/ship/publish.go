@@ -67,7 +67,7 @@ func (s *Ship) weekly(ctx context.Context) error {
 		s.tell(ctx, Message{Key: key, Kind: sdk.CategoryApprove, Title: "這週的公開推送先停下來，沒有推", Body: tilde(err.Error()),
 			Todo: "請秘書看過原因再決定", Options: []string{optSeen}})
 	case res.Pushed:
-		s.tell(ctx, Message{Key: key, Kind: sdk.CategoryDone, Title: "這週的公開推送做好了", Body: res.Text})
+		s.tell(ctx, Message{Key: key, Kind: sdk.CategoryDone, Routine: true, Title: "這週的公開推送做好了", Body: res.Text})
 	}
 	return nil
 }
@@ -134,11 +134,11 @@ func (s *Ship) Publish(ctx context.Context, dry bool) (PublishResult, error) {
 		return res, err
 	}
 	if len(opaque) > 0 {
-		more := ""
-		if len(opaque) > 10 {
-			more = fmt.Sprintf(" 等 %d 個", len(opaque))
+		show, more := opaque, ""
+		if !dry && len(opaque) > 10 { // 通知只列前幾個；--dry-run 全列，要一個一個看
+			show, more = opaque[:10], fmt.Sprintf(" 等 %d 個（--dry-run 會全列）", len(opaque))
 		}
-		return res, fmt.Errorf("有新的圖片或看不出內容的檔，要主人看過：%s%s。主人在對話裡說可以之後，由秘書照 ai_docs/runbooks/public-release.md「人手推」做（這次要推的是 %s）", strings.Join(firstFew(opaque, 10), "、"), more, live)
+		return res, fmt.Errorf("有新的圖片或看不出內容的檔，要主人看過：%s%s。主人在對話裡說可以之後，由秘書照 ai_docs/runbooks/public-release.md「人手推」做（這次要推的是 %s）", strings.Join(show, "、"), more, live)
 	}
 	res.Text = fmt.Sprintf("%s 個 commit，%s → %s", n, short(public), short(live))
 	if dry {

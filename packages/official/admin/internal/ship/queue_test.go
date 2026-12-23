@@ -1,0 +1,204 @@
+package ship
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// 隊伍的先後與檢查：要退的先做、等別人的測試、檢查途中正本換了、人手放進正本的件。
+
+// H14：退已經走完的件，插在還沒動到家的件前面：正在跑檢查的那一件先停下來，退完再重來。
+func TestUndoGoesBeforeUnshippedItem(t *testing.T) {
+	w := newWorld(t)
+	w.one(map[string]string{"app.txt": "x\n"})
+	w.reach(1, StateDone)
+	w.branch("b2", map[string]string{"other.txt": "x\n"})
+	w.submit("b2")
+	w.reach(2, StateChecking)
+	hold := filepath.Join(w.dir, "hold")
+	w.write(hold, "")
+	stepped := make(chan error, 1)
+	go func() { _, err := w.s.Step(context.Background()); stepped <- err }()
+	w.waitChecked(2) // 檢查真的開始跑了
+	w.cli("undo", "1")
+	select {
+	case err := <-stepped:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("檢查還沒跑完就要讓出來")
+	}
+	_ = os.Remove(hold)
+	w.reach(3, StateDone)
+	if s := w.item(2).State; s.final() || s.shipped() {
+		t.Errorf("第 2 件要還沒上：%s", s)
+	}
+	want(t, "退掉了", w.git(w.live, "show", "main:"+appFile), "hello")
+	w.reach(2, StateDone)
+	want(t, "第 2 件疊在退完的上面", w.git(w.live, "show", "main:"+appFile)+w.git(w.live, "show", "main:"+place("other.txt")), "hellox")
+}
+
+// waitChecked 等檢查跑過 n 次（checked 檔記每次測哪個 commit）。
+func (w *world) waitChecked(n int) {
+	w.t.Helper()
+	for range 1000 {
+		data, _ := os.ReadFile(filepath.Join(w.dir, "checked"))
+		if len(strings.Fields(string(data))) >= n {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	w.t.Fatalf("檢查沒有跑到第 %d 次", n)
+}
+
+// H8：排隊等別人的測試，等多久用總時間算：超過 1 小時寫在「在等什麼」，3 小時通知一次；等的時間不算進檢查的時限，也不怪這一件。
+func TestLongLockWaitIsReported(t *testing.T) {
+	w := newWorld(t)
+	lock := filepath.Join(w.dir, "lock-wait")
+	w.write(lock, "")
+	w.one(map[string]string{"app.txt": "x\n"})
+	w.reach(1, StateChecking)
+	stepped := make(chan error, 1)
+	go func() { _, err := w.s.Step(context.Background()); stepped <- err }()
+	w.waitChecked(1)
+	seen := func(what string, ok func() bool) {
+		t.Helper()
+		for range 400 {
+			if ok() {
+				return
+			}
+			w.advance(time.Minute)
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("等不到「%s」：%q", what, w.item(1).Waited)
+	}
+	seen("一小時", func() bool { return strings.Contains(w.item(1).Waited, "已經等超過 1 小時") })
+	if w.told("一直等不到輪它測試") != nil {
+		t.Error("一小時還不用通知")
+	}
+	seen("三小時", func() bool { return w.told("一直等不到輪它測試") != nil })
+	_ = os.Remove(lock)
+	if err := <-stepped; err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, m := range w.sent {
+		if strings.Contains(m.Title, "一直等不到輪它測試") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("只說一次：%d", n)
+	}
+	w.reach(1, StateDone)
+}
+
+// 等鎖的時間不算進時限：跑的時間才算。
+func TestLockWaitDoesNotCountAsRunning(t *testing.T) {
+	j := jobs{dir: t.TempDir(), poll: 5 * time.Millisecond}
+	free := time.Now().Add(400 * time.Millisecond)
+	job := Job{Name: "a", Dir: t.TempDir(), Argv: []string{"sleep", "0.6"}, Max: 350 * time.Millisecond, Kill: true, Waiting: func() bool { return time.Now().Before(free) }}
+	if rc, err := j.run(context.Background(), job); err != nil || rc != 0 {
+		t.Errorf("排隊的時間不算：%d %v", rc, err)
+	}
+	job.Name, job.Waiting = "b", nil
+	if _, err := j.run(context.Background(), job); err != errJobTimeout {
+		t.Errorf("真的跑太久：%v", err)
+	}
+}
+
+// H11：檢查沒過，但檢查途中正本被人手推過：不退件、不算次數，重新合併再測。
+func TestFailedCheckOnMovedLiveIsRetested(t *testing.T) {
+	w := newWorld(t)
+	w.write(filepath.Join(w.dir, "stale"), "")
+	w.one(map[string]string{"app.txt": "x\n"})
+	w.branch("hand", map[string]string{"other.txt": "hand\n"})
+	w.reach(1, StateChecking)
+	w.git(w.dev, "push", "-q", "live", "hand:refs/heads/main")
+	it := w.reach(1, StateDone)
+	want(t, "疊在新的正本上", w.git(w.live, "show", "main:"+place("other.txt")), "hand")
+	again := false
+	for _, h := range it.History {
+		again = again || strings.Contains(h.Note, "檢查的時候正本換了")
+		if h.State == StateReturned {
+			t.Error("不能退件")
+		}
+	}
+	if !again {
+		t.Errorf("要重新合併再測：%+v", it.History)
+	}
+}
+
+// H10：紅級由人手上線收掉時，記下正本裡是哪個 commit 帶進它的；之後說要退，退得掉，只退它。
+func TestUndoHandLandedItem(t *testing.T) {
+	const red = "internal/base/app/board/login.go"
+	for name, land := range map[string]func(w *world, sha string){
+		"快轉": func(w *world, sha string) { w.git(w.dev, "push", "-q", "live", sha+":refs/heads/main") },
+		"合併": func(w *world, sha string) {
+			w.branch("m", map[string]string{"other.txt": "別人先放的\n"})
+			w.git(w.dev, "merge", "-q", "--no-ff", "-m", "by hand", sha)
+			w.commit("later", map[string]string{"third.txt": "後來的\n"})
+			w.git(w.dev, "push", "-q", "live", "m:refs/heads/main")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.branch("b1", map[string]string{red: "package board\n"})
+			w.commit("second", map[string]string{red: "package board // 2\n", "app.txt": "x\n"}) // 分支有兩個 commit
+			it := w.submit("b1")
+			w.reach(1, StateWaiting)
+			land(w, it.SHA)
+			has(t, "收掉", w.reach(1, StateDone).Note, "沒有核對主人同意")
+			w.cli("undo", "1")
+			w.reach(2, StateDone)
+			want(t, "整件都退掉", w.git(w.live, "ls-tree", "--name-only", "-r", "main", red)+w.git(w.live, "show", "main:"+appFile), "hello")
+			if name == "合併" {
+				want(t, "別人的還在", w.git(w.live, "show", "main:"+place("other.txt"))+w.git(w.live, "show", "main:"+place("third.txt")), "別人先放的後來的")
+			}
+			if !runs(w.version("office"), w.item(2).Merge) {
+				t.Error("退掉也要部署到每個家")
+			}
+		})
+	}
+}
+
+// 要退的那一件改過資料格式：資料已經是新格式了，只退程式會讀不懂，照樣要人看。
+func TestUndoOfDataFormatNeedsOwner(t *testing.T) {
+	w := newWorld(t)
+	it := w.oneRed("internal/base/vault/migrate_x.go")
+	w.git(w.dev, "push", "-q", "live", it.SHA+":refs/heads/main")
+	w.reach(1, StateDone)
+	w.cli("undo", "1")
+	has(t, "原因", strings.Join(w.reach(2, StateWaiting).Reasons, ""), dataWhy)
+}
+
+func (w *world) oneRed(path string) *Item {
+	w.t.Helper()
+	it := w.one(map[string]string{path: "package x\n"})
+	w.reach(1, StateWaiting)
+	return it
+}
+
+// H10：找不到是哪個 commit 帶進去的（改寫過再放進正本）：老實說要人手退，不假裝退掉了。
+func TestUndoRewrittenRedSaysHandNeeded(t *testing.T) {
+	w := newWorld(t)
+	w.oneRed("internal/base/app/board/login.go")
+	w.cli("undo", "1")
+	has(t, "說明", w.reach(1, StateUndone).Note, "要人手退")
+}
+
+// H12：心跳一分鐘寫一次、跑檢查時也寫；status 看得到。
+func TestStatusShowsHeartbeat(t *testing.T) {
+	w := newWorld(t)
+	stop := w.s.startBeat(context.Background())
+	stop()
+	_, out := w.cli("status")
+	has(t, "status", out, "最後心跳：03-03 10:00")
+	_, out = w.cli("status", "--json")
+	has(t, "status --json", out, `"beat": "2026-03-03T10:00:00Z"`)
+}
