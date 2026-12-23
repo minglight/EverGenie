@@ -482,7 +482,8 @@ func (s *Ship) guardSeen(ctx context.Context, it *Item) (seen bool, err error) {
 		s.stop(ctx, it, h.Name+"那台上要守著的服務少了：\n"+tail(log, 12))
 		return false, nil
 	case err == nil && rc != rcLink && rc != rcBusy:
-		s.stop(ctx, it, fmt.Sprintf("要補看%s那台上要守著的服務還在不在，但看不了（結束碼 %d）：\n%s", h.Name, rc, tail(log, 12)))
+		it.Guard = nil
+		s.stop(ctx, it, fmt.Sprintf("要補看%s那台上要守著的服務還在不在，但看不了（結束碼 %d），要人手看：\n%s", h.Name, rc, tail(log, 12)))
 		return false, nil
 	}
 	if g.At, g.Tries = s.Now(), g.Tries+1; g.Tries >= lostLimit {
@@ -1205,6 +1206,12 @@ func (s *Ship) requests(ctx context.Context, items []*Item) (bool, error) {
 		if u.Kind == KindKeep {
 			if victim.State != StateDeploy && victim.State != StateSoak {
 				return true, s.giveBack(ctx, u, fmt.Sprintf("第 %d 件現在是「%s」，不是正在上線的", victim.ID, stateWords[victim.State]))
+			}
+			if victim.Guard != nil { // 還不知道要守的服務在不在，不能就這樣收掉
+				if err := s.waiting(u, guardHold); err != nil {
+					return true, err
+				}
+				continue
 			}
 			if err := s.enter(victim, StateDone, "到此為止，不再上其他家："+u.Summary); err != nil {
 				return true, err

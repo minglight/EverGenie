@@ -179,6 +179,20 @@ func TestUnseenGuardIsCheckedAgain(t *testing.T) {
 		w.one(map[string]string{"app.txt": "x\n"})
 		has(t, "原因", w.stuck(1).Reason, "看不了（結束碼 2）")
 	})
+	t.Run("還沒看到就要到此為止", func(t *testing.T) {
+		w := newWorld(t)
+		w.behave("mini", "unseen")
+		w.behave("guard-mini", "5\n4\n")
+		w.one(map[string]string{"app.txt": "x\n"})
+		w.until("還沒看到", func() bool { return len(w.lines("guards")) == 1 })
+		if code, out := w.cli("keep", "1", "--reason", "留著"); code != 0 {
+			t.Fatal(out)
+		}
+		has(t, "先看完才收", w.stuck(1).Reason, "要守著的服務少了")
+		w.cli("resume")
+		w.reach(1, StateDone)
+		want(t, "不上別的家", w.deploys(), "workshop、mini")
+	})
 	t.Run("換上去沒過", func(t *testing.T) {
 		w := newWorld(t)
 		w.behave("mini", "unseenswap")
