@@ -17,149 +17,15 @@ EVERGENIE_DEPLOY_MINI_HOST=test-mini
 EVERGENIE_DEPLOY_MINI_GUARD='agent[.]family[.]|[.]family$'
 EOF
 export EVERGENIE_DEPLOY_ENV="$BASE/deploy.env"
+# 整份測試都用假的家：部署工具的鎖放在 ~/.evergenie-release/，忘了給 HOME 的那幾次呼叫也不能寫到真的那裡
+export HOME="$BASE/home"; mkdir -p "$HOME"
 pass=0; fail=0
 ok() { echo "PASS  $1"; pass=$((pass + 1)); }
 bad() { echo "FAIL  $1"; fail=$((fail + 1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; echo "      --- 輸出 ---"; printf '%s\n' "${OUT:-}" | sed 's/^/      /'; fi; }
 
-# ---- 假的指令 ----------------------------------------------------------------------------------------
-mkfakes() {
-  local f="$1"
-  mkdir -p "$f"
-  cat >"$f/ssh" <<'EOF'
-#!/usr/bin/env bash
-# 假 ssh：記下呼叫，只認 test-mini（測試設定檔給的 mini），把最後的指令在本機跑
-echo "ssh $*" >>"$EVERGENIE_FAKE/ssh.log"
-host="$1"; shift
-[ "$host" = test-mini ] || { echo "假 ssh：不認得的主機 $host" >&2; exit 255; }
-eval "$*"
-EOF
-  cat >"$f/make" <<'EOF'
-#!/usr/bin/env bash
-echo "make $* (in $PWD)" >>"$EVERGENIE_FAKE/make.log"
-v="$(scripts/version.sh)"
-mkdir -p bin
-if [ "$(cat "$EVERGENIE_FAKE/mode" 2>/dev/null)" = build ] && [ "$v" = "$(cat "$EVERGENIE_FAKE/bad-version" 2>/dev/null)" ]; then
-  echo partial >bin/evergenie
-  echo "假 make：編不過" >&2
-  exit 2
-fi
-echo "built:$v" >bin/evergenie
-EOF
-  cat >"$f/evergenie" <<'EOF'
-#!/usr/bin/env bash
-mode="$(cat "$EVERGENIE_FAKE/mode" 2>/dev/null)"
-# mini 開發家（EVERGENIE_HOME＝$EVERGENIE_FAKE/devhome；19af 搬到 $EVERGENIE_FAKE/home/devhome）跑的版本另外記，其他家共用 running
-rf="$EVERGENIE_FAKE/running"; case "${EVERGENIE_HOME:-}" in "$EVERGENIE_FAKE/devhome" | "$EVERGENIE_FAKE/home/devhome") rf="$EVERGENIE_FAKE/running-dev" ;; esac
-running="$(cat "$rf" 2>/dev/null)"
-isbad() { [ "$running" = "$(cat "$EVERGENIE_FAKE/bad-version" 2>/dev/null)" ]; }
-case "$1 $2" in
-  "service restart")
-    echo "restart ${EVERGENIE_HOME:-}" >>"$EVERGENIE_FAKE/restarts.log"
-    sed 's/^built://' bin/evergenie >"$rf"
-    # push-after-mini／dev-ahead：mini 正式家重開的當下 origin 又多了一個 commit（開發家之後才 fetch，看得到它）；
-    # dev-ahead 另外有人在開發家的 repo 手動拉到那個更新的 commit。
-    if { [ "$mode" = push-after-mini ] || [ "$mode" = dev-ahead ]; } && [ "${EVERGENIE_HOME:-}" != "$EVERGENIE_FAKE/devhome" ] && [ ! -e "$EVERGENIE_FAKE/pushed" ]; then
-      : >"$EVERGENIE_FAKE/pushed"
-      (cd "$EVERGENIE_FAKE/dev" && echo later >>feature.txt && git commit -q -am later && git push -q origin HEAD:main)
-      if [ "$mode" = dev-ahead ]; then git -C "$EVERGENIE_FAKE/devrepo" pull -q --ff-only origin main; fi
-    fi
-    # guard-lose／guard-stop：模擬重開時「別人的服務」剛好不見／停了（部署工具不該碰它們，只該發現並大聲說）
-    if [ "$mode" = guard-lose ]; then grep -v 'agent.family.board' "$EVERGENIE_FAKE/launchctl" >"$EVERGENIE_FAKE/l.tmp"; mv "$EVERGENIE_FAKE/l.tmp" "$EVERGENIE_FAKE/launchctl"; fi
-    # guard-lose-dev：同上，但只在重開 mini 開發家的時候才少
-    if [ "$mode" = guard-lose-dev ] && [ "${EVERGENIE_HOME:-}" = "$EVERGENIE_FAKE/devhome" ]; then grep -v 'agent.family.board' "$EVERGENIE_FAKE/launchctl" >"$EVERGENIE_FAKE/l.tmp"; mv "$EVERGENIE_FAKE/l.tmp" "$EVERGENIE_FAKE/launchctl"; fi
-    if [ "$mode" = guard-lose-family ]; then grep -v '[.]family$' "$EVERGENIE_FAKE/launchctl" >"$EVERGENIE_FAKE/l.tmp"; mv "$EVERGENIE_FAKE/l.tmp" "$EVERGENIE_FAKE/launchctl"; fi
-    if [ "$mode" = guard-stop ]; then sed 's/^761/-/' "$EVERGENIE_FAKE/launchctl" >"$EVERGENIE_FAKE/l.tmp"; mv "$EVERGENIE_FAKE/l.tmp" "$EVERGENIE_FAKE/launchctl"; fi
-    # tick-idle／tick-fail／tick-lose：定時型的 tick 部署前在跑（測試先寫好 PID），重開後跑完待命／結束碼 1／不見了
-    if [ "$mode" = tick-idle ]; then awk -F'\t' -v OFS='\t' '$3 == "agent.family.tick" { $1 = "-" } 1' "$EVERGENIE_FAKE/launchctl" >"$EVERGENIE_FAKE/l.tmp"; mv "$EVERGENIE_FAKE/l.tmp" "$EVERGENIE_FAKE/launchctl"; fi
-    if [ "$mode" = tick-fail ]; then awk -F'\t' -v OFS='\t' '$3 == "agent.family.tick" { $1 = "-"; $2 = 1 } 1' "$EVERGENIE_FAKE/launchctl" >"$EVERGENIE_FAKE/l.tmp"; mv "$EVERGENIE_FAKE/l.tmp" "$EVERGENIE_FAKE/launchctl"; fi
-    if [ "$mode" = tick-lose ]; then grep -v 'agent.family.tick' "$EVERGENIE_FAKE/launchctl" >"$EVERGENIE_FAKE/l.tmp"; mv "$EVERGENIE_FAKE/l.tmp" "$EVERGENIE_FAKE/launchctl"; fi
-    echo "已重開" ;;
-  "config get")
-    # slow-port：剛重開時核心還沒起來，第一次 config get 連不到（不能因此去打預設的 8850）
-    # （兩把 key 都問一次，所以前兩次都連不到）
-    if [ "$mode" = slow-port ] && isbad && [ "$(wc -l <"$EVERGENIE_FAKE/slow-port" 2>/dev/null || echo 0)" -lt 2 ]; then echo x >>"$EVERGENIE_FAKE/slow-port"; echo "連不到 evergenie，請確認 serve 在跑" >&2; exit 1; fi
-    echo 18850 ;;
-  "status ")
-    echo "秘書 狀態" ;;
-  "service status")
-    echo "status ${EVERGENIE_HOME:-}" >>"$EVERGENIE_FAKE/status.log"
-    if [ -e "$EVERGENIE_FAKE/dev-stopped" ]; then echo "com.evergenie.dev：已載入，但現在沒在跑"; else echo "com.evergenie.dev：在跑，pid 4242"; fi
-    echo "plist：/x/com.evergenie.dev.plist"
-    # dev-wrong-service：開發家沒設自己的 service_label，查到的是別的家的服務
-    if [ -e "$EVERGENIE_FAKE/dev-wrong-service" ]; then echo "注意：服務管的家（/x/evergenie-home）跟你現在指定的家（${EVERGENIE_HOME:-}）不同"; fi ;;
-  "say "*)
-    # 傳話：記下哪個家、給誰、內容；有 say-fail 就失敗（例如那個家沒有這個職位）
-    echo "${EVERGENIE_HOME:-} $2 $3" >>"$EVERGENIE_FAKE/say.log"
-    if [ -e "$EVERGENIE_FAKE/say-fail" ]; then echo "沒有職位 $2" >&2; exit 1; fi
-    echo "已送出" ;;
-
-  "doctor "*|"doctor")
-    echo "doctor ${EVERGENIE_HOME:-}" >>"$EVERGENIE_FAKE/doctor.log"
-    # doctor-ws：只有工坊那個家（EVERGENIE_HOME 結尾 /ws）在新版有紅字
-    if [ "$mode" = doctor-ws ] && isbad && [ "${EVERGENIE_HOME##*/}" = ws ]; then echo "【資料】"; echo "  ✗ 工坊的資料庫打不開"; echo "1 項要處理"; exit 1; fi
-    # slow：剛重開時新程式還沒起來，第一次 doctor 說沒在跑
-    if [ "$mode" = slow ] && isbad && [ ! -e "$EVERGENIE_FAKE/slow-doctor" ]; then : >"$EVERGENIE_FAKE/slow-doctor"; echo "  ✗ evergenie 沒在跑"; echo "1 項要處理"; exit 1; fi
-    if [ "$mode" = doctor ] && isbad; then echo "【資料】"; echo "  ✗ 資料庫打不開"; echo "1 項要處理"; exit 1; fi
-    # doctor-dev：只有 mini 開發家在新版有紅字
-    if [ "$mode" = doctor-dev ] && isbad && [ "${EVERGENIE_HOME:-}" = "$EVERGENIE_FAKE/devhome" ]; then echo "【資料】"; echo "  ✗ 開發家的資料庫打不開"; echo "1 項要處理"; exit 1; fi
-    echo "【設定】"; echo "  ✓ 核心版本：$running"; echo "0 項要處理" ;;
-  "packages list")
-    if [ "$mode" = packages ] && isbad; then echo '{"id":"closet","state":"failed","enabled":true,"error":"載入失敗：連不上"}'; exit 0; fi
-    if [ "$mode" = nopackages ] && isbad; then exit 0; fi
-    if [ "$mode" = slow ] && isbad && [ ! -e "$EVERGENIE_FAKE/slow-packages" ]; then : >"$EVERGENIE_FAKE/slow-packages"; echo "連不上 evergenie" >&2; exit 1; fi
-    echo '{"id":"habits","state":"running"}'; echo '{"id":"closet","state":"running"}'
-    # disabled-pkg：停用的套件帶著原因（依賴的也停用了）不算載入失敗
-    if [ "$mode" = disabled-pkg ]; then echo '{"id":"closet-mine","state":"rejected","enabled":false,"error":"需要套件「closet」，但它已停用"}'; fi ;;
-  "migrate-home --preview")
-    echo "preview ${EVERGENIE_HOME:-}" >>"$EVERGENIE_FAKE/data.log"
-    if [ "$mode" = preview ]; then echo "套件「health」的資料轉換有 1 筆轉不過去" >&2; exit 1; fi
-    echo "複本上試跑沒問題" ;;
-  "upgrade --deploy")
-    # 部署的資料保護（begin／undo／done）：記下順序與當時 bin/ 是哪一版（undo 要在換回 bin/ 之前，用新版跑）
-    echo "$3 ${EVERGENIE_HOME:-} $(cat bin/evergenie)" >>"$EVERGENIE_FAKE/data.log"
-    if [ "$mode" = backup ] && [ "$3" = begin ]; then echo "備份失敗，還沒有動任何東西" >&2; exit 1; fi
-    echo "ok $3" ;;
-  "upgrade --report")
-    echo "report ${EVERGENIE_HOME:-}" >>"$EVERGENIE_FAKE/data.log"; echo "主人自己的套件都正常，沒有要交給秘書的" ;;
-  "upgrade --status")
-    if [ "$mode" = nostatus ]; then echo "當掉了" >&2; exit 1; fi
-    if [ "$mode" = migrated ]; then echo '{"current":"x","awaiting_accept":{"from":"a","to":"b","migrations":["pkg.health.v2"]}}'; else echo '{"current":"x"}'; fi ;;
-  *) echo "假 evergenie：不認得 $*" >&2; exit 64 ;;
-esac
-EOF
-  cat >"$f/curl" <<'EOF'
-#!/usr/bin/env bash
-mode="$(cat "$EVERGENIE_FAKE/mode" 2>/dev/null)"
-rf="$EVERGENIE_FAKE/running"; case "${EVERGENIE_HOME:-}" in "$EVERGENIE_FAKE/devhome" | "$EVERGENIE_FAKE/home/devhome") rf="$EVERGENIE_FAKE/running-dev" ;; esac
-running="$(cat "$rf" 2>/dev/null)"
-isbad() { [ "$running" = "$(cat "$EVERGENIE_FAKE/bad-version" 2>/dev/null)" ]; }
-echo "curl $*" >>"$EVERGENIE_FAKE/curl.log"
-if [ "$mode" = board ] && isbad; then exit 22; fi
-# slow-port：預設的 8850 是同一台別的家，回的是它的舊 bundle
-case "$*" in *127.0.0.1:8850/*) echo '<script type="module" src="/assets/index-OTHERHOME.js"></script>'; exit 0 ;; esac
-# slow：剛重開時還是舊程式在回看板（舊 bundle），第二次才是新的
-if [ "$mode" = slow ] && isbad && [ ! -e "$EVERGENIE_FAKE/slow-curl" ]; then : >"$EVERGENIE_FAKE/slow-curl"; echo '<script type="module" src="/assets/index-OLDOLD.js"></script>'; exit 0; fi
-if [ "$mode" = bundle ] && isbad; then echo '<script type="module" src="/assets/index-ZZZZZZ.js"></script>'; exit 0; fi
-echo '<script type="module" src="/assets/index-AAAAAA.js"></script>'
-EOF
-  cat >"$f/launchctl" <<'EOF'
-#!/usr/bin/env bash
-# 假 launchctl：認 list 與 print。list 的內容在 $EVERGENIE_FAKE/launchctl（PID Status Label）；有 launchctl-fail 就失敗
-# print gui/<uid>/<名稱>：名稱列在 $EVERGENIE_FAKE/timers（一行一個）的是定時型，印 run interval；其他不印（真的 launchctl 也是這樣）
-echo "launchctl $*" >>"$EVERGENIE_FAKE/launchctl.log"
-[ -e "$EVERGENIE_FAKE/launchctl-fail" ] && exit 1
-if [ "$1" = print ]; then
-  label="${2##*/}"
-  grep -qx "$label" "$EVERGENIE_FAKE/timers" 2>/dev/null && printf '\tstate = not running\n\trun interval = 60 seconds\n'
-  exit 0
-fi
-[ "$1" = list ] || exit 64
-printf 'PID\tStatus\tLabel\n'
-cat "$EVERGENIE_FAKE/launchctl" 2>/dev/null
-EOF
-  chmod +x "$f"/*
-}
+# 假的 ssh／evergenie／make／curl／launchctl（上線程式的測試也用同一套）
+. "$ROOT/scripts/lib/deploy-fakes.sh"
 
 # 每個情境一個全新的環境：T（假指令與記錄）、origin、dev（出新版用）、repo（被部署的那台）。repo 已經「部署過」舊版。
 newenv() {
@@ -186,11 +52,7 @@ newenv() {
   echo "built:$OLDV" >"$T/repo/bin/evergenie"
   echo "$OLDV" >"$T/repo/bin/.deployed-version"
   echo "$OLDV" >"$T/running"
-  : >"$T/ssh.log"; : >"$T/restarts.log"; : >"$T/make.log"; : >"$T/curl.log"; : >"$T/doctor.log"; : >"$T/launchctl.log"; : >"$T/say.log"
-  rm -f "$T/mode" "$T/bad-version" "$T/launchctl-fail" "$T/dev-stopped" "$T/dev-wrong-service" "$T/say-fail" "$T/pushed"
-  echo agent.family.tick >"$T/timers"
-  rm -rf "$T/home"; mkdir -p "$T/home/Library/LaunchAgents"
-  printf '775\t0\tagent.family.tailscale\n-\t0\tagent.family.tick\n761\t0\tagent.family.board\n501\t0\tcom.evergenie.serve\n' >"$T/launchctl"
+  fakestate "$T"
 }
 # 工坊跑的 repo（開發用主資料夾）：另一個 clone，停在舊版、bin/ 是舊版
 newws() {
@@ -704,6 +566,274 @@ echo 設定檔印的字
 EOF
 d21 EVERGENIE_DEPLOY_ENV="$T/odd.env" scripts/deploy.sh --dry-run mini
 check "21j 設定檔用到沒設的變數、想改這支自己的變數、印字：照樣讀到 ssh 名稱、還是 dry-run mini、不 ssh、設定檔印的字不混進來" "[ $RC = 0 ] && grep -q '（dry-run：只印會做什麼' <<<\"\$OUT\" && grep -q '== mini（${MH}）部署 ==' <<<\"\$OUT\" && ! grep -q '== office' <<<\"\$OUT\" && ! grep -q '設定檔印的字' <<<\"\$OUT\" && [ ! -s '$T/ssh.log' ]"
+
+# 22. 換回時 repo 的內容一起退（DEV-190）：家直接讀 repo 裡的 packages/official 與看板檔，只換 bin/ 會變成舊程式配新內容。
+#     換版前把上一版的 commit 記在 bin.prev/.commit；換回後 main 退到那個 commit（reset --keep），退不動算換不回去（結束碼 3）。
+# head22 <repo>：在哪個分支、停在哪個 commit；content22 <repo>：給家讀的內容是哪一版；OLDC：上一版的 commit
+head22() { printf '%s %s' "$(git -C "$1" rev-parse --abbrev-ref HEAD)" "$(git -C "$1" rev-parse HEAD)"; }
+content22() { cat "$1/packages/official/habits/package.toml"; }
+newofficial() { # 出一個改到 packages/official 的新版
+  (cd "$T/dev" && mkdir -p packages/official/habits && echo "$1" >packages/official/habits/package.toml && git add -A && git commit -q -m "official $1" && git push -q origin HEAD:main)
+  NEWV="$("$T/dev/scripts/version.sh")"
+}
+env22() { # 被部署的那份停在有 packages/official 舊內容的版本，origin 上有新的
+  newenv; newofficial old
+  git -C "$T/repo" pull -q --ff-only origin main
+  OLDV="$NEWV"; OLDC="$(git -C "$T/repo" rev-parse HEAD)"
+  echo "built:$OLDV" >"$T/repo/bin/evergenie"; echo "$OLDV" >"$T/repo/bin/.deployed-version"; echo "$OLDV" >"$T/running"
+  newofficial new
+}
+
+env22; echo doctor >"$T/mode"; echo "$NEWV" >"$T/bad-version"
+deploy mini
+check "22a 自動換回：repo 在 main、退回上一版的 commit、給家讀的內容是舊的、結束碼 1、說內容退了" "[ $RC = 1 ] && [ \"\$(head22 '$T/repo')\" = 'main $OLDC' ] && [ \"\$(content22 '$T/repo')\" = old ] && [ \"\$(binv)\" = 'built:$OLDV' ] && grep -q '已把 repo 的內容退回' <<<\"\$OUT\" && [ -z \"\$(git -C '$T/repo' status --porcelain)\" ]"
+check "22a2 內容退完才重開服務" "[ \"\$(grep -n '已把 repo 的內容退回' <<<\"\$OUT\" | cut -d: -f1)\" -lt \"\$(grep -n '舊版已重開' <<<\"\$OUT\" | cut -d: -f1)\" ]"
+rm -f "$T/mode"; newofficial fixed
+deploy mini
+check "22b 退完下一次：照樣快轉到最新、部署完成、上一版記的是那個 commit" "[ $RC = 0 ] && [ \"\$(content22 '$T/repo')\" = fixed ] && [ \"\$(cat '$T/repo/bin.prev/.commit')\" = '$OLDC' ]"
+deploy --rollback mini
+check "22c 手動換回：內容一起退、結束碼 0、說清楚" "[ $RC = 0 ] && [ \"\$(head22 '$T/repo')\" = 'main $OLDC' ] && [ \"\$(content22 '$T/repo')\" = old ] && grep -q 'repo 的內容也退回那個 commit' <<<\"\$OUT\" && [ ! -e '$T/repo/bin/.commit' ]"
+
+env22; echo build >"$T/mode"; echo "$NEWV" >"$T/bad-version"
+deploy mini
+check "22d 編譯失敗：內容退回、沒重開、結束碼 1" "[ $RC = 1 ] && [ \"\$(head22 '$T/repo')\" = 'main $OLDC' ] && [ \"\$(content22 '$T/repo')\" = old ] && [ \"\$(restarts)\" = 0 ]"
+
+# 有人改了那份 repo 裡要退的檔：不蓋掉，算換不回去；執行檔與服務照樣換回舊的
+env22; deploy mini
+echo hand-edit >>"$T/repo/packages/official/habits/package.toml"; H22="$(head22 "$T/repo")"
+deploy --rollback mini
+check "22e 有沒提交的改動擋著：結束碼 3、說換不回去、改動還在、HEAD 沒動、執行檔換回並重開" "[ $RC = 3 ] && grep -q '換不回去' <<<\"\$OUT\" && grep -q 'hand-edit' '$T/repo/packages/official/habits/package.toml' && [ \"\$(head22 '$T/repo')\" = '$H22' ] && [ \"\$(cat '$T/running')\" = '$OLDV' ] && [ \"\$(cat '$T/repo/bin/.commit')\" = '$OLDC' ] && ! grep -q '✓ mini 已換回' <<<\"\$OUT\""
+env22; deploy mini
+echo note >>"$T/repo/feature.txt"
+deploy --rollback mini
+check "22f 沒提交的改動跟要退的檔無關：照退，改動留著" "[ $RC = 0 ] && [ \"\$(content22 '$T/repo')\" = old ] && grep -q note '$T/repo/feature.txt'"
+env22; deploy mini
+(cd "$T/repo" && echo mine >mine.txt && git add mine.txt && git commit -q -m mine)
+deploy --rollback mini
+check "22g main 上有 origin 沒有的 commit：不丟掉、結束碼 3" "[ $RC = 3 ] && grep -q 'origin 沒有的 commit' <<<\"\$OUT\" && [ -e '$T/repo/mine.txt' ]"
+
+# 舊的部署工具留下的 bin.prev/ 沒有記 commit：照舊只換執行檔，並說清楚內容還在新版
+env22; deploy mini; rm -f "$T/repo/bin.prev/.commit"; H22="$(head22 "$T/repo")"
+deploy --rollback mini
+check "22h 上一版沒記 commit：照舊只換執行檔、結束碼 0、說內容還在新的" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$OLDV' ] && [ \"\$(head22 '$T/repo')\" = '$H22' ] && grep -q 'repo 的內容還在新的 commit' <<<\"\$OUT\""
+newofficial third; deploy mini
+check "22i 上次只換回執行檔、repo 的 HEAD 比它新：下一次記的是執行檔那一版的 commit" "[ $RC = 0 ] && [ \"\$(cat '$T/repo/bin.prev/.commit')\" = '$OLDC' ]"
+
+# 開發家（工坊、mini 開發家）用同一套
+env22; newws; echo doctor >"$T/mode"; echo "$NEWV" >"$T/bad-version"
+deploy workshop
+check "22j 工坊自動換回：內容一起退" "[ $RC = 1 ] && [ \"\$(head22 '$T/wsrepo')\" = 'main $OLDC' ] && [ \"\$(content22 '$T/wsrepo')\" = old ]"
+env22; newws; deploy workshop; deploy --rollback workshop
+check "22k 工坊手動換回：內容一起退、結束碼 0" "[ $RC = 0 ] && [ \"\$(head22 '$T/wsrepo')\" = 'main $OLDC' ] && [ \"\$(content22 '$T/wsrepo')\" = old ]"
+env22; newdev; echo doctor-dev >"$T/mode"; echo "$NEWV" >"$T/bad-version"
+deploy mini
+check "22l mini 開發家沒過：只退開發家的內容，正式家留在新版" "[ $RC = 1 ] && [ \"\$(content22 '$T/devrepo')\" = old ] && [ \"\$(content22 '$T/repo')\" = new ]"
+
+# 23. 跟版本無關的紅字（主人的一筆資料寫壞、排程寫錯、本來就卡住的對話）：列出來，不因此換回；另外還有真的壞了就照舊換回
+newenv; newcommit; echo doctor-data >"$T/mode"
+deploy mini
+check "23a 只有資料寫壞的紅字：部署完成、留在新版、印「注意」與是哪一項" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$NEWV' ] && grep -q '注意 健康檢查有跟這一版無關的紅字（data.invalid）' <<<\"\$OUT\" && grep -q 'OK doctor 沒有這一版的紅字，核心版本 $NEWV' <<<\"\$OUT\""
+newenv; newcommit; echo doctor-mixed >"$T/mode"
+deploy mini
+check "23b 資料寫壞之外還有別的紅字：照舊算沒過、換回" "[ $RC != 0 ] && [ \"\$(binv)\" = 'built:$OLDV' ] && grep -q 'FAIL evergenie doctor' <<<\"\$OUT\" && ! grep -q '沒有因此換回' <<<\"\$OUT\""
+
+# 24. 連線斷了不怪這一版：結束碼 5、重連後等那台上一支指令結束、看清楚再換回；連不回去就說不知道做到哪
+export EVERGENIE_DEPLOY_LINK_SLEEP=0 EVERGENIE_DEPLOY_LINK_TRIES=3
+cut() { printf '%s\n%s\n%s\n' "$1" "$2" "$3" >"$T/cut"; }
+newenv; newcommit
+deploy mini
+check "24a ssh 不問密碼、連不上與斷線都有時限" "grep -q 'BatchMode=yes ConnectTimeout=[0-9]* ServerAliveInterval=[0-9]* ServerAliveCountMax=[0-9]*' '$T/ssh-opts.log' && ! grep -qv BatchMode '$T/ssh-opts.log'"
+newenv; newcommit; cut 'make build' before 2; HEAD0="$(git -C "$T/repo" rev-parse HEAD)"
+deploy mini
+check "24b 編譯那一步斷線：結束碼 5、說連線斷了（不說編不過）、重連後換回舊版、內容退回、沒重開" "[ $RC = 5 ] && grep -q '的連線斷了' <<<\"\$OUT\" && grep -q '連回來了' <<<\"\$OUT\" && [ \"\$(binv)\" = 'built:$OLDV' ] && [ \"\$(git -C '$T/repo' rev-parse HEAD)\" = '$HEAD0' ] && [ \"\$(restarts)\" = 0 ] && [ ! -d '$T/repo/bin.prev' ]"
+newenv; newcommit; cut 'make build' background 1; touch "$T/slow-make"
+deploy mini
+check "24c 斷線時那台還在編：等它編完才換回，不會換回之後又被蓋掉" "[ $RC = 5 ] && grep -q '還在跑，等它結束' <<<\"\$OUT\" && grep -q 'make done' '$T/make.log' && sleep 1 && [ \"\$(binv)\" = 'built:$OLDV' ] && [ ! -e '$T/repo/.git/evergenie-deploy-step' ]"
+newenv; newcommit; cut 'service restart' after 0
+deploy mini
+check "24d 重開那一步做完才斷：結束碼 5、換回舊版並重開回去" "[ $RC = 5 ] && [ \"\$(binv)\" = 'built:$OLDV' ] && [ \"\$(cat '$T/running')\" = '$OLDV' ] && grep -q '舊版已重開' <<<\"\$OUT\""
+newenv; newcommit; cut 'make build' before 99
+deploy mini
+check "24e 連不回去：結束碼 5、說不知道做到哪與怎麼收、不亂換" "[ $RC = 5 ] && grep -q '不知道做到哪' <<<\"\$OUT\" && grep -q 'deploy.sh --rollback mini' <<<\"\$OUT\" && [ -d '$T/repo/bin.prev' ]"
+rm -f "$T/down"; deploy --rollback mini
+check "24f 之後連得到：--rollback 換得回來" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$OLDV' ]"
+newenv; newcommit; cut 'git merge --ff-only' before 0
+deploy mini
+check "24g 還沒動到 bin/ 就斷線：結束碼 5、bin/ 沒動、沒留 bin.prev/" "[ $RC = 5 ] && [ \"\$(binv)\" = 'built:$OLDV' ] && [ ! -d '$T/repo/bin.prev' ] && [ \"\$(restarts)\" = 0 ]"
+newenv; newcommit; echo build255 >"$T/mode"; echo "$NEWV" >"$T/bad-version"
+deploy mini
+check "24h 遠端的指令自己回 255（不是斷線）：結束碼 1、說編不過" "[ $RC = 1 ] && grep -q '編不過' <<<\"\$OUT\" && ! grep -q '連線斷了' <<<\"\$OUT\""
+newenv; newcommit; cut 'doctor' before 1
+deploy mini
+check "24i 檢查那一步斷線、連得回去：重看一次就好，部署完成" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$NEWV' ] && grep -q '✓ mini 部署完成' <<<\"\$OUT\""
+newenv; newcommit; deploy mini; cut 'service restart' before 1
+deploy --rollback mini
+check "24j 換回時重開那一步斷線：重連接著做完" "[ $RC = 0 ] && [ \"\$(cat '$T/running')\" = '$OLDV' ] && [ ! -e '$T/repo/bin/.commit' ]"
+unset EVERGENIE_DEPLOY_LINK_SLEEP EVERGENIE_DEPLOY_LINK_TRIES
+
+# 25. 退不退得回來：整理資料的是現在這一版才擋（3d-5）；更早的版本整理過不擋；比不出來照舊擋。--check-rollback 先問、什麼都不動
+newenv; newcommit; deploy mini; echo migrated-before >"$T/mode"; deploy --rollback mini
+check "25a 整理資料的是更早的版本：--rollback 照換" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$OLDV' ]"
+newenv; newcommit; deploy mini; echo migrated-odd >"$T/mode"; deploy --rollback mini
+check "25b 比不出是哪一版整理的：照舊先不換回" "[ $RC = 1 ] && grep -q '比不出' <<<\"\$OUT\" && [ \"\$(binv)\" = 'built:$NEWV' ]"
+newenv; newcommit; HEAD0="$(git -C "$T/repo" rev-parse HEAD)"; echo migrated >"$T/mode"; deploy --check-rollback mini
+check "25c --check-rollback：以前整理過資料、看得出是哪一版：結束碼 0、什麼都沒動" "[ $RC = 0 ] && grep -q '退得回來' <<<\"\$OUT\" && [ \"\$(git -C '$T/repo' rev-parse HEAD)\" = '$HEAD0' ] && [ ! -d '$T/repo/bin.prev' ] && [ \"\$(restarts)\" = 0 ] && [ ! -s '$T/make.log' ]"
+echo migrated-odd >"$T/mode"; deploy --check-rollback mini
+check "25d --check-rollback：比不出是哪一版整理的：結束碼 1、講原因" "[ $RC = 1 ] && grep -q '比不出' <<<\"\$OUT\" && grep -q '什麼都沒動' <<<\"\$OUT\""
+rm -f "$T/mode"; git -C "$T/repo" checkout -q -b other; deploy --check-rollback mini
+check "25e --check-rollback：repo 不在 main：結束碼 1、講原因" "[ $RC = 1 ] && grep -q '不是 main' <<<\"\$OUT\""
+newenv; newcommit; rm -rf "$T/repo/bin"; deploy --check-rollback mini
+check "25f --check-rollback：沒有 bin/ 可以留成上一版：結束碼 1、講原因" "[ $RC = 1 ] && grep -q '沒有可以留成上一版的執行檔' <<<\"\$OUT\""
+newenv; deploy --check-rollback mini-dev
+check "25g --check-rollback mini-dev：那個家不會換，結束碼 0" "[ $RC = 0 ] && grep -q '不會換' <<<\"\$OUT\""
+
+newenv; newdev; git -C "$T/devrepo" checkout -q -b other; deploy --check-rollback mini-dev
+check "25h --check-rollback mini-dev：它的 repo 有人在別的分支做事：這次不會換它，結束碼 0" "[ $RC = 0 ] && grep -q '不在 main' <<<\"\$OUT\""
+
+newenv; (cd "$T/repo" && echo mine >mine.txt && git add mine.txt && git commit -q -m mine); deploy --check-rollback mini
+check "25i --check-rollback：main 上有 origin/main 沒有的 commit：結束碼 1、講原因" "[ $RC = 1 ] && grep -q 'origin/main 沒有的 commit' <<<\"\$OUT\""
+newenv; echo 999999 >"$T/repo/.git/evergenie-deploy-step"; deploy --check-rollback mini
+check "25j --check-rollback 不動那台的步驟記號檔" "[ $RC = 0 ] && [ \"\$(cat '$T/repo/.git/evergenie-deploy-step')\" = 999999 ]"
+
+# 26. 只部署檢查過的那個 commit
+newenv; newcommit; HEAD0="$(git -C "$T/repo" rev-parse HEAD)"; WANT="$(git -C "$T/dev" rev-parse HEAD)"; newcommit
+EVERGENIE_DEPLOY_EXPECT="$WANT" deploy mini
+check "26a origin/main 已經不是要部署的那個 commit：結束碼 1、說先不動、沒快轉、沒編" "[ $RC = 1 ] && grep -q '不是要部署的' <<<\"\$OUT\" && [ \"\$(git -C '$T/repo' rev-parse HEAD)\" = '$HEAD0' ] && [ ! -s '$T/make.log' ]"
+EVERGENIE_DEPLOY_EXPECT="$(git -C "$T/dev" rev-parse HEAD)" deploy mini
+check "26b 是同一個 commit：照樣部署" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$NEWV' ]"
+
+# 27. 換回做到一半被中斷（執行檔換了，內容、重開、檢查還沒做）：再跑 --rollback 接著做完
+env22; deploy mini
+rm -rf "$T/repo/bin.failed"; mv "$T/repo/bin" "$T/repo/bin.failed"; mv "$T/repo/bin.prev" "$T/repo/bin"; : >"$T/restarts.log"
+deploy --rollback mini
+check "27a 接著做：結束碼 0、內容退回、重開、有檢查、記號拿掉" "[ $RC = 0 ] && grep -q '接著做' <<<\"\$OUT\" && [ \"\$(head22 '$T/repo')\" = 'main $OLDC' ] && [ \"\$(content22 '$T/repo')\" = old ] && [ \"\$(restarts)\" = 1 ] && grep -q 'OK doctor' <<<\"\$OUT\" && [ ! -e '$T/repo/bin/.commit' ]"
+deploy --rollback mini
+check "27b 做完之後再跑一次：說沒有上一版，不會又退一次" "[ $RC = 1 ] && grep -q '沒有 bin.prev' <<<\"\$OUT\" && [ \"\$(restarts)\" = 1 ]"
+env22; deploy mini; echo doctor >"$T/mode"; echo "$OLDV" >"$T/bad-version"; deploy --rollback mini
+check "27c 換回之後檢查沒過：記號留著，修好之後再跑接著做完" "[ $RC = 3 ] && [ -e '$T/repo/bin/.commit' ]"
+rm -f "$T/mode"; deploy --rollback mini
+check "27d 接著做完" "[ $RC = 0 ] && [ ! -e '$T/repo/bin/.commit' ] && [ \"\$(cat '$T/running')\" = '$OLDV' ]"
+
+env22; C1="$(git -C "$T/dev" rev-parse HEAD)"
+OUT="$(EVERGENIE_DEPLOY_LINK_SLEEP=0 EVERGENIE_DEPLOY_LINK_TRIES=1; export EVERGENIE_DEPLOY_LINK_SLEEP EVERGENIE_DEPLOY_LINK_TRIES; printf 'doctor\nbefore\n99\n' >"$T/cut"; deploy mini; echo "rc=$RC")"
+rm -f "$T/down"; newofficial third; deploy mini
+check "27e 部署到一半就斷（新版在跑、還沒記下版本）：下次部署記的上一版是那個新版的 commit，不是更早的" "[ $RC = 0 ] && [ \"\$(cat '$T/repo/bin.prev/.commit')\" = '$C1' ]"
+
+# 28. 同一台電腦上同時只有一支部署工具在動；持有的行程不在了、或那個號碼已經是別的程式，鎖自己解開
+lockf() { mkdir -p "$T/home/.evergenie-release"; echo "$1" >"$T/home/.evergenie-release/deploy.lock"; }
+newenv; newcommit
+bash -c 'exec -a scripts/deploy.sh sleep 60' & other=$!
+sleep 0.2; lockf "$other"
+deploy mini
+check "28a 另一支在動：結束碼 6、說什麼都沒做、沒 ssh、鎖還是它的" "[ $RC = 6 ] && grep -q '另一支部署工具在動' <<<\"\$OUT\" && [ ! -s '$T/ssh.log' ] && [ \"\$(cat '$T/home/.evergenie-release/deploy.lock')\" = $other ]"
+deploy --rollback mini
+check "28b 手動換回也一樣要等" "[ $RC = 6 ] && [ ! -s '$T/ssh.log' ]"
+deploy --dry-run mini
+check "28c dry-run 不用等" "[ $RC = 0 ]"
+kill "$other"; wait "$other" 2>/dev/null
+deploy mini
+check "28d 持有的行程不在了：照樣部署，做完放掉鎖" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$NEWV' ] && [ ! -e '$T/home/.evergenie-release/deploy.lock' ]"
+newenv; newcommit
+sleep 60 & other=$!
+lockf "$other"
+deploy mini
+check "28e 那個號碼現在是別的程式：鎖解開、照樣部署" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$NEWV' ]"
+kill "$other"; wait "$other" 2>/dev/null
+
+newenv; newcommit
+bash -c 'exec -a /x/evergenie-deploy/bin/evergenie sleep 60' & other=$!
+sleep 0.2; lockf "$other"
+deploy mini
+check "28f 那個號碼現在是正式家的服務（路徑裡有 deploy 這個字）：不算部署工具，鎖解開" "[ $RC = 0 ] && [ \"\$(binv)\" = 'built:$NEWV' ]"
+kill "$other"; wait "$other" 2>/dev/null
+newenv; newcommit
+bash -c 'exec -a /tmp/hg-deploy.aB3dEf sleep 60' & other=$!
+sleep 0.2; lockf "$other"
+deploy mini
+check "28h 舊版工具換過去的那一支（暫存檔叫 hg-deploy.XXXXXX）在動：也認得，結束碼 6" "[ $RC = 6 ] && [ \"\$(cat '$T/home/.evergenie-release/deploy.lock')\" = $other ]"
+kill "$other"; wait "$other" 2>/dev/null
+newenv; newcommit
+sleep 60 & other=$!
+lockf "$other"; echo "$other" >"$T/home/.evergenie-release/deploy.lock.clean"
+deploy mini
+check "28g 別支正在收舊的鎖：不搶著刪，結束碼 6" "[ $RC = 6 ] && [ \"\$(cat '$T/home/.evergenie-release/deploy.lock')\" = $other ]"
+kill "$other"; wait "$other" 2>/dev/null
+
+# 29. 更早斷過一下、後來好好的：每一步只看自己有沒有斷線；讀不到就不當成「沒有」往下做
+export EVERGENIE_DEPLOY_LINK_SLEEP=0 EVERGENIE_DEPLOY_LINK_TRIES=2
+cut() { printf '%s\n%s\n%s\n%s\n' "$1" "$2" "$3" "${4:-0}" >"$T/cut"; }
+newenv; newcommit; newdev; echo doctor-dev >"$T/mode"; echo "$NEWV" >"$T/bad-version"; cut 'evergenie say' before 0
+deploy mini
+check "29a 傳話時斷過一下、之後新版檢查真的沒過：結束碼 1、不說成連線問題、換回" "[ $RC = 1 ] && [ ! -e '$T/cut' ] && ! grep -q '連線斷了' <<<\"\$OUT\" && [ \"\$(cat '$T/devrepo/bin/evergenie')\" = 'built:$OLDV' ]"
+newenv; newcommit; echo build >"$T/mode"; echo "$NEWV" >"$T/bad-version"; cut 'scripts/version.sh' before 1
+deploy mini
+check "29b 前面斷過一下、之後真的編不過：結束碼 1、說編不過" "[ $RC = 1 ] && [ ! -e '$T/cut' ] && grep -q '編不過' <<<\"\$OUT\" && ! grep -q '連線斷了' <<<\"\$OUT\" && [ \"\$(binv)\" = 'built:$OLDV' ]"
+newenv; newcommit; HEAD0="$(git -C "$T/repo" rev-parse HEAD)"; rm -f "$T/repo/bin/.deployed-version"; echo doctor >"$T/mode"; echo "$NEWV" >"$T/bad-version"; cut 'git rev-parse HEAD' before 1
+deploy mini
+check "29c 記下原本的 commit 時斷過一下：重讀，沒過時 repo 的內容照樣退得回去" "[ $RC = 1 ] && [ ! -e '$T/cut' ] && [ \"\$(git -C '$T/repo' rev-parse HEAD)\" = '$HEAD0' ]"
+newenv; newcommit; deploy mini; : >"$T/make.log"; cut 'cat bin/.deployed-version' before 1
+deploy mini
+check "29d 看上次部署的版本時斷過一下：認得出已經是最新版，不重做、不蓋掉上一版" "[ $RC = 0 ] && [ ! -e '$T/cut' ] && grep -q '已經是最新版' <<<\"\$OUT\" && [ ! -s '$T/make.log' ] && [ \"\$(cat '$T/repo/bin.prev/evergenie')\" = 'built:$OLDV' ]"
+newenv; newcommit; cut 'upgrade --deploy done' before 1
+deploy mini
+check "29e 收尾時斷過一下：重連再收，資料保護的記號不會留著" "[ $RC = 0 ] && [ ! -e '$T/cut' ] && grep -q '^done ' '$T/data.log'"
+newenv; newcommit; cut 'git diff --quiet' before 99
+deploy mini
+check "29f 還沒動任何東西就連不上：結束碼 5、說什麼都還沒動，不說不知道做到哪；只重連一輪（試 2 次）" "[ $RC = 5 ] && [ \"\$(cat '$T/down')\" = 97 ] && grep -q '這次什麼都還沒動' <<<\"\$OUT\" && ! grep -q '不知道做到哪' <<<\"\$OUT\""
+newenv; newcommit; printf '%s\n%s\n' "$T/h1" "$T/h2" >"$T/homes"; cut 'service restart' before 0 # 只斷那一支：再連不上的話，第二個家自己也會斷，看不出有沒有停下來
+deploy mini
+check "29g 兩個家、重開第一個時斷線：不接著重開第二個，照斷線處理、換回舊版" "[ $RC = 5 ] && [ \"\$(binv)\" = 'built:$OLDV' ] && [ \"\$(restarts)\" = 2 ] && [ \"\$(cat '$T/running')\" = '$OLDV' ]"
+
+# 30. 要守的服務因為斷線沒看成：不能當成沒事。結束碼 4、固定的一行，部署前記的那份留著，之後 --check-guard 或下一次部署接著比
+lose() { grep -v agent.family.board "$T/launchctl" >"$T/l.tmp"; mv "$T/l.tmp" "$T/launchctl"; }
+unseen() { newenv; newcommit; cut 'launchctl list' before 99 1; }
+unseen; newdev
+deploy mini
+check "30a 部署好了但沒看成：結束碼 4、固定的一行、新版留著、mini 開發家不接著動" "[ $RC = 4 ] && grep -q '這次沒看成要守的服務' <<<\"\$OUT\" && [ \"\$(binv)\" = 'built:$NEWV' ] && grep -q 'mini 開發家沒有動' <<<\"\$OUT\" && [ \"\$(cat '$T/devrepo/bin/evergenie')\" = 'built:$OLDV' ]"
+deploy --check-guard mini
+check "30b 補看時還是連不上：結束碼 5" "[ $RC = 5 ] && grep -q '這次沒看成要守的服務' <<<\"\$OUT\""
+rm -f "$T/down"; : >"$T/restarts.log"; deploy --check-guard mini
+check "30c 補看得到、都在：結束碼 0、什麼都沒動" "[ $RC = 0 ] && grep -q 'OK 要守的服務都還在' <<<\"\$OUT\" && [ \"\$(restarts)\" = 0 ]"
+deploy --check-guard mini
+check "30d 補看過就沒有要補看的了" "[ $RC = 0 ] && grep -q '沒有上次沒看成' <<<\"\$OUT\""
+unseen; deploy mini; rm -f "$T/down"; lose; deploy --check-guard mini
+check "30e 補看發現少了：結束碼 4、說不見的是哪個" "[ $RC = 4 ] && grep -q '不見的：agent.family.board' <<<\"\$OUT\""
+unseen; deploy mini; rm -f "$T/down"; lose; newcommit; deploy mini
+check "30f 沒補看就又部署：拿上次部署前記的比，照樣發現少了" "[ $RC = 4 ] && grep -q '不見的：agent.family.board' <<<\"\$OUT\""
+unseen; deploy all
+check "30g all：mini 沒看成就不碰 office、結束碼 4" "[ $RC = 4 ] && grep -q 'office 沒有動' <<<\"\$OUT\" && ! grep -q '== office' <<<\"\$OUT\""
+newenv; newcommit; newdev; cut 'make build' before 1 1
+deploy all
+check "30h all：換 mini 開發家時斷線（結束碼 5）：不碰 office" "[ $RC = 5 ] && [ \"\$(binv)\" = 'built:$NEWV' ] && [ \"\$(cat '$T/devrepo/bin/evergenie')\" = 'built:$OLDV' ] && grep -q 'office 沒有動' <<<\"\$OUT\" && ! grep -q '== office' <<<\"\$OUT\""
+
+# 31. 換上去之後斷線、資料保護的記號還在：--rollback 先用新版還原資料再換 bin/；檢查過了的只收尾，不還原
+newenv; newcommit; cut doctor before 99
+deploy mini
+rm -f "$T/down"; : >"$T/data.log"; deploy --rollback mini
+check "31a 斷在檢查那一步：先還原資料（用新版跑）再換回" "[ $RC = 0 ] && [ \"\$(sed 's/  */ /g' '$T/data.log')\" = 'undo built:$NEWV' ] && [ \"\$(binv)\" = 'built:$OLDV' ]"
+newenv; newcommit; deploy mini; : >"$T/data.log"; deploy --rollback mini
+check "31b 部署過、檢查也過了：不還原資料" "[ $RC = 0 ] && grep -q '^done ' '$T/data.log' && ! grep -q '^undo' '$T/data.log'"
+newenv; newcommit; cut doctor before 99
+deploy mini
+rm -f "$T/down"; echo undofail >"$T/mode"; deploy --rollback mini
+check "31c 還原不了：不換回、結束碼 3、說要先做什麼" "[ $RC = 3 ] && grep -q '跑 evergenie upgrade --deploy undo，成功之後再跑一次' <<<\"\$OUT\" && [ \"\$(binv)\" = 'built:$NEWV' ]"
+
+# 32. 第四輪審查的小修：收值斷得巧、說的話要準、放太久的資料記號不自己還原
+newenv; newcommit; HEAD0="$(git -C "$T/repo" rev-parse HEAD)"; rm -f "$T/repo/bin/.deployed-version"; echo doctor >"$T/mode"; echo "$NEWV" >"$T/bad-version"; cut 'git rev-parse HEAD' said 0
+deploy mini
+check "32a 記下原本的 commit 時，字收到了才斷：只取一行，沒過時照樣退得回去" "[ $RC = 1 ] && [ ! -e '$T/cut' ] && [ \"\$(git -C '$T/repo' rev-parse HEAD)\" = '$HEAD0' ]"
+newenv; newcommit; newdev; cut ' >bin/.checked' before 2 1
+deploy mini
+check "32b 開發家檢查過了、收尾時斷線：新版還在跑，傳話不說沒過、已自動退回" "[ $RC = 5 ] && [ ! -e '$T/cut' ] && [ \"\$(cat '$T/devrepo/bin/evergenie')\" = 'built:$NEWV' ] && tail -1 '$T/say.log' | grep -q '換成 ${NEWV}，檢查都過了；收尾時連線斷了' && ! grep -q '這次沒換成' <<<\"\$OUT\""
+newenv; newcommit; cut doctor before 99
+deploy mini
+rm -f "$T/down"; cut 'upgrade --deploy undo' before 99; deploy --rollback mini
+check "32c --rollback 收資料那步斷線：說程式還沒換回、資料不知道做完沒，不說什麼都還沒動" "[ $RC = 5 ] && grep -q '程式還沒換回；資料那一步不知道做完沒' <<<\"\$OUT\" && ! grep -q '什麼都還沒動' <<<\"\$OUT\" && [ \"\$(binv)\" = 'built:$NEWV' ]"
+rm -f "$T/down"; : >"$T/data.log"; echo oldmark >"$T/mode"; deploy --rollback mini
+check "32d 資料記號放了 300 分鐘：不自己還原、不換回、結束碼 3、說兩條路" "[ $RC = 3 ] && [ ! -s '$T/data.log' ] && [ \"\$(binv)\" = 'built:$NEWV' ] && grep -q 'upgrade --deploy undo' <<<\"\$OUT\" && grep -q 'upgrade --deploy done' <<<\"\$OUT\""
+echo freshmark >"$T/mode"; deploy --rollback mini
+check "32e 記號是剛才那次部署的（5 分鐘）：照樣還原、換回" "[ $RC = 0 ] && grep -q '^undo ' '$T/data.log' && [ \"\$(binv)\" = 'built:$OLDV' ]"
+unset EVERGENIE_DEPLOY_LINK_SLEEP EVERGENIE_DEPLOY_LINK_TRIES
 
 echo
 echo "通過 ${pass}，失敗 $fail"

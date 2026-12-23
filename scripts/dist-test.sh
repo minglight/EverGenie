@@ -49,8 +49,9 @@ before="$(git status --porcelain 2>/dev/null)"
 OUT="$(scripts/dist.sh --version "$VER" --out "$T/out" --tmux "$TMUXD" --notes "測試用的更新說明" --source "$SRC" --released-at 2026-11-13T00:00:00Z 2>&1)"; RC=$?
 check "dist.sh 結束碼 0" '[ $RC = 0 ]'
 
-# Makefile 的 build 目標編哪幾支（那段裡的 scripts/go-build-bin.sh … bin/<名稱> …；e2e 用的假引擎不在裡面）
-MAKE_BINS="$(awk '/^build:/ { f = 1; next } f && !/^\t/ { f = 0 } f' Makefile | sed -n 's|^	scripts/go-build-bin.sh [^ ]* bin/\([^ ]*\) .*|\1|p' | LC_ALL=C sort | tr '\n' ' ')"
+# Makefile 的 build 目標編哪幾支（那段裡的 scripts/go-build-bin.sh … bin/<名稱> …；e2e 用的假引擎不在裡面）。
+# evergenie-ship 不算：發行者自己用的上線程式（admin 卡 ADM-40），不進發行檔；下面「bin/ 剛好是那六支」同時守著它沒被帶出去
+MAKE_BINS="$(awk '/^build:/ { f = 1; next } f && !/^\t/ { f = 0 } f' Makefile | sed -n 's|^	scripts/go-build-bin.sh [^ ]* bin/\([^ ]*\) .*|\1|p' | grep -v '^evergenie-ship$' | LC_ALL=C sort | tr '\n' ' ')"
 # 跟著程式的公開卡不寫死幾位：包裡要跟 repo 的 packages/official/personas/cards/ 一模一樣（PRS-25、PRS-26）；
 # 清單跟 dist.sh 收檔一樣用 git ls-files（被忽略的 .DS_Store 這類不算）
 want_cards="$(cd packages/official/personas/cards 2>/dev/null && git ls-files -co --exclude-standard . | LC_ALL=C sort | tr '\n' ' ')"

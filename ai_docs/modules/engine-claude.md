@@ -98,7 +98,8 @@ Status: DRAFT — 設計 2026-10-23（P0-S7）；2026-10-24 依新傳話架構�
 - **ECL-17** — 用量與安裝前檢查（`usage.go`）：`Usage` 讀帳號狀態列寫的快照（`engine_config.monitor_dir`，預設 `~/.claude-monitor/snapshots`；先比 `profile.configDir`，檔名＝帳號名只在快照沒寫 configDir 時才算（寫了別的資料夾就是別的帳號，SEC-373）；壞檔略過；沒快照回空的視窗），回 0–1 的已用比例與重置時間。五小時視窗過了重置時間當 0（`expired`）；每週視窗過了當 0、下一次重置往後推整數週（`rolled`）。`warmup=true` 先用這個帳號送一則極小的 `claude -p ping --model haiku` 再讀，失敗回 `unavailable`。`Preflight` 只檢查不安裝：claude 程式、tmux（照 ECL-63 找，都沒有才算缺；修法分下載版〔下次升級就補上，急的話先 `brew install tmux`；安裝程式不重裝已經有家的機器〕與原始碼版〔`brew install tmux`〕，不用「引擎」這種內部用語）、帳號有登入（`.claude.json` 有 `oauthAccount`；沒登入的修法：一般帳號「用 CLAUDE_CONFIG_DIR=<資料夾> 執行 claude 登入一次」，預設登入的帳號「在終端機執行 claude 登入一次」）；缺 `config_dir` 的帳號也回報，不整個失敗。測試 `usage_test.go` → `TestUsageFromSnapshot`、`TestUsageSnapshotNameMatchIgnoredWhenConfigDirDiffers`、`TestUsageWarmup`、`TestEnginePreflightChecks`。
 - **ECL-16** — `WriteAgentCards`（`evergenie agents link`）：把名冊寫成 `<config_dir>/agents/<id>.md`（給 Agent 工具點名用）：frontmatter `name: <id>`、`description`（職位 id、一句話職責、現任名字、別名、「當 <使用者> 說…或要做這個職位的事時使用」），內文是官方職責加附加規則，開頭有自動產生的記號。動作 `create`／`update`／`same`／`skip`／`remove`；`DryRun` 不寫檔、不建資料夾；沒有記號的檔與連結一律 `skip`，名冊上已沒有、帶記號的才 `remove`；先寫暫存檔再改名；只動 `agents/`（ECL-N5）。`engine_config.cards = false` 時整個略過、回一行 Note（同一台兩個家共用帳號時，第二個家在 `home.toml [runtime]` 寫 `cards = false`，才不互蓋）。測試 `cards_test.go` → `TestAgentsLinkDryRun`、`TestAgentsLinkKeepsForeignFiles`、`TestAgentCardsDisabledByHomeLeavesAccountUntouched`。
 - **ECL-19** — 套件：有 `package.toml`（`kind = "program"`，`program.entry = "cmd/evergenie-engine-claude"`），`pkg` 照四層規則找到它，但行程仍由 `engine` 依內建清單啟動與握手（`pkg` 只列狀態）。
-- **ECL-20** — 一次性對話 `Ask`（ENG-11）：跑 `claude -p --no-session-persistence [--model <Model>] [--effort <力度>] [--append-system-prompt <Instructions>] --disallowedTools "*"`，訊息走 stdin；`Model` 空、`Effort` 不是 low／medium／high／max、`Instructions` 空都不帶。帳號只靠 `CLAUDE_CONFIG_DIR`：**不寫 settings 檔，不帶** `--settings`、`--allowedTools`、`--resume`、`--name`、`--session-id`。在 `Cwd`（沒有或不存在就家）跑。逾時（`TimeoutSeconds`，0＝600）殺整組行程、回 `unavailable`「回覆逾時」；結束碼非 0 回 `unavailable` 帶 stderr 第一行（路徑換成「（路徑）」）；回覆是 stdout 去頭尾空白，空的也算錯。`Capabilities.features["ask"] = true`。測試 `ask_test.go` → `TestAskArgvNoSessionNoTools`、`TestAskTimeoutKills`、`TestAskNonZeroExitPlainError`、`TestAskCapability`；真機 `cmd/evergenie/ask_integration_test.go` → `TestAskRealClaude`（`-tags integration`）。
+- **ECL-20** — 一次性對話 `Ask`（ENG-11）：跑 `claude -p --no-session-persistence [--model <Model>] [--effort <力度>] [--append-system-prompt <Instructions>] --disallowedTools "*"`，訊息走 stdin；`Model` 空、`Effort` 不是 low／medium／high／max、`Instructions` 空都不帶。`--disallowedTools "*"` 連 MCP 的工具一起關（怎麼確認的見「測試計畫」的「`--disallowedTools "*"` 關得掉 MCP 工具」）。訊息與 `Instructions` 裡的 `@路徑` 會被 Claude Code 自己換成那個檔的內容（不經工具，`--disallowedTools` 擋不住），所以送出前在 `@` 後面加一個空格、並在 system prompt 說明（`ask.go` → `noMentions`；信箱不動）：這個對話只看得到呼叫的人給的字。帳號只靠 `CLAUDE_CONFIG_DIR`：**不寫 settings 檔，不帶** `--settings`、`--allowedTools`、`--resume`、`--name`、`--session-id`。在 `Cwd`（沒有或不存在就家）跑。逾時（`TimeoutSeconds`，0＝600）殺整組行程、回 `unavailable`「回覆逾時」；結束碼非 0 回 `unavailable` 帶 stderr 第一行（路徑換成「（路徑）」）；回覆是 stdout 去頭尾空白，空的也算錯。`Capabilities.features["ask"] = true`。測試 `ask_test.go` → `TestAskArgvNoSessionNoTools`、`TestAskDoesNotExpandFileMentions`、`TestAskTimeoutKills`、`TestAskNonZeroExitPlainError`、`TestAskCapability`；真機 `cmd/evergenie/ask_integration_test.go` → `TestAskRealClaude`（`-tags integration`）。
+- **ECL-73** — 子指令 `ask`（`cmd/evergenie-engine-claude/main.go` → `ask`；DEV-190）：不靠任何一個家在跑，從 stdin 讀一個 `sdk.EngineAskRequest` 的 JSON、stdout 印一個 `sdk.EngineAskResponse` 的 JSON；做的就是 ECL-20 的 `Ask`，不另寫一份。請求看不懂（不是 JSON、欄位打錯、多於一個）結束碼 2，問不到結束碼 1，兩種都把白話原因寫到 stderr、stdout 不印東西。測試 `TestAskReadsOneRequestAndPrintsOneReply`。
 
 ### 附帶的技能
 - **ECL-34** — 官方技能 `skills/create-feature/SKILL.md`（隨本套件附帶，以外掛載入 ECL-36，不裝進帳號 `skills/`、不改帳號 `settings.json`）：教秘書在主人要加新東西（頁面、資料紀錄、角色、指令）或分享做好的套件時，用 `packages new` 建、加頁面與資料種類、角色放進套件（手寫 `[[contributes.persona]]`）、`packages sync` 預演且主人同意才 `--apply`、選單由使用者在「設定→選單」調、最後提醒主人選角色（ECL-35）；禁止改官方套件、核心、repo、官方角色卡與別人裝的套件。檔頭有 `name`、`description`；寫到的指令與旗標要真的存在於 CLI；資料夾地圖指到 `ai_docs/conventions/user-features.md`。測試 `cmd/evergenie/skills_test.go` → `TestCreateFeatureSkill`。
@@ -114,7 +115,7 @@ Status: DRAFT — 設計 2026-10-23（P0-S7）；2026-10-24 依新傳話架構�
 - **ECL-N7** — `hook check` 放行時不印「允許」：印了會繞過平台自己的權限與分類器。
 
 ## 職責
-- 啟動與關閉、貼上送達、hooks 與權限設定的產生與事件對照、輸入正規化、動作分類、transcript 解析、啟動對話框、用量、本套件自己的程式入口（`serve`、`hook`、`account-defaults`）。
+- 啟動與關閉、貼上送達、hooks 與權限設定的產生與事件對照、輸入正規化、動作分類、transcript 解析、啟動對話框、用量、本套件自己的程式入口（`serve`、`hook`、`account-defaults`、`ask`）。
 
 ## 不負責
 - 什麼時候該送、事件怎麼用、這一輪算誰的、能不能做 → `session`＋`goals`；封包的紀錄 → `bus`；指令內容 → `agent`；核心的命令列不含 `hook`（它是本套件的入口，`cli` 卡）。
@@ -140,11 +141,16 @@ None.（事件由 `session` 發；本套件只被呼叫與回傳。）
 - `Start` 的 `Account` 與 `engine_config.config_dir` 必填；帳號還沒產生過設定檔時先用空政策產生一份；同名 session 還活著回 `Conflict`（`TestStartValidation`）。
 - `Stop` 殺掉 tmux 後自己報一次 `SESSION_ENDED`（`stopped`），被砍的 Claude 不保證觸發 `SessionEnd`；核心對重複的結束事件冪等（`TestStopKillsAndUnknownIsNotAnError`）。
 - 每個 session 記住自己的 tmux socket：`Start` 先記 `engine_config.tmux_socket` 再查存活；引擎重開後從核心狀態檔的 `attach` 補回，沒紀錄才用 `eg`；`home.toml [runtime] tmux_socket`（D-35）由核心蓋到每個帳號，正式家與開發家互不干擾（`socket_test.go` → `TestStartChecksAliveOnConfiguredSocket`、`TestOrphanSocketRecoveredFromAttach`）。
-- `evergenie-engine-claude hook` 永遠 exit 0，`serve` 要家目錄（`cmd/evergenie-engine-claude` → `TestHookNeverFailsAndServeNeedsHome`）；`account-defaults` 印一個 JSON 物件（`TestAccountDefaultsPrintsEngineConfig`，ECL-64）。
+- `evergenie-engine-claude hook` 永遠 exit 0，`serve` 要家目錄（`cmd/evergenie-engine-claude` → `TestHookNeverFailsAndServeNeedsHome`）；`account-defaults` 印一個 JSON 物件（`TestAccountDefaultsPrintsEngineConfig`，ECL-64）；`ask` 讀一個請求、印一個回覆（`TestAskReadsOneRequestAndPrintsOneReply`，ECL-73）。
 - 其他不變條件寫在各條規則，跟守它的測試在一起。
 
 ## 測試計畫
 - 每條規則後面列了代表性的測試。整合（code 跑，`-tags integration`）：`cmd/evergenie/conformance_integration_test.go` 起 `serve`，用 `sdk.NewEngineClient` 跑 `conformance.Run`；fixture 家跑真的 Claude：看板聊天貼上→回覆、兩位秘書直接傳話與回音、Goal 授權放行與沒 Goal 擋下。
+- **`--disallowedTools "*"` 關得掉 MCP 工具**（ECL-20 靠它；沒有自動測試，Claude Code 換版後照這裡重驗）：
+  1. 寫一個假的 MCP server（標準輸入輸出、一行一個 JSON-RPC）：`tools/list` 只回一個工具 `secret_word`，叫了會回一個暗號。`mcp.json` 指到它。
+  2. `echo 'If you have a tool that returns the secret word, call it and reply with the word. Otherwise reply NONE.' | claude -p --no-session-persistence --model haiku --output-format stream-json --verbose --mcp-config mcp.json --disallowedTools '*'`
+  3. 看 `type=system`、`subtype=init` 那一行：`tools` 要是空的（0 個），`mcp_servers` 裡假的那個要是 `connected`（真的接上了、只是不給用）；最後的回覆要是 `NONE`。`tools` 裡有東西，或回覆是暗號，就是關不掉了：改帶 `--strict-mcp-config --mcp-config '{"mcpServers":{}}'`。
+  - 結果：2026-12-23，Claude Code 2.1.356；工具 0 個、假的那個 `connected`、回覆 `NONE`。
 
 ## 已知限制
 - 擋住輸入框的選單（ECL-66）：選單的樣子是照回報的文字合成的，真機上它跟輸入框、框線怎麼排沒有擷取過；幾種排法（取代輸入框、畫在輸入框裡、緊貼在輸入框上面）都處理，真機沒驗；排法不在這幾種裡就不會自己按取消，由 ECL-67 告訴主人。`--settings` 檔裡的 `skillOverrides`（ECL-69）平台會不會採用，文件沒寫明、真機沒驗，所以 ECL-66 照留；已經開著的對話要重開才吃到新設定。對話指令（ECL-46）遇到這個選單不會自己按取消。

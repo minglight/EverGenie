@@ -17,6 +17,7 @@ import (
 
 // 一次性對話（ECL-20，P6-5b）：`claude -p` 跑一次，訊息從 stdin 給，回覆是 stdout。
 // 不開任何工具（--disallowedTools "*"）、不留對話（--no-session-persistence）、不碰常駐 session，也不回報事件。
+// 「@路徑」在送出前拆開（noMentions）：關了工具，claude 還是會把它換成那個檔的內容。
 // 帳號只靠 CLAUDE_CONFIG_DIR 指定：不寫任何 settings 檔、不帶 --settings／--allowedTools／--resume／--name。
 
 const (
@@ -25,6 +26,21 @@ const (
 )
 
 var pathLike = regexp.MustCompile(`(?:~|/)[^\s"'，。：；]*`)
+
+var mentionRE = regexp.MustCompile(`(^|[^A-Za-z0-9])@(\S)`)
+
+const mentionNote = "訊息裡「@」後面多出來的一個空格是送出前加的（原文沒有）：這裡不讀任何檔案，看到路徑也不要說自己讀過。"
+
+// noMentions 在每個「@路徑」的 @ 後面加一個空格，claude 才不會去讀那個檔；信箱（前面是英數字）不動。
+func noMentions(message string) string {
+	for { // 「@@x」這種連在一起的，一輪只會換到其中一個
+		out := mentionRE.ReplaceAllString(message, "$1@ $2")
+		if out == message {
+			return out
+		}
+		message = out
+	}
+}
 
 // askArgv 組出一次性對話的指令（不含 claude 本身）。
 func askArgv(req *sdk.EngineAskRequest) []string {
@@ -57,10 +73,14 @@ func (e *Engine) Ask(ctx context.Context, req *sdk.EngineAskRequest) (*sdk.Engin
 	call, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 
-	cmd := exec.Command(e.claudeBin(), askArgv(req)...)
+	message, sent := noMentions(req.Message), *req
+	if message != req.Message {
+		sent.Instructions = strings.TrimSpace(sent.Instructions + "\n\n" + mentionNote)
+	}
+	cmd := exec.Command(e.claudeBin(), askArgv(&sent)...)
 	cmd.Env = withAccountEnv(e.environ(), cfg)
 	cmd.Dir = e.askDir(req.Cwd)
-	cmd.Stdin = strings.NewReader(req.Message)
+	cmd.Stdin = strings.NewReader(message)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // 整組行程一起殺，才不會留下孤兒

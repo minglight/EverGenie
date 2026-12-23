@@ -91,7 +91,7 @@ office 開發家不是角色的來源：不設公開名單，跟其他家一樣�
 3. **快轉**到要換的 commit（只接受快轉）。repo 已經比這次部署的 commit 新（有人手動拉過）就不往回換、也不重編，不算失敗；要讓它跑 repo 現在那一版就單獨跑 `scripts/deploy.sh mini-dev`。讀不到正式家這次部署的是哪個 commit 時不換、結束碼 1。
 4. 已經跑著這一版（`evergenie doctor` 的核心版本＝`scripts/version.sh`）就不重開、不傳話；`--force` 照做。
 5. 傳一句話給 `art`：「部署工具：mini 開發家要從 <舊版> 換成 <新版>，等一下會重開服務…」。
-6. 跟正式家**同一套**換版：舊 `bin/` 留成 `bin.prev/` → `make build` → 在複本上試跑資料整理 → 備份家 → `evergenie service restart` → 三項檢查（doctor、看板首頁、套件）。任何一步沒過：自動把 `bin.prev/` 換回、重開回舊版（整理過資料的先用備份還原）。家裡的資料不動。開發家的 repo 不寫 `bin/.deployed-version`。
+6. 跟正式家**同一套**換版：舊 `bin/` 留成 `bin.prev/` → `make build` → 在複本上試跑資料整理 → 備份家 → `evergenie service restart` → 三項檢查（doctor、看板首頁、套件）。任何一步沒過：自動把 `bin.prev/` 換回、repo 的內容退回那一版的 commit、重開回舊版（整理過資料的先用備份還原）。家裡的資料不動。開發家的 repo 不寫 `bin/.deployed-version`。
 7. 再傳一句話給 `art`：成功（從哪一版換成哪一版），或沒過的原因與已自動退回哪一版。
 
 傳話用那個家的 `evergenie say <職位> <內容>`；那個家沒有這個職位、或傳不到，只印一句「傳不到，不算部署失敗」。
@@ -110,4 +110,4 @@ office 開發家不是角色的來源：不設公開名單，跟其他家一樣�
 - `family` 家不跟著部署工具升級，要手動升級；部署工具只守著它的服務沒被影響。
 - mini 開發家的服務沒在跑時部署會跳過它，之後手動開起來跑的是舊版：開起來後跑一次 `scripts/deploy.sh mini-dev`。
 - 傳話給 `art` 沒有設等待上限：那個家的核心卡住時，部署工具會停在傳話那一步，要人中斷。
-- 部署工具改了 mini 開發家的 repo 之後，手動 `--rollback mini-dev` 只換回 `bin/`，repo 留在新的 commit（跟正式家一樣）。
+- 換回開發家時，repo 的內容也退回那一版的 commit（跟正式家一樣）。有人在那個 repo 改到一半、擋住了就說換不回去（結束碼 3），不會蓋掉。

@@ -156,3 +156,37 @@ func TestAskCapability(t *testing.T) {
 		t.Fatalf("%+v %v", caps, err)
 	}
 }
+
+// 關了工具，claude 收到「@路徑」還是會把檔案內容放進對話（2026-12-23 用真的 claude 確認）：送出前拆開。信箱與裝飾用的 @ 不動。
+func TestAskDoesNotExpandFileMentions(t *testing.T) {
+	for in, want := range map[string]string{
+		"@a.txt":               "@ a.txt",
+		"看 @./a.txt":           "看 @ ./a.txt",
+		"看 @/etc/hosts 說":      "看 @ /etc/hosts 說",
+		"看 @~/x\n\t@/y":        "看 @ ~/x\n\t@ /y",
+		"看\u3000@/x":           "看\u3000@ /x",
+		"看@/x":                 "看@ /x",
+		"@\"/a b\" (@/c) @@/d": "@ \"/a b\" (@ /c) @ @ /d",
+		"+@/x\n-@/y":           "+@ /x\n-@ /y",
+		"寫信給 me@example.com":   "寫信給 me@example.com",
+		"3 @ 5 元":              "3 @ 5 元",
+	} {
+		if got := noMentions(in); got != want {
+			t.Errorf("%q → %q，要 %q", in, got, want)
+		}
+	}
+	v, record := askEnv(t, "echo 好")
+	req := askReq(v)
+	req.Message = "看 @/etc/hosts"
+	if _, err := v.e.Ask(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(record)
+	args, _ := os.ReadFile(record + ".args")
+	if !strings.Contains(string(data), "STDIN:看 @ /etc/hosts") || !strings.Contains(string(args), mentionNote) {
+		t.Errorf("要拆開而且在規則裡說明：%q %q", data, args)
+	}
+	if req.Message != "看 @/etc/hosts" {
+		t.Error("不能改到呼叫的人的請求")
+	}
+}

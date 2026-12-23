@@ -53,6 +53,7 @@ Status: DRAFT — 2026-10-23（P0-S2），2026-11-02 S8-5 精簡，pending autho
 
 ## 維運手冊
 - [release](runbooks/release.md)（維護者自己發版用）：office 開發、`scripts/deploy.sh` 部署、退路、工坊（office 開發家）怎麼建、給別人的正式版與發行檔。
+- [ship](runbooks/ship.md)（維護者自己發版用）：上線程式 `evergenie-ship`——怎麼交件、看隊伍、叫停、退掉、每週公開推送、安裝與設定、停下來時怎麼處理。
 - [homes](runbooks/homes.md)（維護者自己發版用）：開發家與正式家——有哪些家、什麼東西的正本在哪、開發家怎麼更新、程式／官方角色與衣服／只有主人自己用的各怎麼上線、部署工具怎麼換開發家。
 - [install](runbooks/install.md) · [night-shift](runbooks/night-shift.md)（夜班） · [add-board-site](runbooks/add-board-site.md)（看板連另一台的家）
 

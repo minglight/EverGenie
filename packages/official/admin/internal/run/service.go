@@ -59,6 +59,11 @@ type Service struct {
 	Interval time.Duration // 定時重算的間隔（預設 5 分鐘；git fetch 最多這麼頻繁）
 	Debounce time.Duration // 有請求之後等多久才處理（預設 1 秒）
 	Retry    time.Duration // 訂閱斷線後等多久重連（預設 3 秒）
+	Notify   NotifyFunc    // 上線程式的心跳停了時通知主人；nil＝不看
+
+	beatSeen time.Time // 停住的那個心跳
+	beatFrom time.Time // 什麼時候第一次看到它停住
+	beatTold string    // 說過的是哪一個
 }
 
 // NewService 組一個 Service；log 寫到 w（核心把行程的 stderr 收進 out.log）。
@@ -153,6 +158,9 @@ func (s *Service) Round(ctx context.Context, target string) error {
 		}
 	}
 	now := s.Now()
+	if target == TargetAll {
+		s.logErr(s.watchShip(ctx, cfg))
+	}
 	if target == TargetAll || target == TargetRelease {
 		rel := ComputeRelease(ctx, cfg, version, s.Timeouts)
 		if err := s.putCurrent(ctx, KindRelease, rel, now); err != nil {

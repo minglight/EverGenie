@@ -80,6 +80,16 @@ func TestUpgradeCommandWithoutCore(t *testing.T) {
 	if code != 0 || !strings.Contains(out, `"skipped"`) || !strings.Contains(out, "9.9.8") {
 		t.Fatalf("status --json：%q", out)
 	}
+	// 部署留下的資料記號：有才說放了幾分鐘（部署工具靠它決定要不要自己還原）
+	if strings.Contains(out, "deploy_age_minutes") {
+		t.Fatalf("沒有記號不能說有：%q", out)
+	}
+	if err := platform.WriteJSONFile(deployMarkPath(home), deployMark{At: time.Now().Add(-90*time.Minute - 10*time.Second), Backup: "x.tgz"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, _ := runUpgrade(t, home, "--status", "--json"); !strings.Contains(out, `"deploy_age_minutes":90`) {
+		t.Fatalf("記號放了多久：%q", out)
+	}
 	// decide now 沒有程式就不能升
 	if code, _, errOut := runUpgrade(t, home, "--decide", "now", "--version", "9.9.8"); code != 1 || !strings.Contains(errOut, "不是用安裝程式裝的") {
 		t.Fatalf("decide now：%d %q", code, errOut)

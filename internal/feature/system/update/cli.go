@@ -226,7 +226,11 @@ func upgradeStatus(e *cmdline.Env, h *platform.Home, coreFound, asJSON bool) err
 	skipped := ReadUpgradeSkipped(h.Dir)
 	waiting := PendingAcceptance(h.Dir)
 	if asJSON {
-		return e.Line(map[string]any{"current": platform.Version(), "channel": h.UpdateChannel(), "core_found": coreFound, "state": st, "check": chk, "skipped": skipped, "decision": dec, "awaiting_accept": waiting})
+		out := map[string]any{"current": platform.Version(), "channel": h.UpdateChannel(), "core_found": coreFound, "state": st, "check": chk, "skipped": skipped, "decision": dec, "awaiting_accept": waiting}
+		if mark := readDeployMark(h.Dir); mark != nil { // 部署工具換回之前看：放太久的不自己還原（scripts/deploy.sh 的 data_settle）
+			out["deploy_age_minutes"] = max(0, int(time.Since(mark.At).Minutes()))
+		}
+		return e.Line(out)
 	}
 	fmt.Fprintf(e.Out, "現在的版本：%s（更新頻道：%s）\n", platform.Version(), channelName(h.UpdateChannel()))
 	if !coreFound {
